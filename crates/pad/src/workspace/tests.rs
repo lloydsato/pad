@@ -3,12 +3,18 @@
 
 use std::{fs, time::Duration};
 
-use gpui::{Action, Modifiers, MouseButton, TestAppContext, WindowHandle, point, px, size};
+use gpui::{
+    Action, AnyWindowHandle, Bounds, Modifiers, MouseButton, TestAppContext, WindowHandle, point,
+    px, size,
+};
 use pad_core::command::Motion;
 use tempfile::TempDir;
 
 use super::{AppCommand as A, *};
-use crate::commands;
+use crate::{
+    commands,
+    preferences::{Preferences, Section},
+};
 
 const CODE: &str = "use std::io;\n\n/// Says hello.\nfn main() {\n\tlet name = \"Zoë 👋🏽\";\n\tif name.is_empty() {\n\t\treturn;\n\t}\n\tprintln!(\"{name} {}\", 1 + 2);\n}\n\nstruct Note {\n    title: String,\n}\n";
 const TABLE: &str = "name,count,price\r\napples,3,1.50\r\n\"pears, ripe\",12,0.75\r\n";
@@ -40,6 +46,7 @@ impl Bench {
     }
 
     fn start(cx: &mut TestAppContext, home: Rc<TempDir>, files: Rc<TempDir>) -> Self {
+        crate::ui::names::forget();
         let folder = home.path().to_owned();
         cx.update(|cx| {
             crate::start(folder, cx);
@@ -87,7 +94,16 @@ impl Bench {
     }
 
     fn click(&mut self, position: Point<Pixels>, button: MouseButton, count: usize) {
-        let window = self.window.into();
+        self.click_in(self.window.into(), position, button, count);
+    }
+
+    fn click_in(
+        &mut self,
+        window: AnyWindowHandle,
+        position: Point<Pixels>,
+        button: MouseButton,
+        count: usize,
+    ) {
         let modifiers = Modifiers::none();
         for click_count in 1..=count {
             let press = gpui::MouseDownEvent {
@@ -115,6 +131,52 @@ impl Bench {
 
     fn edit(&mut self, command: Command) {
         self.act(Box::new(Run(command)));
+    }
+
+    fn is_modified(&mut self) -> bool {
+        let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            let buffer = workspace.active_buffer().expect("nothing is open");
+            buffer.read(cx).document.is_modified()
+        };
+        self.window.update(&mut self.cx, look).unwrap()
+    }
+
+    /// Where something is, by what screen readers call it.
+    fn place_of(&self, name: &str, window: AnyWindowHandle) -> Option<Bounds<Pixels>> {
+        let mut cx = gpui::VisualTestContext::from_window(window, &self.cx);
+        cx.debug_bounds(name.to_owned().leak())
+    }
+
+    fn press(&mut self, button: &str) {
+        let place = self.place_of(button, self.window.into());
+        let place = place.unwrap_or_else(|| panic!("there is no “{button}”"));
+        self.click(place.center(), MouseButton::Left, 1);
+        self.settle();
+    }
+
+    /// Presses anything that has a name.
+    fn press_any(&mut self, window: AnyWindowHandle, pick: &dyn Fn(usize) -> usize) {
+        // From somewhere in the list to the next one that is on the screen.
+        let mut names = crate::ui::names::all();
+        let first = pick(names.len().max(1));
+        names.rotate_left(first);
+        names.retain(|name| name != "Quit Pad");
+        let shown = |name: &String| Some((self.place_of(name, window)?, name.clone()));
+        if let Some((place, name)) = names.iter().find_map(shown) {
+            println!("press {name}");
+            self.click_in(window, place.center(), MouseButton::Left, 1);
+            self.settle();
+        }
+    }
+
+    fn keys(&mut self, keys: &str) {
+        self.cx.simulate_keystrokes(self.window.into(), keys);
+        self.settle();
+    }
+
+    fn type_in(&mut self, text: &str) {
+        self.cx.simulate_input(self.window.into(), text);
+        self.settle();
     }
 
     fn open(&mut self, name: &str) {
@@ -276,6 +338,7 @@ fn commands() -> impl Iterator<Item = &'static commands::Entry> {
         A::ShowAll,
         A::Reveal,
         A::Minimize,
+        A::Zoom,
         A::Quit,
         A::CloseWindow,
     ];
@@ -472,6 +535,102 @@ fn a_document_in_two_windows(cx: &mut TestAppContext) {
     assert!(bench.text().starts_with("// changed\n"));
 }
 
+/// How far the tabs are scrolled, and how far they could be.
+fn tabs_scrolled(bench: &mut Bench) -> (f32, f32) {
+    let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
+        let strip = &workspace.tab_scroll;
+        (strip.offset().x.into(), strip.max_offset().x.into())
+    };
+    bench.window.update(&mut bench.cx, look).unwrap()
+}
+
+#[gpui::test]
+fn tabs_that_fit_do_not_scroll(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    for name in ["main.rs", "table.csv", "data.json", "prose.md"] {
+        bench.open(name);
+        for has_sidebar in [true, false] {
+            assert_eq!(
+                tabs_scrolled(&mut bench),
+                (0.0, 0.0),
+                "{name} {has_sidebar}"
+            );
+            bench.run(A::ToggleSidebar);
+        }
+    }
+    let size = size(px(420.0), px(500.0));
+    bench.cx.simulate_window_resize(bench.window.into(), size);
+    bench.settle();
+    let (offset, furthest) = tabs_scrolled(&mut bench);
+    assert!(furthest > 100.0);
+    assert_eq!(offset, -furthest, "the last tab is the one that is shown");
+    bench.run(A::Tab(1));
+    assert_eq!(tabs_scrolled(&mut bench).0, 0.0);
+}
+
+#[gpui::test]
+fn buttons_leave_the_keyboard_to_the_text(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    for button in [
+        "Document Map",
+        "Split Side by Side",
+        "Close Split",
+        "Symbols",
+        "Bookmarks and Highlights",
+        "Files",
+        "Sidebar",
+        "Sidebar",
+    ] {
+        bench.press(button);
+        bench.type_in("x");
+        assert!(bench.text().starts_with('x'), "after {button}");
+        bench.edit(Command::Undo);
+    }
+    // The field that had the focus is gone with its part of the sidebar.
+    bench.run(A::FindInFiles);
+    bench.type_in("name");
+    bench.press("Symbols");
+    bench.type_in("x");
+    assert!(bench.text().starts_with('x'));
+}
+
+#[gpui::test]
+fn the_sidebar_by_keyboard(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let folder = bench.files.path().to_owned();
+    bench.run(A::OpenPath(folder));
+    bench.open("main.rs");
+    bench.wait(500);
+    // From the file that is open to the next that starts with a letter.
+    bench.run(A::ShowFiles);
+    bench.keys("p enter");
+    bench.wait(500);
+    assert_eq!(bench.names(), ["main.rs", "prose.md"]);
+    bench.type_in("x");
+    assert!(bench.text().starts_with("x# A list"));
+    bench.run(A::ShowFiles);
+    bench.keys("up escape");
+    bench.type_in("y");
+    assert!(bench.text().starts_with("xy# A list"));
+    // Symbols, by the filter above them.
+    bench.open("main.rs");
+    bench.run(A::ShowSymbols);
+    bench.keys("end enter");
+    let caret = bench.with_view(|view, _, _| view.selections().primary().head);
+    assert_eq!(caret, CODE.find("Note {").unwrap());
+    // Files that go to the trash leave their tab, with what was in them.
+    bench.run(A::ShowFiles);
+    let trash = match cfg!(target_os = "macos") {
+        true => "cmd-backspace",
+        false => "delete",
+    };
+    bench.keys(&format!("t {trash}"));
+    bench.wait(500);
+    assert!(!bench.files.path().join("table.csv").exists());
+    assert!(bench.files.path().join("main.rs").exists());
+}
+
 #[gpui::test]
 fn a_comparison_goes_with_its_document(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -492,6 +651,135 @@ fn a_comparison_goes_with_its_document(cx: &mut TestAppContext) {
     // What was not wanted is not there when the file is opened again.
     bench.open("main.rs");
     assert_eq!(bench.text(), CODE);
+}
+
+/// Whatever the settings are, Pad looks before it writes.
+#[gpui::test(iterations = 10)]
+fn saving_does_not_undo_what_others_did(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let path = bench.files.path().join("main.rs");
+    let on_disk = || fs::read_to_string(&path).unwrap();
+    bench.cx.update(|cx| {
+        update_settings(cx, |settings| settings.check_for_changes = false);
+    });
+    bench.open("main.rs");
+    fs::write(&path, "theirs").unwrap();
+    // Nothing was changed here, so there is nothing to keep.
+    bench.run(A::Save);
+    bench.wait(500);
+    assert_eq!(
+        (bench.text().as_str(), on_disk().as_str()),
+        ("theirs", "theirs")
+    );
+
+    bench.edit(Command::Insert("mine, ".into()));
+    fs::write(&path, "theirs again").unwrap();
+    bench.run(A::Save);
+    bench.wait(500);
+    assert_eq!(on_disk(), "theirs again");
+    assert!(bench.is_modified());
+    // Once it was said, saving again means it. What was there is kept.
+    bench.run(A::Save);
+    bench.wait(500);
+    assert_eq!(on_disk(), "mine, theirs");
+    assert!(!bench.is_modified());
+    let versions = bench.cx.update(|cx| cx.state().versions.list(&path));
+    let versions = versions
+        .iter()
+        .map(|it| fs::read_to_string(&it.path).unwrap());
+    let versions: Vec<String> = versions.collect();
+    assert_eq!(versions, ["mine, theirs", "theirs again"]);
+
+    // Faster than the disk.
+    let burst = |_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+        let insert = |letter: &str| Box::new(Run(Command::Insert(letter.into())));
+        for letter in ["a", "b", "c", "d"] {
+            window.dispatch_action(insert(letter), cx);
+            window.dispatch_action(Box::new(Do(A::Save)), cx);
+        }
+        window.dispatch_action(insert("e"), cx);
+    };
+    bench.window.update(&mut bench.cx, burst).unwrap();
+    bench.wait(500);
+    assert_eq!(on_disk(), "mine, abcdtheirs");
+    assert!(bench.is_modified());
+    bench.edit(Command::Undo);
+    assert!(!bench.is_modified());
+}
+
+/// Nothing may still be on its way when the app is gone.
+#[gpui::test(iterations = 10)]
+fn saving_and_quitting_at_once(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("prose.md");
+    bench.edit(Command::Insert("closed, ".into()));
+    bench.open("main.rs");
+    let file = |name: &str| bench.files.path().join(name);
+    let (code, data) = (file("main.rs"), file("data.json"));
+    let quit = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+        let insert = |text: &str| Box::new(Run(Command::Insert(text.into())));
+        // Without answering the question whether to save it.
+        let prose = workspace.tabs.iter().find(|tab| tab.name(cx) == "prose.md");
+        let prose = prose.map(|tab| tab.id).unwrap();
+        workspace.forget_tab(prose, window, cx);
+        window.dispatch_action(insert("saved, "), cx);
+        window.dispatch_action(Box::new(Do(A::Save)), cx);
+        window.dispatch_action(insert("saved too, "), cx);
+        window.dispatch_action(Box::new(Do(A::Save)), cx);
+        window.dispatch_action(insert("not saved, "), cx);
+    };
+    bench.window.update(&mut bench.cx, quit).unwrap();
+    let mut next = bench.cx.new_app();
+    bench.cx.quit();
+    // As it is when the process ends, not when everything has come to rest.
+    let written = fs::read_to_string(&code).unwrap();
+    assert!(written.starts_with("saved, saved too, use"), "{written}");
+    let mut bench = Bench::start(&mut next, bench.home, bench.files);
+    bench.wait(500);
+    assert_eq!(bench.names(), ["main.rs"]);
+    assert!(bench.text().starts_with("saved, saved too, not saved, use"));
+    assert!(bench.is_modified());
+    let conflicts = |cx: &mut App| {
+        let all = cx.state().buffers.iter().filter_map(|it| it.upgrade());
+        all.filter(|buffer| buffer.read(cx).conflict.is_some())
+            .count()
+    };
+    assert_eq!(bench.cx.update(conflicts), 0);
+    assert_eq!(fs::read_to_string(&data).unwrap(), DATA);
+}
+
+#[gpui::test]
+fn mistakes_in_own_files_are_told(cx: &mut TestAppContext) {
+    let bench = Bench::new(cx);
+    let settings = bench.home.path().join("settings.toml");
+    fs::write(&settings, "# Mine\ntab-width = 3\nfont = \n").unwrap();
+    let theme = bench.home.path().join("themes/night.toml");
+    fs::create_dir_all(theme.parent().unwrap()).unwrap();
+    fs::write(&theme, "name = ").unwrap();
+    let mut bench = bench.restart();
+    let told = |bench: &Bench| bench.cx.update(|cx| cx.state().problems.len());
+    assert_eq!(told(&bench), 2);
+    bench.press("Open File");
+    bench.wait(500);
+    assert!(bench.text().starts_with("# Mine"));
+    // Put right, it is not mentioned any more.
+    bench.edit(Command::SelectAll);
+    bench.edit(Command::Insert("# Mine\ntab-width = 3\n".into()));
+    bench.run(A::Save);
+    bench.wait(2000);
+    assert_eq!(told(&bench), 1);
+    bench.press("OK");
+    assert_eq!(told(&bench), 0);
+    assert_eq!(bench.cx.update(|cx| cx.settings().tab_width), 3);
+    // Changed by hand a moment before it is changed in the window.
+    fs::write(&settings, "# Mine\ntab-width = 3\nwrap-column = 90\nna\n").unwrap();
+    bench
+        .cx
+        .update(|cx| update_settings(cx, |settings| settings.tab_width = 5));
+    let source = fs::read_to_string(&settings).unwrap();
+    assert_eq!(source, "# Mine\ntab-width = 5\nwrap-column = 90\n# na\n");
+    assert_eq!(bench.cx.update(|cx| cx.settings().wrap_column), 90);
+    assert_eq!(told(&bench), 1);
 }
 
 /// What is open, by window: names and texts.
@@ -537,20 +825,21 @@ fn everything_is_back_after_quitting(cx: &mut TestAppContext) {
     assert_eq!(everything_open(&bench.cx), before);
 }
 
+impl Bench {
+    fn settings_window(&self) -> Option<WindowHandle<Preferences>> {
+        let windows = self.cx.windows();
+        windows.into_iter().find_map(|window| window.downcast())
+    }
+}
+
 #[gpui::test]
 fn the_settings_window_shows_everything(cx: &mut TestAppContext) {
-    use crate::preferences::{Preferences, Section, open};
     let bench = Bench::new(cx);
     for section in Section::ALL {
-        bench.cx.update(|cx| open(section, cx));
+        bench.cx.update(|cx| crate::preferences::open(section, cx));
         bench.settle();
     }
-    let settings = bench
-        .cx
-        .windows()
-        .into_iter()
-        .find_map(|window| window.downcast::<Preferences>())
-        .expect("no settings window");
+    let settings = bench.settings_window().expect("no settings window");
     let mut cx = bench.cx.clone();
     for text in ["tab", "line end", "nothing like this", ""] {
         cx.simulate_keystrokes(settings.into(), "ctrl-a cmd-a backspace");
@@ -559,6 +848,90 @@ fn the_settings_window_shows_everything(cx: &mut TestAppContext) {
     for _ in 0..40 {
         cx.simulate_keystrokes(settings.into(), "tab space escape");
     }
+}
+
+/// The same in the settings, where everything that is changed takes effect at
+/// once.
+fn wander_in_settings(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
+    const KEYS: &str = "escape enter tab tab shift-tab up down left right space backspace delete \
+        ctrl-a cmd-a ctrl-shift-j cmd-shift-j ctrl-k f6";
+    const TYPED: [&str; 8] = ["a", "tab", "line", "80, 100", "*.log", "é", "3", ","];
+    let keys: Vec<&str> = KEYS.split_whitespace().collect();
+    for _ in 0..steps {
+        let Some(settings) = bench.settings_window() else {
+            bench.run(A::Settings);
+            bench.find_window();
+            continue;
+        };
+        let window = settings.into();
+        let position = point(px(pick(880) as f32), px(50.0 + pick(630) as f32));
+        match pick(12) {
+            0..=3 => bench.press_any(window, pick),
+            4 => {
+                println!("click {position:?}");
+                bench.click_in(window, position, MouseButton::Left, 1);
+            }
+            5 | 6 => {
+                let key = keys[pick(keys.len())];
+                println!("key {key}");
+                bench.cx.simulate_keystrokes(window, key);
+            }
+            7 => {
+                let text = TYPED[pick(TYPED.len())];
+                println!("type {text:?}");
+                bench.cx.simulate_input(window, text);
+            }
+            8 => {
+                let section = Section::ALL[pick(Section::ALL.len())];
+                println!("go to {section:?}");
+                bench.cx.update(|cx| crate::preferences::open(section, cx));
+            }
+            9 => {
+                let delta = point(px(0.0), px(pick(900) as f32 - 450.0));
+                println!("scroll by {delta:?}");
+                let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
+                cx.simulate_event(gpui::ScrollEvent {
+                    position,
+                    delta: gpui::ScrollDelta::Pixels(delta),
+                    ..Default::default()
+                });
+            }
+            10 => bench.run(A::NewNote),
+            _ => bench.wait(100 + 100 * pick(8) as u64),
+        }
+        bench.answer(pick);
+        bench.find_window();
+        bench.check();
+    }
+}
+
+/// What was set is what the file says.
+fn check_settings(bench: &mut Bench) {
+    bench.wait(3000);
+    let settings = bench.cx.update(|cx| cx.settings());
+    let file = bench.home.path().join("settings.toml");
+    println!("{}", fs::read_to_string(&file).unwrap_or_default());
+    let (read, problems) = pad_core::settings::Settings::load(&file);
+    // It may have been open in a tab, where anything can be written into it.
+    // What makes no sense at all changes nothing.
+    if problems.is_empty() || read != Default::default() {
+        assert_eq!(*settings, read);
+    }
+}
+
+#[gpui::test(iterations = 8)]
+fn wandering_about_in_the_settings(cx: &mut TestAppContext) {
+    let rng = cx.executor().rng();
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    bench.run(A::SplitRight);
+    wander_in_settings(&mut bench, 120, &move |count| rng.random_range(0..count));
+    check_settings(&mut bench);
+    assert_eq!(bench.cx.update(|cx| cx.state().problems.clone()), []);
+    let settings = bench.cx.update(|cx| cx.settings());
+    let bench = bench.restart();
+    let restored = bench.cx.update(|cx| cx.settings());
+    assert_eq!(*settings, *restored);
 }
 
 /// What Pad calls saved has to be in the file.
@@ -585,7 +958,7 @@ fn check_files(bench: &mut Bench) {
 }
 
 /// Someone who does not know what they are doing.
-fn wander(cx: &mut TestAppContext, steps: usize, pick: &dyn Fn(usize) -> usize) {
+fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
     const KEYS: &str = "escape enter tab shift-tab up down left right backspace delete home end \
         pageup pagedown shift-down shift-right shift-end alt-up alt-down space f3 \
         ctrl-d ctrl-z ctrl-a ctrl-x ctrl-v ctrl-s ctrl-f ctrl-p \
@@ -594,17 +967,17 @@ fn wander(cx: &mut TestAppContext, steps: usize, pick: &dyn Fn(usize) -> usize) 
     let keys: Vec<&str> = KEYS.split_whitespace().collect();
     let names = ["main.rs", "table.csv", "data.json", "prose.md", "empty.txt"];
     let all: Vec<_> = commands().collect();
-    let mut bench = Bench::new(cx);
     for _ in 0..steps {
         let window = bench.window.into();
-        // Not on the title bar: the test platform cannot move windows.
+        // Not on the title bar, which the test platform cannot move windows by.
         let somewhere = || point(px(pick(1200) as f32), px(45.0 + pick(750) as f32));
-        match pick(22) {
+        match pick(25) {
             0..=8 => {
                 let entry = all[pick(all.len())];
                 println!("command {}", entry.id);
                 bench.act(entry.what.action());
             }
+            22..=24 => bench.press_any(window, pick),
             9 | 10 => {
                 let key = keys[pick(keys.len())];
                 println!("key {key}");
@@ -695,12 +1068,32 @@ fn wander(cx: &mut TestAppContext, steps: usize, pick: &dyn Fn(usize) -> usize) 
         bench.find_window();
         bench.check();
     }
+}
+
+/// Whatever it has come to, all of it is there again next time.
+fn check_restart(mut bench: Bench) {
     // What others have changed has to be noticed first.
+    bench.cx.update(|cx| {
+        update_settings(cx, |settings| settings.check_for_changes = true);
+    });
     bench.wait(5000);
     bench.decline();
     check_files(&mut bench);
-    // Whatever it has come to, all of it is there again next time.
+    let comes_back = bench.cx.update(|cx| cx.settings().restore_windows);
+    let unsaved = |cx: &mut App| {
+        let all = cx.state().buffers.iter().filter_map(|it| it.upgrade());
+        let all = all.filter(|buffer| buffer.read(cx).needs_saving());
+        all.map(|buffer| buffer.read(cx).document.text().to_string())
+            .collect()
+    };
+    let unsaved: Vec<String> = bench.cx.update(unsaved);
     let mut lost: Vec<_> = everything_open(&bench.cx).into_iter().flatten().collect();
+    if !comes_back {
+        // Then it is what is in no file yet, all in one window.
+        lost.retain(|(_, text)| unsaved.contains(text));
+        lost.sort();
+        lost.dedup();
+    }
     println!("restart");
     let mut bench = bench.restart();
     bench.wait(500);
@@ -722,5 +1115,24 @@ fn wander(cx: &mut TestAppContext, steps: usize, pick: &dyn Fn(usize) -> usize) 
 #[gpui::test(iterations = 12)]
 fn wandering_about(cx: &mut TestAppContext) {
     let rng = cx.executor().rng();
-    wander(cx, 150, &move |count| rng.random_range(0..count));
+    let mut bench = Bench::new(cx);
+    let folder = bench.files.path().to_owned();
+    bench.run(A::OpenPath(folder));
+    wander(&mut bench, 150, &move |count| rng.random_range(0..count));
+    check_restart(bench);
+}
+
+/// The same with settings that nobody would think of.
+#[gpui::test(iterations = 12)]
+fn wandering_about_with_other_settings(cx: &mut TestAppContext) {
+    let rng = cx.executor().rng();
+    let pick = move |count| rng.random_range(0..count);
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    for _ in 0..3 {
+        wander_in_settings(&mut bench, 40, &pick);
+        wander(&mut bench, 50, &pick);
+    }
+    check_settings(&mut bench);
+    check_restart(bench);
 }

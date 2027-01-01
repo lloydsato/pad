@@ -18,7 +18,7 @@ use crate::{
     buffer::Buffer,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui,
+    ui::{self, Named},
 };
 
 const GROUP: f32 = 28.0;
@@ -311,7 +311,7 @@ impl Results {
         div()
             .id(("group", index))
             .role(Role::ListItem)
-            .aria_label(format!("{}, {matches}", group.name))
+            .named(format!("{}, {matches}", group.name))
             .aria_expanded(!group.is_closed)
             .flex()
             .items_center()
@@ -355,7 +355,7 @@ impl Results {
         // Tabs would be drawn as nothing.
         let text = line.text.replace('\t', " ");
         let style = HighlightStyle {
-            background_color: Some(skin.selection),
+            background_color: Some(skin.same_text),
             ..HighlightStyle::default()
         };
         let highlights: Vec<(Range<usize>, HighlightStyle)> = line
@@ -368,7 +368,7 @@ impl Results {
         div()
             .id(("line", group * 1_000_003 + index))
             .role(Role::ListItem)
-            .aria_label(format!("Line {}: {text}", line.line + 1))
+            .named(format!("Line {}: {text}", line.line + 1))
             .flex()
             .items_center()
             .gap(px(14.0))
@@ -430,7 +430,7 @@ impl Render for Results {
             }
         })
         .role(Role::List)
-        .aria_label("Matches")
+        .named("Matches")
         .track_focus(&self.focus)
         .on_key_down(cx.listener(Self::on_key));
         div()

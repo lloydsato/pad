@@ -8,9 +8,9 @@ use std::{cell::Cell, rc::Rc};
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyDownEvent, MouseButton, Pixels, Render, Role, ScrollHandle, SharedString,
-    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
-    WindowOptions, canvas, div, point, prelude::*, px, size,
+    IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Subscription,
+    Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions,
+    canvas, div, point, prelude::*, px, size,
 };
 use pad_core::command::Command;
 
@@ -18,12 +18,14 @@ use crate::{
     assets::Icon,
     commands::{AppCommand, Do},
     editor::{EditorView, Run, ViewEvent},
-    frame, macros,
+    frame::{self, Grip},
+    macros,
     menu::{Closed, Menu},
     picker::{Opening, Picker},
+    problems,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui,
+    ui::{self, Named, Rounding},
 };
 use rows::Row;
 use shortcuts::Capture;
@@ -90,6 +92,7 @@ pub struct Preferences {
     focus: FocusHandle,
     picker: Option<(Entity<Picker>, Subscription)>,
     menu: Option<(Entity<Menu>, Subscription)>,
+    grip: Grip,
     /// The command the menu is for.
     menu_for: Option<String>,
     capture: Option<Capture>,
@@ -198,6 +201,7 @@ impl Preferences {
             focus: cx.focus_handle(),
             picker: None,
             menu: None,
+            grip: Grip::default(),
             menu_for: None,
             capture: None,
             language: "markdown".to_owned(),
@@ -345,7 +349,7 @@ impl Preferences {
         div()
             .id("navigation")
             .role(Role::TabList)
-            .aria_label("Settings")
+            .named("Settings")
             .flex()
             .flex_col()
             .flex_none()
@@ -359,7 +363,7 @@ impl Preferences {
                 div()
                     .id(section.title())
                     .role(Role::Tab)
-                    .aria_label(section.title())
+                    .named(section.title())
                     .aria_selected(is_on)
                     .tab_index(0)
                     .flex()
@@ -537,7 +541,7 @@ impl Preferences {
         div()
             .id(id)
             .role(Role::ComboBox)
-            .aria_label(label)
+            .named(label)
             .aria_value(value.clone())
             .tab_index(0)
             .relative()
@@ -587,8 +591,8 @@ impl Render for Preferences {
         };
         let contents = self.contents(window, cx);
         let buttons = frame::has_own_buttons(window).then(|| {
-            ui::icon_button("close-settings", Icon::Close, "Close", 28.0, false, cx)
-                .on_click(|_, window, _| window.remove_window())
+            let close = ui::icon_button("close-settings", Icon::Close, "Close", 28.0, false, cx);
+            frame::pressable(close).on_click(|_, window, _| window.remove_window())
         });
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
         let header = div()
@@ -608,7 +612,7 @@ impl Render for Preferences {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(div().w(px(220.0)).child(ui::field_box(
+            .child(frame::pressable(div().w(px(220.0))).child(ui::field_box(
                 &self.search,
                 "Search settings",
                 Some(icon.into_any_element()),
@@ -635,16 +639,6 @@ impl Render for Preferences {
                 .child(text)
         });
         let asking = self.capture_bar(&skin, cx);
-        let drag = |this: gpui::Div| {
-            this.window_control_area(gpui::WindowControlArea::Drag)
-                .on_mouse_down(MouseButton::Left, |event, window, _| {
-                    if event.click_count == 2 {
-                        window.titlebar_double_click();
-                    } else {
-                        window.start_window_move();
-                    }
-                })
-        };
         let root = div()
             .key_context("Settings")
             .track_focus(&self.focus)
@@ -676,7 +670,7 @@ impl Render for Preferences {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .child(drag(div().flex_none().h(px(48.0)).w_full()))
+                    .child(self.grip.bar(div().flex_none().h(px(48.0)).w_full()))
                     .child(self.navigation(is_searching, &skin, cx)),
             )
             .child(
@@ -688,23 +682,27 @@ impl Render for Preferences {
                     .min_w_0()
                     .my(px(8.0))
                     .mr(px(8.0))
-                    .rounded(px(10.0))
                     .bg(skin.sheet)
-                    .child(drag(
-                        div().w_full().flex_none().child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .child(div().flex_1().min_w_0().child(header))
-                                .children(buttons.map(|buttons| {
-                                    div().flex_none().pr(px(14.0)).pt(px(6.0)).child(buttons)
-                                })),
+                    .child(
+                        self.grip.bar(
+                            div().w_full().flex_none().child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .child(div().flex_1().min_w_0().child(header))
+                                    .children(buttons.map(|buttons| {
+                                        div().flex_none().pr(px(14.0)).pt(px(6.0)).child(buttons)
+                                    })),
+                            ),
                         ),
-                    ))
+                    )
                     .child(contents)
                     .children(asking)
-                    .children(message),
+                    .children(message)
+                    .children(problems::bar(cx))
+                    .child(ui::corner_covers(Rounding::all(10.0), skin.desk)),
             )
+            .child(self.grip.watch())
             .children(self.picker.as_ref().map(|(picker, _)| picker.clone()))
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()));
         frame::framed(root, window, cx)

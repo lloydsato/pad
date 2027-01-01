@@ -1,11 +1,13 @@
 //! The edge of a window where the system leaves drawing it to the app, which is
 //! the case on most Linux desktops: round corners, a shadow, and borders to get
-//! hold of.
+//! hold of. And what every window is moved by, its title bar.
+
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, HitboxBehavior, MouseButton,
-    Pixels, Point, ResizeEdge, Size, Tiling, Window, WindowBackgroundAppearance, canvas, div,
-    point, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, HitboxBehavior,
+    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Size, Tiling, Window,
+    WindowBackgroundAppearance, WindowControlArea, canvas, div, point, prelude::*, px,
 };
 
 use crate::skin::ActiveSkin;
@@ -13,6 +15,56 @@ use crate::skin::ActiveSkin;
 /// Room around the window for its shadow, and to get hold of its border.
 const MARGIN: f32 = 12.0;
 const RADIUS: f32 = 12.0;
+
+/// Moves a window that is dragged by its title bar. A press alone does nothing:
+/// the system would take the mouse over, and a click would never end.
+#[derive(Clone, Default)]
+pub struct Grip(Rc<Cell<bool>>);
+
+impl Grip {
+    /// Makes an element part of the title bar.
+    pub fn bar<E: InteractiveElement>(&self, element: E) -> E {
+        let is_held = self.0.clone();
+        element
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, move |event, window, _| {
+                is_held.set(event.click_count == 1);
+                if event.click_count == 2 {
+                    // What this does is a setting on macOS. Windows does it
+                    // before the app hears of the press.
+                    match cfg!(target_os = "macos") {
+                        true => window.titlebar_double_click(),
+                        false => window.zoom_window(),
+                    }
+                }
+            })
+    }
+
+    /// Belongs somewhere in the window. The pointer may leave the bar before
+    /// it is known to be dragged.
+    pub fn watch(&self) -> impl IntoElement + use<> {
+        let (moved, released) = (self.0.clone(), self.0.clone());
+        canvas(
+            |_, _, _| {},
+            move |_, (), window, _| {
+                window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                    if phase == DispatchPhase::Capture && moved.take() && event.dragging() {
+                        window.start_window_move();
+                    }
+                });
+                window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| released.set(false));
+            },
+        )
+        .absolute()
+        .size(px(0.0))
+    }
+}
+
+/// For what can be pressed in a title bar, which is no place to move the window
+/// by. Some systems decide that before the app hears of the press.
+pub fn pressable<E: InteractiveElement>(element: E) -> E {
+    element.block_mouse_except_scroll()
+}
 
 /// What the window has to be for the corners outside of the frame to be clear.
 pub fn background() -> WindowBackgroundAppearance {

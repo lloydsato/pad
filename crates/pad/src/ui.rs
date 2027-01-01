@@ -3,9 +3,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, BoxShadow, Context, Div, ElementId, Entity, Hsla,
-    IntoElement, KeyDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, TextRun,
-    Window, canvas, div, font, point, prelude::*, px,
+    Anchor, AnyElement, App, AppContext, Bounds, BoxShadow, Context, Div, ElementId, Entity, Hsla,
+    IntoElement, KeyContext, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point,
+    Render, Role, SharedString, Stateful, TextRun, Window, anchored, canvas, deferred, div, font,
+    point, prelude::*, px,
 };
 
 use crate::{
@@ -35,6 +36,48 @@ pub fn text_width(text: &str, size: f32, window: &Window) -> f32 {
         .text_system()
         .shape_line(text, px(size), &[run], None);
     f32::from(line.width()).ceil()
+}
+
+// ----- names --------------------------------------------------------------------
+
+/// What screen readers call an element. Tests find it by that name as well.
+pub trait Named: StatefulInteractiveElement {
+    fn named(self, name: impl Into<SharedString>) -> Self {
+        let name = name.into();
+        #[cfg(test)]
+        names::note(&name);
+        let selector = name.clone();
+        self.debug_selector(move || selector.to_string())
+            .aria_label(name)
+    }
+}
+
+impl<E: StatefulInteractiveElement> Named for E {}
+
+/// Every name there was, for tests that try whatever they find.
+#[cfg(test)]
+pub mod names {
+    use std::{cell::RefCell, collections::BTreeSet};
+
+    thread_local! {
+        static ALL: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+    }
+
+    pub fn note(name: &str) {
+        ALL.with(|all| {
+            if !all.borrow().contains(name) {
+                all.borrow_mut().insert(name.to_owned());
+            }
+        });
+    }
+
+    pub fn all() -> Vec<String> {
+        ALL.with(|all| all.borrow().iter().cloned().collect())
+    }
+
+    pub fn forget() {
+        ALL.with(|all| all.borrow_mut().clear());
+    }
 }
 
 // ----- shortcuts ---------------------------------------------------------------
@@ -160,7 +203,12 @@ pub struct Tooltip {
 }
 
 impl Render for Tooltip {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // GPUI does not notice that the button under the pointer is covered.
+        let is_covered = |context: &KeyContext| context.contains(IN_POPUP);
+        if window.context_stack().iter().any(is_covered) {
+            return div();
+        }
         let skin = cx.skin();
         div().pt(px(4.0)).child(
             div()
@@ -278,11 +326,7 @@ pub fn plain_button(
         Look::Filled => outer_focus_ring(&skin, true),
         _ => focus_ring(&skin),
     };
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label)
-        .tab_index(0)
+    as_button(div().id(id), label, ring)
         .flex()
         .flex_none()
         .items_center()
@@ -296,8 +340,29 @@ pub fn plain_button(
         })
         .hover(move |style| style.bg(hover).text_color(hover_ink))
         .active(|style| style.opacity(0.7))
-        .focus_visible(move |style| style.shadow(ring.clone()))
         .child(icon.show())
+}
+
+/// Makes something a button: for screen readers, for the keyboard, and for the
+/// mouse.
+pub fn as_button(
+    element: Stateful<Div>,
+    label: impl Into<SharedString>,
+    ring: Vec<BoxShadow>,
+) -> Stateful<Div> {
+    element
+        .role(Role::Button)
+        .named(label)
+        .tab_index(0)
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .on_mouse_down(MouseButton::Left, keep_press)
+}
+
+/// A press on a button is for nothing behind it, and the focus stays where it
+/// is, mostly in the text.
+pub fn keep_press(_: &MouseDownEvent, window: &mut Window, cx: &mut App) {
+    window.prevent_default();
+    cx.stop_propagation();
 }
 
 /// The same for a command: its name, shortcut and effect come from the table.
@@ -331,11 +396,7 @@ pub fn button(
     } else {
         skin.hover
     };
-    div()
-        .id(id)
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .tab_index(0)
+    as_button(div().id(id), label.clone(), ring)
         .flex()
         .flex_none()
         .items_center()
@@ -360,7 +421,6 @@ pub fn button(
         })
         .hover(move |style| style.bg(hover))
         .active(|style| style.opacity(0.75))
-        .focus_visible(move |style| style.shadow(ring.clone()))
         .child(label)
 }
 
@@ -387,7 +447,7 @@ pub fn switch(
     div()
         .id(id)
         .role(Role::Switch)
-        .aria_label(label)
+        .named(label)
         .aria_toggled(is_on.into())
         .tab_index(0)
         .flex()
@@ -436,7 +496,7 @@ pub fn choices<T: Clone + PartialEq + 'static>(
             div()
                 .id((id, index))
                 .role(Role::RadioButton)
-                .aria_label(format!("{label}: {title}"))
+                .named(format!("{label}: {title}"))
                 .aria_toggled(is_on.into())
                 .tab_index(0)
                 .flex()
@@ -471,7 +531,7 @@ pub fn field_box(
     div()
         .id(("field", view.entity_id()))
         .role(Role::TextInput)
-        .aria_label(label)
+        .named(label)
         .aria_value(text)
         .flex()
         .items_center()
@@ -515,6 +575,24 @@ impl Rounding {
             bottom_right: radius,
         }
     }
+}
+
+/// A strip that says something and has buttons for what can be done about it.
+pub fn notice(icon: Icon, text: &str, skin: &Skin) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(10.0))
+        .w_full()
+        .min_h(px(44.0))
+        .py(px(7.0))
+        .px(px(18.0))
+        .border_color(skin.line)
+        .bg(skin.pens[0].opacity(if skin.is_dark { 0.3 } else { 0.28 }))
+        .text_size(px(13.0))
+        .child(icon.show())
+        .child(div().flex_1().min_w_0().child(text.to_owned()))
 }
 
 /// Makes corners round by painting what is outside of them over whatever the
@@ -564,6 +642,37 @@ pub fn paint_corner(
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }
+}
+
+/// How far up menus and lists are.
+pub const POPUP: usize = 3;
+
+/// The key context of what has the focus while it is open, and covers the rest.
+pub const IN_POPUP: &str = "Popup";
+
+/// A menu or a list that stays until something is chosen or something else is
+/// pressed. Meanwhile nothing behind it reacts to the mouse.
+pub fn popup(
+    panel: impl IntoElement,
+    position: Point<Pixels>,
+    anchor: Anchor,
+    close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    window: &Window,
+) -> impl IntoElement {
+    let panel = anchored()
+        .position(position)
+        .anchor(anchor)
+        .snap_to_window_with_margin(px(8.0))
+        .child(panel);
+    let whole = window.viewport_size();
+    let everything = div()
+        .w(whole.width)
+        .h(whole.height)
+        .occlude()
+        .on_any_mouse_down(close)
+        .child(panel);
+    let origin = point(px(0.0), px(0.0));
+    deferred(anchored().position(origin).child(everything)).with_priority(POPUP)
 }
 
 /// The shadow under things that float: menus, the palette, dialogs.

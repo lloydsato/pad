@@ -525,7 +525,7 @@ impl SymbolKind {
         match self {
             Self::Heading => "Heading",
             Self::Module => "Module",
-            Self::Class => "Class",
+            Self::Class => "Type",
             Self::Interface => "Interface",
             Self::Enum => "Enum",
             Self::Type => "Type",

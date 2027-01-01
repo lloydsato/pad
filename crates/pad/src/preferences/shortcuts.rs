@@ -13,7 +13,8 @@ use crate::{
     menu::{Closed, Line, Menu},
     skin::Skin,
     state::{AppState, update_settings},
-    ui,
+    ui::{self, Named},
+    workspace::reveal,
 };
 
 const ROW: f32 = 36.0;
@@ -173,7 +174,7 @@ impl Preferences {
         div()
             .id(SharedString::from(format!("shortcut-{id}")))
             .role(Role::Button)
-            .aria_label(label)
+            .named(label)
             .tab_index(0)
             .group("shortcut")
             .flex()
@@ -291,7 +292,7 @@ impl Preferences {
             lines.push(Line::new("Edit", move |_, cx| {
                 crate::workspace::open_files(vec![edited.clone().into()], cx);
             }));
-            lines.push(Line::new("Show File", move |_, cx| cx.reveal_path(&shown)));
+            lines.push(Line::new("Show File", move |_, cx| reveal(&shown, cx)));
         }
         let menu = Menu::open(lines, position, Anchor::TopLeft, window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &Closed, cx| {
@@ -451,7 +452,7 @@ impl Preferences {
         let bar = div()
             .id("capture")
             .role(Role::Status)
-            .aria_label(text.clone())
+            .named(text.clone())
             .flex()
             .flex_none()
             .items_center()

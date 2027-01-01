@@ -104,9 +104,37 @@ pub fn load(path: &Path, encoding: Option<Encoding>) -> io::Result<Loaded> {
     })
 }
 
+/// What is known about a file that is about to be written over.
+#[derive(Clone, Debug)]
+pub struct Known {
+    /// How it was when it was read or written last.
+    pub stamp: Option<Stamp>,
+    /// What was in it then.
+    pub text: Text,
+}
+
+impl Known {
+    /// Refuses if another app wrote to the file since then.
+    pub fn check(&self, path: &Path, encoding: Encoding) -> Result<(), SaveError> {
+        let there = Stamp::of(path);
+        if there.is_none() || there == self.stamp {
+            return Ok(());
+        }
+        // Some disks change the time of a file on their own.
+        let is_same = |encoding| load(path, encoding).is_ok_and(|file| file.text == self.text);
+        if is_same(Some(encoding)) || is_same(None) {
+            Ok(())
+        } else {
+            Err(SaveError::Changed)
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum SaveError {
     Io(io::Error),
+    /// Another app wrote to the file in the meantime.
+    Changed,
     /// These characters do not exist in the chosen encoding.
     CannotEncode {
         encoding: Encoding,
@@ -126,6 +154,7 @@ impl std::fmt::Display for SaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Io(error) => f.write_str(&explain(error)),
+            Self::Changed => f.write_str("Another app changed the file in the meantime"),
             Self::CannotEncode {
                 encoding, count, ..
             } => write!(
@@ -219,10 +248,16 @@ fn write_through(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Replaces a file in one step, for Pad's own files: whoever reads it sees the
 /// old contents or the new, never half.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    // A link stays one. Many people keep their settings elsewhere that way.
+    let target = fs::canonicalize(path);
+    let path = target.as_deref().unwrap_or(path);
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(bytes)?;
+    if let Ok(metadata) = fs::metadata(path) {
+        file.as_file().set_permissions(metadata.permissions())?;
+    }
     file.as_file().sync_all()?;
     file.persist(path)?;
     Ok(())
@@ -283,6 +318,22 @@ impl Versions {
             fs::remove_file(&version.path)?;
         }
         Ok(())
+    }
+
+    /// Keeps a copy of what is in a file, before it is written over.
+    pub fn record_file(&self, path: &Path) -> io::Result<()> {
+        let metadata = fs::metadata(path)?;
+        if metadata.len() == 0 || metadata.len() > VERSION_LIMIT as u64 {
+            return Ok(());
+        }
+        let bytes = fs::read(path)?;
+        // As old as the file is, but after the versions there are already.
+        let written = metadata.modified().unwrap_or(UNIX_EPOCH);
+        let time = match self.list(path).first() {
+            Some(last) => written.max(last.time + Duration::from_millis(1)),
+            None => written,
+        };
+        self.record(path, &bytes, time)
     }
 
     /// The versions of a file, newest first.
@@ -462,6 +513,70 @@ mod tests {
         assert_ne!(loaded.stamp, Stamp::of(&path));
         assert!(load(folder.path(), None).is_err());
         assert!(load(&folder.path().join("none"), None).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_file_keeps_links_and_permissions() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let folder = tempfile::tempdir().unwrap();
+        let (real, link) = (folder.path().join("real"), folder.path().join("link"));
+        write(&real, "old");
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o640)).unwrap();
+        symlink(&real, &link).unwrap();
+        write_atomically(&link, b"new").unwrap();
+        assert!(fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert_eq!(fs::read(&real).unwrap(), b"new");
+        let mode = fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+
+    #[test]
+    fn what_others_wrote_is_not_written_over() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = &folder.path().join("a.txt");
+        write(path, "mine");
+        let known = Known {
+            stamp: Stamp::of(path),
+            text: Text::from("mine"),
+        };
+        let utf8 = Encoding::Utf8;
+        known.check(path, utf8).unwrap();
+        // The same text with another time is no change.
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(UNIX_EPOCH).unwrap();
+        known.check(path, utf8).unwrap();
+        write(path, "theirs");
+        let refused = known.check(path, utf8);
+        assert!(matches!(refused, Err(SaveError::Changed)));
+        // There is nothing to lose in a file that is gone.
+        fs::remove_file(path).unwrap();
+        known.check(path, utf8).unwrap();
+    }
+
+    #[test]
+    fn what_is_written_over_is_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let versions = Versions::new(folder.path().join("versions"));
+        let path = &folder.path().join("a.txt");
+        write(path, "");
+        versions.record_file(path).unwrap();
+        assert!(versions.list(path).is_empty());
+        write(path, "from the start");
+        let long_ago = UNIX_EPOCH + DAY;
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(long_ago).unwrap();
+        versions.record_file(path).unwrap();
+        assert_eq!(versions.list(path)[0].time, long_ago);
+        versions
+            .record(path, b"saved", UNIX_EPOCH + DAY * 9)
+            .unwrap();
+        // An old file that came back is still the newest version.
+        versions.record_file(path).unwrap();
+        let list = versions.list(path);
+        let texts = list.iter().map(|it| fs::read_to_string(&it.path).unwrap());
+        let texts: Vec<String> = texts.collect();
+        assert_eq!(texts, ["from the start", "saved", "from the start"]);
     }
 
     #[test]

@@ -19,7 +19,11 @@ use pad_core::{
 };
 
 use super::{EditorView, ViewEvent};
-use crate::{skin::ActiveSkin, state::AppState, ui};
+use crate::{
+    skin::ActiveSkin,
+    state::AppState,
+    ui::{self, Named},
+};
 
 /// Something to write, offered below the caret.
 #[derive(Clone)]
@@ -628,7 +632,7 @@ impl EditorView {
                         div()
                             .id(index)
                             .role(Role::ListBoxOption)
-                            .aria_label(offer.text.clone())
+                            .named(offer.text.clone())
                             .aria_selected(is_chosen)
                             .flex()
                             .items_center()
@@ -667,7 +671,7 @@ impl EditorView {
         let popup = div()
             .id("offers")
             .role(Role::ListBox)
-            .aria_label("Suggestions")
+            .named("Suggestions")
             .occlude()
             .w(px(width))
             .p(px(5.0))

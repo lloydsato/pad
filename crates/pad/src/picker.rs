@@ -6,8 +6,8 @@ use std::{ops::Range, rc::Rc};
 use gpui::{
     Anchor, App, AppContext, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable,
     FontWeight, HighlightStyle, IntoElement, KeyDownEvent, Pixels, Point, Render, Role,
-    ScrollStrategy, SharedString, StyledText, Subscription, UniformListScrollHandle, Window,
-    anchored, deferred, div, point, prelude::*, px, uniform_list,
+    ScrollStrategy, SharedString, StyledText, Subscription, UniformListScrollHandle, Window, div,
+    point, prelude::*, px, uniform_list,
 };
 use pad_core::{command::Command, fuzzy};
 
@@ -16,7 +16,7 @@ use crate::{
     editor::{EditorView, Run, ViewEvent},
     menu::Closed,
     skin::ActiveSkin,
-    ui,
+    ui::{self, Named},
 };
 
 const ROW: f32 = 28.0;
@@ -225,7 +225,7 @@ impl Picker {
         div()
             .id(row)
             .role(Role::ListBoxOption)
-            .aria_label(choice.title.clone())
+            .named(choice.title.clone())
             .aria_selected(is_chosen)
             .flex()
             .items_center()
@@ -293,7 +293,8 @@ impl Render for Picker {
         let panel = div()
             .id("picker")
             .role(Role::Dialog)
-            .aria_label(self.label)
+            .named(self.label)
+            .key_context(ui::IN_POPUP)
             .occlude()
             .flex()
             .flex_col()
@@ -311,7 +312,6 @@ impl Render for Picker {
                     cx.stop_propagation();
                 }
             }))
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .child(
                 div()
                     .p(px(PAD + 3.0))
@@ -344,17 +344,11 @@ impl Render for Picker {
                 div()
                     .id("choices-box")
                     .role(Role::ListBox)
-                    .aria_label(self.label)
+                    .named(self.label)
                     .pb(px(PAD))
                     .child(list),
             );
-        deferred(
-            anchored()
-                .position(self.position)
-                .anchor(Anchor::TopRight)
-                .snap_to_window_with_margin(px(8.0))
-                .child(panel),
-        )
-        .with_priority(3)
+        let close = cx.listener(|this, _, window, cx| this.close(window, cx));
+        ui::popup(panel, self.position, Anchor::TopRight, close, window)
     }
 }

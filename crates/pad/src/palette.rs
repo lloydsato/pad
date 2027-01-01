@@ -36,7 +36,7 @@ use crate::{
     menu::Closed,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
-    ui,
+    ui::{self, Named},
     workspace::{Workspace, file_icon, readable_path},
 };
 
@@ -1025,7 +1025,7 @@ impl Palette {
         div()
             .id(index)
             .role(Role::ListBoxOption)
-            .aria_label(format!("{}, {}", item.title, item.detail))
+            .named(format!("{}, {}", item.title, item.detail))
             .aria_selected(is_chosen)
             .h(px(ROW))
             .w_full()
@@ -1285,7 +1285,8 @@ impl Render for Palette {
         let panel = div()
             .id("palette")
             .role(Role::Dialog)
-            .aria_label(self.mode.placeholder())
+            .named(self.mode.placeholder())
+            .key_context(ui::IN_POPUP)
             .occlude()
             .flex()
             .flex_col()
@@ -1326,7 +1327,7 @@ impl Render for Palette {
                         div()
                             .id("palette-field")
                             .role(Role::ComboBox)
-                            .aria_label(self.mode.placeholder())
+                            .named(self.mode.placeholder())
                             .flex_1()
                             .h(px(26.0))
                             .child(self.field.clone()),

@@ -1,8 +1,8 @@
 //! Drawing a window.
 
 use gpui::{
-    Anchor, App, AppContext, Bounds, Context, CursorStyle, Div, Entity, ExternalPaths, FontWeight,
-    Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role,
+    Anchor, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, ExternalPaths,
+    FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role,
     ScrollHandle, SharedString, Stateful, Window, WindowControlArea, canvas, div, fill, point,
     prelude::*, px, relative,
 };
@@ -16,9 +16,10 @@ use crate::{
     editor::EditorView,
     frame, macros,
     menu::Line,
+    problems,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Rounding},
+    ui::{self, Named, Rounding},
 };
 
 const TITLE_BAR: f32 = 44.0;
@@ -119,7 +120,8 @@ impl Workspace {
             .child(if IS_MAC {
                 div().into_any_element()
             } else {
-                ui::icon_button("main-menu", Icon::Menu, "Menu", 28.0, false, cx)
+                let menu = ui::icon_button("main-menu", Icon::Menu, "Menu", 28.0, false, cx);
+                frame::pressable(menu)
                     .on_click(cx.listener(|this, _, window, cx| {
                         let lines = commands::menus(cx)
                             .into_iter()
@@ -141,13 +143,13 @@ impl Workspace {
                     }))
                     .into_any_element()
             })
-            .child(ui::command_button(
+            .child(frame::pressable(ui::command_button(
                 "toggle-sidebar",
                 Icon::PanelLeft,
                 28.0,
                 false,
                 cx,
-            ));
+            )));
 
         let is_split = self.panes.len() > 1;
         let split = if is_split {
@@ -156,19 +158,9 @@ impl Workspace {
             "split-right"
         };
         let has_map = cx.settings().document_map;
-        div()
-            .flex()
-            .flex_none()
-            .items_end()
-            .h(px(TITLE_BAR))
-            .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count == 2 {
-                    window.titlebar_double_click();
-                } else {
-                    window.start_window_move();
-                }
-            })
+        let bar = div().flex().flex_none().items_end().h(px(TITLE_BAR));
+        self.grip
+            .bar(bar)
             .child(side)
             .child(self.tab_strip(&skin, cx))
             .child(
@@ -180,14 +172,20 @@ impl Workspace {
                     .h(px(TAB))
                     .pl(px(6.0))
                     .pr(px(10.0))
-                    .child(ui::command_button(split, Icon::Split, 28.0, is_split, cx))
-                    .child(ui::command_button(
+                    .child(frame::pressable(ui::command_button(
+                        split,
+                        Icon::Split,
+                        28.0,
+                        is_split,
+                        cx,
+                    )))
+                    .child(frame::pressable(ui::command_button(
                         "toggle-map",
                         Icon::Map,
                         28.0,
                         has_map,
                         cx,
-                    ))
+                    )))
                     .when(frame::has_own_buttons(window), |this| {
                         this.child(window_buttons(window, cx))
                     }),
@@ -198,14 +196,23 @@ impl Workspace {
         let active = self.active_tab().map(|tab| tab.id);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let is_active = Some(tab.id) == active;
-            let is_flush = index == 0 && self.sidebar_shown.is_some();
+            let (is_first, is_last) = (index == 0, index + 1 == self.tabs.len());
+            let is_flush = is_first && self.sidebar_shown.is_some();
             // Reaches over its neighbours, so that scrolling to a tab shows its
-            // feet as well, clear of where the strip fades out.
-            div()
-                .flex_none()
-                .px(px(FADE))
-                .mx(px(-FADE))
-                .child(self.tab_button(tab, is_active, is_flush, skin, cx))
+            // feet as well, clear of where the strip fades out. At both ends
+            // there is only room for a foot: what reaches out of the strip
+            // would make it scroll although everything fits.
+            let wrapper = div().flex_none();
+            let wrapper = match (is_first, is_flush) {
+                (true, true) => wrapper,
+                (true, false) => wrapper.pl(px(FOOT)),
+                _ => wrapper.pl(px(FADE)).ml(px(-FADE)),
+            };
+            let wrapper = match is_last {
+                true => wrapper.pr(px(FOOT)),
+                false => wrapper.pr(px(FADE)).mr(px(-FADE)),
+            };
+            wrapper.child(self.tab_button(tab, is_active, is_flush, skin, cx))
         });
         let tabs: Vec<_> = tabs.collect();
         // Painted once everything has its place, so that it is never outdated.
@@ -233,15 +240,13 @@ impl Workspace {
                 div()
                     .id("tabs")
                     .role(Role::TabList)
-                    .aria_label("Open documents")
+                    .named("Open documents")
                     .flex()
                     .flex_initial()
                     .min_w_0()
                     .gap(px(2.0))
                     .h(px(TITLE_BAR))
                     .items_end()
-                    .when(self.sidebar_shown.is_none(), |this| this.pl(px(FOOT)))
-                    .pr(px(FOOT))
                     .overflow_x_scroll()
                     .track_scroll(&self.tab_scroll)
                     .children(tabs),
@@ -252,7 +257,13 @@ impl Workspace {
                     .flex_none()
                     .items_center()
                     .h(px(TAB))
-                    .child(ui::command_button("new-note", Icon::Plus, 26.0, false, cx)),
+                    .child(frame::pressable(ui::command_button(
+                        "new-note",
+                        Icon::Plus,
+                        26.0,
+                        false,
+                        cx,
+                    ))),
             )
             .child(
                 // The empty rest of the bar, to drop a tab at the end.
@@ -333,7 +344,7 @@ impl Workspace {
                         div()
                             .id(("close", id))
                             .role(Role::Button)
-                            .aria_label(format!("Close {name}"))
+                            .named(format!("Close {name}"))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -349,11 +360,10 @@ impl Workspace {
                             .child(Icon::Close.sized(13.0)),
                     ),
             );
-        div()
-            .id(("tab", id))
+        frame::pressable(div().id(("tab", id)))
             .group(group)
             .role(Role::Tab)
-            .aria_label(if is_dirty {
+            .named(if is_dirty {
                 format!("{name}, unsaved changes")
             } else {
                 name.to_string()
@@ -402,7 +412,13 @@ impl Workspace {
             .child(div().relative().truncate().child(name))
             .child(end)
             .tooltip(ui::tooltip(hint, None))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event, window, cx| {
+                    ui::keep_press(event, window, cx);
+                    this.activate(id, window, cx);
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Middle,
                 cx.listener(move |this, _, window, cx| {
@@ -500,6 +516,7 @@ impl Workspace {
                 let height = self.results_height.min(most.max(96.0));
                 this.child(self.results_panel(height, &skin, cx))
             })
+            .children(problems::bar(cx))
             .child(ui::corner_covers(rounding, skin.desk))
     }
 
@@ -768,22 +785,7 @@ impl Workspace {
     /// Something about the document that needs a decision.
     fn notice(&self, buffer: &Entity<Buffer>, skin: &Skin, cx: &mut Context<Self>) -> Option<Div> {
         let state = buffer.read(cx);
-        let bar = |icon: Icon, text: &str| {
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(10.0))
-                .w_full()
-                .min_h(px(44.0))
-                .px(px(18.0))
-                .border_b_1()
-                .border_color(skin.line)
-                .bg(skin.pens[0].opacity(if skin.is_dark { 0.3 } else { 0.28 }))
-                .text_size(px(13.0))
-                .child(icon.show())
-                .child(div().flex_1().min_w_0().child(text.to_owned()))
-        };
+        let bar = |icon: Icon, text: &str| ui::notice(icon, text, skin).border_b_1();
         let small = |id: &'static str, title: &'static str| {
             ui::button(id, title, false, cx)
                 .h(px(28.0))
@@ -886,11 +888,7 @@ impl Workspace {
             let entry = commands::find(id).expect("the command exists");
             let what = entry.what.clone();
             let keys = entry.keys(&cx.settings()).into_iter().next();
-            div()
-                .id(id)
-                .role(Role::Button)
-                .aria_label(entry.title)
-                .tab_index(0)
+            ui::as_button(div().id(id), entry.title, ui::focus_ring(skin))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -909,11 +907,8 @@ impl Workspace {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default();
             let folder = path.parent().map(readable_path).unwrap_or_default();
-            div()
-                .id(("recent", index))
-                .role(Role::Button)
-                .aria_label(name.clone())
-                .tab_index(0)
+            let row = div().id(("recent", index));
+            ui::as_button(row, name.clone(), ui::focus_ring(skin))
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -967,8 +962,7 @@ impl Workspace {
 
     fn status_bar(&self, skin: &Skin, cx: &mut Context<Self>) -> Div {
         let item = |id: &'static str, text: String, command: Option<AppCommand>| {
-            let ring = ui::focus_ring(skin);
-            div()
+            let item = div()
                 .id(id)
                 .flex_none()
                 .h(px(20.0))
@@ -977,30 +971,30 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .rounded(px(5.0))
-                .child(text.clone())
-                .when_some(command, |this, command| {
-                    this.role(Role::Button)
-                        .aria_label(text)
-                        .tab_index(0)
-                        .hover(|style| style.bg(skin.hover).text_color(skin.ink))
-                        .focus_visible(move |style| style.shadow(ring.clone()))
-                        .on_click(move |_, window, cx| {
-                            window.dispatch_action(Box::new(Do(command.clone())), cx);
-                        })
-                })
+                .child(text.clone());
+            item.when_some(command, |this, command| {
+                ui::as_button(this, text, ui::focus_ring(skin))
+                    .hover(|style| style.bg(skin.hover).text_color(skin.ink))
+                    .on_click(move |_, window, cx| {
+                        window.dispatch_action(Box::new(Do(command.clone())), cx);
+                    })
+            })
         };
         let mut left = div().flex().items_center().gap(px(18.0)).min_w_0();
         let mut right = div().flex().flex_none().items_center().gap(px(18.0));
         if let Some(number) = macros::recording(cx) {
+            let label = "Stop recording the macro";
             left = left.child(
-                div()
-                    .id("recording")
-                    .role(Role::Button)
-                    .aria_label("Recording a macro. Click to stop")
+                ui::as_button(div().id("recording"), label, ui::focus_ring(skin))
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(px(6.0))
+                    .h(px(20.0))
+                    .px(px(6.0))
+                    .mx(px(-6.0))
+                    .rounded(px(5.0))
+                    .hover(|style| style.bg(skin.hover))
                     .text_color(skin.on_removed)
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(ui::dot(gpui::rgb(0xE5_48_4D).into(), 8.0))
@@ -1311,39 +1305,43 @@ fn paint_tab(bounds: Bounds<Pixels>, left_foot: bool, color: Hsla, window: &mut 
 
 /// Minimise, maximise and close, where the system does not draw them.
 fn window_buttons(window: &Window, cx: &App) -> Div {
-    let is_maximized = window.is_maximized();
+    let button = |id, icon, label: &'static str, area| {
+        frame::pressable(ui::icon_button(id, icon, label, 28.0, false, cx))
+            .window_control_area(area)
+    };
+    let (icon, label) = match window.is_maximized() {
+        true => (Icon::Copy, "Restore"),
+        false => (Icon::Square, "Maximize"),
+    };
+    let close = |_: &ClickEvent, window: &mut Window, cx: &mut App| {
+        window.dispatch_action(Box::new(Do(AppCommand::CloseWindow)), cx);
+    };
     div()
         .flex()
         .items_center()
         .gap(px(2.0))
         .pl(px(8.0))
         .child(
-            ui::icon_button("window-minimize", Icon::Minus, "Minimize", 28.0, false, cx)
-                .window_control_area(WindowControlArea::Min)
-                .on_click(|_, window, _| window.minimize_window()),
-        )
-        .child(
-            ui::icon_button(
-                "window-maximize",
-                if is_maximized {
-                    Icon::Copy
-                } else {
-                    Icon::Square
-                },
-                if is_maximized { "Restore" } else { "Maximize" },
-                28.0,
-                false,
-                cx,
+            button(
+                "window-minimize",
+                Icon::Minus,
+                "Minimize",
+                WindowControlArea::Min,
             )
-            .window_control_area(WindowControlArea::Max)
-            .on_click(|_, window, _| window.zoom_window()),
+            .on_click(|_, window, _| window.minimize_window()),
         )
         .child(
-            ui::icon_button("window-close", Icon::Close, "Close", 28.0, false, cx)
-                .window_control_area(WindowControlArea::Close)
-                .on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(Do(AppCommand::CloseWindow)), cx);
-                }),
+            button("window-maximize", icon, label, WindowControlArea::Max)
+                .on_click(|_, window, _| window.zoom_window()),
+        )
+        .child(
+            button(
+                "window-close",
+                Icon::Close,
+                "Close",
+                WindowControlArea::Close,
+            )
+            .on_click(close),
         )
 }
 
@@ -1405,6 +1403,7 @@ impl Render for Workspace {
             )
             .child(self.status_bar(&skin, cx))
             .children(self.palette.as_ref().map(|(palette, _)| palette.clone()))
+            .child(self.grip.watch())
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()));
         frame::framed(root, window, cx)
     }

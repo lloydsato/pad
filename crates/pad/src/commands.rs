@@ -206,6 +206,8 @@ fn split_keys(keys: &str, mac: &str) -> Vec<String> {
 
 const TEXT: Option<&str> = Some("Editor || Field");
 const PAGE: Option<&str> = Some("Editor");
+/// The same while a list or a button of the window has the focus.
+const PAGE_AND_LISTS: Option<&str> = Some("Editor || (Workspace && !Field && !Popup)");
 const ANYWHERE: Option<&str> = None;
 
 // One command, one line: this is a table, and long tables read best that way.
@@ -757,7 +759,13 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
     for entry in catalog() {
         let is_own = settings.shortcuts.contains_key(entry.id);
         for keys in entry.keys(&settings) {
-            if !bind(&keys, entry.what.action(), entry.context, is_own) {
+            // Lists need the plain keys for themselves.
+            let is_plain = !keys.contains("cmd-") && !keys.contains("ctrl-");
+            let context = match entry.context {
+                PAGE if !is_plain => PAGE_AND_LISTS,
+                context => context,
+            };
+            if !bind(&keys, entry.what.action(), context, is_own) {
                 problems.push(format!(
                     "“{keys}” is not a shortcut, so “{}” has none",
                     entry.title

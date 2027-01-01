@@ -1,19 +1,26 @@
 //! An open document: its text, its file, and the work that goes on in the
 //! background for it.
 
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 
+use futures::{FutureExt, future::Shared};
 use gpui::{App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, SharedString, Task};
 use pad_core::{
     Encoding, Selections, Text,
-    document::Document,
+    document::{Document, SavePoint},
     editor_config::Wishes,
     session::{DocumentState, SavedStamp},
-    storage::{self, Loaded, SaveError, Stamp},
+    storage::{self, Known, Loaded, SaveError, Stamp, Versions},
     syntax::{Language, Symbol, symbols},
 };
 
-use crate::state::{AppState, State};
+use crate::state::{self, AppState, State};
 
 /// How a file on disk differs from what was last read or written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +51,67 @@ enum Backup {
     Of(u64),
 }
 
+/// A save that is on its way.
+struct Save {
+    point: SavePoint,
+    written: Shared<Task<Arc<Written>>>,
+}
+
+/// What came of a save.
+struct Written {
+    path: PathBuf,
+    result: Saved,
+    /// What is in the file now, as far as Pad knows.
+    known: Option<Known>,
+    /// Whether the text has a backup as well.
+    is_safe: bool,
+}
+
+pub type Saved = Result<(), Arc<SaveError>>;
+
+/// Writes a file, unless another app has changed it since it was `known`.
+fn write(
+    path: PathBuf,
+    point: &SavePoint,
+    known: Option<Known>,
+    versions: Option<Versions>,
+    is_safe: bool,
+) -> Arc<Written> {
+    let result = || {
+        if let Some(known) = &known {
+            known.check(&path, point.encoding)?;
+        }
+        // Losing a version is not worth failing a save for.
+        if let Some(versions) = &versions {
+            let _ = versions.record_file(&path);
+        }
+        let (stamp, bytes) = storage::save(&path, point)?;
+        if let Some(versions) = &versions {
+            let _ = versions.record(&path, &bytes, SystemTime::now());
+        }
+        Ok(stamp)
+    };
+    let result = result();
+    let known = match &result {
+        Ok(stamp) => Some(Known {
+            stamp: Some(*stamp),
+            text: point.text.clone(),
+        }),
+        // Half a file may have been written, which is no one else's doing.
+        Err(SaveError::Io(_)) => known.map(|known| Known {
+            stamp: Stamp::of(&path),
+            ..known
+        }),
+        Err(_) => known,
+    };
+    Arc::new(Written {
+        path,
+        result: result.map(|_| ()).map_err(Arc::new),
+        known,
+        is_safe,
+    })
+}
+
 pub struct Buffer {
     /// Zero for what is no document of its own.
     pub id: u64,
@@ -69,7 +137,8 @@ pub struct Buffer {
     is_closed: bool,
     /// What the project it belongs to asks for.
     wishes: Wishes,
-    saving: bool,
+    /// The saves that are not done yet, in order.
+    saves: VecDeque<Save>,
     lexing: Option<Task<()>>,
     looking: Option<Task<()>>,
     backing_up: Option<Task<()>>,
@@ -108,7 +177,7 @@ impl Buffer {
             shares: Rc::new(()),
             is_closed: false,
             wishes: Wishes::default(),
-            saving: false,
+            saves: VecDeque::new(),
             lexing: None,
             looking: None,
             backing_up: None,
@@ -434,7 +503,7 @@ impl Buffer {
         let Some(job) = self.backup_job(cx) else {
             return;
         };
-        let work = cx.background_spawn(async move { job() });
+        let work = state::see_through(async move { job() }, cx);
         cx.spawn(async move |this, cx| {
             if let Err(error) = work.await {
                 let _ = this.update(cx, |this, cx| {
@@ -451,6 +520,7 @@ impl Buffer {
 
     /// The same at once, for when the app is about to quit.
     pub fn back_up_now(&mut self, cx: &mut Context<Self>) {
+        self.note_saves(cx);
         self.backing_up = None;
         if let Some(job) = self.backup_job(cx)
             && job().is_err()
@@ -471,16 +541,14 @@ impl Buffer {
         self.backup = Backup::None;
         let store = cx.state().store.clone();
         let (id, number) = (self.id, store.number());
-        cx.background_spawn(async move {
-            let _ = store.forget_backup(id, number);
-        })
-        .detach();
+        let forget = async move { store.forget_backup(id, number) };
+        state::see_through(forget, cx).detach();
     }
 
     // ----- files ------------------------------------------------------------------
 
     /// Writes the document to a file. Typing can go on meanwhile.
-    pub fn save(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<Result<(), SaveError>> {
+    pub fn save(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<Saved> {
         let settings = cx.settings();
         if settings.editor_config && self.path.as_ref() != Some(&path) {
             self.wishes = Wishes::of(&path);
@@ -501,41 +569,82 @@ impl Buffer {
         self.document.history_mut().seal();
         let point = self.document.save_point();
         let versions = settings.keep_versions.then(|| cx.state().versions.clone());
-        self.saving = true;
-        let target = path.clone();
-        let work = cx.background_spawn(async move {
-            let (stamp, bytes) = storage::save(&target, &point)?;
-            if let Some(versions) = versions {
-                // Losing a version is not worth failing a save for.
-                let _ = versions.record(&target, &bytes, std::time::SystemTime::now());
-            }
-            Ok((stamp, point))
+        // Only what is known about this very file. For any other the file dialog
+        // has asked already.
+        let known = (self.path.as_ref() == Some(&path)).then(|| Known {
+            stamp: self.stamp,
+            text: self.document.unsaved_changes().base().clone(),
         });
-        cx.spawn(async move |this, cx| {
-            let result: Result<_, SaveError> = work.await;
-            let _ = this.update(cx, |this, _| this.saving = false);
-            let (stamp, point) = result?;
-            let _ = this.update(cx, |this, cx| {
-                let is_new = this.path.as_ref() != Some(&path);
-                this.document.saved(point);
-                this.stamp = Some(stamp);
-                this.conflict = None;
-                this.had_errors = false;
-                if is_new {
-                    let first_line = this.document.text().line(0).into_owned();
-                    let language = language_for(&path, &first_line, cx);
-                    this.path = Some(path);
-                    this.title = None;
-                    if !language.is_plain() && language.id != this.document.language().id {
-                        this.set_language(language, cx);
-                    }
+        // One after the other, so that the last one is what stays.
+        let before = self.saves.back().map(|save| save.written.clone());
+        // The file is incomplete for a moment while it is written.
+        let keep_safe = self.backup_job(cx);
+        let (target, text) = (path.clone(), point.clone());
+        let work = async move {
+            let is_safe = keep_safe.is_none_or(|job| job().is_ok());
+            let mut known = known;
+            if let Some(before) = before {
+                let before = before.await;
+                if before.path == target {
+                    known = before.known.clone();
                 }
-                this.back_up(cx);
-                cx.emit(BufferEvent::Saved);
-                cx.notify();
+            }
+            write(target, &text, known, versions, is_safe)
+        };
+        let written = state::see_through(work, cx).shared();
+        self.saves.push_back(Save {
+            point,
+            written: written.clone(),
+        });
+        // Closing the last tab in the meantime does not stop it.
+        let this = cx.entity();
+        cx.spawn(async move |_, cx| {
+            let written = written.await;
+            this.update(cx, |this, cx| {
+                if this.note_saves(cx) {
+                    this.back_up(cx);
+                }
             });
-            Ok(())
+            written.result.clone()
         })
+    }
+
+    /// Takes note of the saves that are done. Tells whether there are any.
+    pub fn note_saves(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut any = false;
+        while let Some(save) = self.saves.front()
+            && let Some(written) = save.written.clone().now_or_never()
+            && let Some(save) = self.saves.pop_front()
+        {
+            any = true;
+            if !written.is_safe {
+                self.backup = Backup::Unknown;
+            }
+            let stamp = written.known.as_ref().and_then(|known| known.stamp);
+            let is_new = self.path.as_ref() != Some(&written.path);
+            if written.result.is_err() {
+                if !is_new {
+                    self.stamp = stamp;
+                }
+                continue;
+            }
+            self.document.saved(save.point);
+            self.stamp = stamp;
+            self.conflict = None;
+            self.had_errors = false;
+            if is_new {
+                let first_line = self.document.text().line(0).into_owned();
+                let language = language_for(&written.path, &first_line, cx);
+                self.path = Some(written.path.clone());
+                self.title = None;
+                if !language.is_plain() && language.id != self.document.language().id {
+                    self.set_language(language, cx);
+                }
+            }
+            cx.emit(BufferEvent::Saved);
+            cx.notify();
+        }
+        any
     }
 
     /// Its file has another name now.
@@ -558,7 +667,7 @@ impl Buffer {
         let Some(path) = self.path.clone() else {
             return;
         };
-        if self.saving {
+        if !self.saves.is_empty() {
             return;
         }
         let known = self.stamp;
@@ -576,7 +685,7 @@ impl Buffer {
             };
             let _ = this.update(cx, |this, cx| {
                 // It may have been saved from here in the meantime.
-                if this.saving || this.stamp != known {
+                if !this.saves.is_empty() || this.stamp != known {
                     return;
                 }
                 this.disk_changed(loaded, cx);

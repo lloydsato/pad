@@ -25,7 +25,7 @@ use pad_core::{
     settings::{Invisibles, LineNumbers, Wrap},
 };
 
-pub use files::{GoTo, open_windows, prepare_to_quit, schedule_session_save};
+pub use files::{GoTo, open_windows, prepare_to_quit, reveal, schedule_session_save};
 pub use restore::{
     Wish, act_in_front, open_files, open_from_outside, open_new_window, open_text, restore,
 };
@@ -36,6 +36,7 @@ use crate::{
     commands::{AppCommand, Do, MenuLine, What},
     compare::CompareView,
     editor::{EditorView, Kind, Run, ViewEvent},
+    frame::Grip,
     macros,
     menu::{Closed, Line, Menu},
     palette::{Mode, Palette},
@@ -117,6 +118,7 @@ pub struct Workspace {
     results_height: f32,
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<(Entity<Menu>, Subscription)>,
+    grip: Grip,
     message: Option<Message>,
     message_task: Option<Task<()>>,
     back: Vec<Place>,
@@ -211,6 +213,7 @@ impl Workspace {
             results_height: 248.0,
             palette: None,
             menu: None,
+            grip: Grip::default(),
             message: None,
             message_task: None,
             back: Vec::new(),
@@ -907,7 +910,7 @@ impl Workspace {
             A::CloseWindow => self.close_window(window, cx),
             A::ReopenClosed => self.reopen_closed(window, cx),
             A::Reveal => match self.active_path(cx) {
-                Some(path) => cx.reveal_path(&path),
+                Some(path) => reveal(&path, cx),
                 None => self.say("This note has no file yet", true, cx),
             },
             A::CopyPath => match self.active_path(cx) {
@@ -943,7 +946,7 @@ impl Workspace {
                     cx.write_to_find_pasteboard(gpui::ClipboardItem::new_string(text));
                 }
             }
-            A::FindInFiles => self.open_sidebar(Section::Search, true, window, cx),
+            A::FindInFiles => self.open_sidebar(Section::Search, window, cx),
             A::FilterLines => {
                 self.open_find(false, window, cx);
                 self.find.update(cx, |find, cx| find.toggle_filter(cx));
@@ -985,9 +988,9 @@ impl Workspace {
                 }
                 schedule_session_save(cx);
             }
-            A::ShowFiles => self.open_sidebar(Section::Files, false, window, cx),
-            A::ShowSymbols => self.open_sidebar(Section::Symbols, false, window, cx),
-            A::ShowBookmarks => self.open_sidebar(Section::Marks, false, window, cx),
+            A::ShowFiles => self.open_sidebar(Section::Files, window, cx),
+            A::ShowSymbols => self.open_sidebar(Section::Symbols, window, cx),
+            A::ShowBookmarks => self.open_sidebar(Section::Marks, window, cx),
             A::ToggleMap => update_settings(cx, |settings| {
                 settings.document_map = !settings.document_map;
             }),
@@ -1202,7 +1205,7 @@ impl Workspace {
 
     /// Searches the open folders, as the form in the sidebar does.
     pub fn find_in_files(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_sidebar(Section::Search, true, window, cx);
+        self.open_sidebar(Section::Search, window, cx);
         let search = self.sidebar.read(cx).search.clone();
         let text = text.to_owned();
         // After the sidebar has opened, which fills in what is selected.
@@ -1220,13 +1223,13 @@ impl Workspace {
         cx.notify();
     }
 
-    fn open_sidebar(
-        &mut self,
-        section: Section,
-        take_focus: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Goes to a part of the sidebar, or back to the text from there.
+    fn open_sidebar(&mut self, section: Section, window: &mut Window, cx: &mut Context<Self>) {
+        let sidebar = self.sidebar.read(cx);
+        let is_there = sidebar.section == section && sidebar.has_focus(window, cx);
+        if self.sidebar_open && is_there && section != Section::Search {
+            return self.focus_text(window, cx);
+        }
         self.sidebar_open = true;
         self.make_room_for_sidebar(window);
         let text = self
@@ -1235,7 +1238,7 @@ impl Workspace {
         let sidebar = self.sidebar.clone();
         window.defer(cx, move |window, cx| {
             sidebar.update(cx, |sidebar, cx| {
-                sidebar.show(section, text, take_focus, window, cx);
+                sidebar.show(section, text, true, window, cx);
             });
         });
         schedule_session_save(cx);

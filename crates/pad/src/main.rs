@@ -16,6 +16,7 @@ mod metrics;
 mod palette;
 mod picker;
 mod preferences;
+mod problems;
 mod skin;
 mod state;
 mod ui;
@@ -30,7 +31,7 @@ use std::{
 };
 
 use futures::{StreamExt, channel::mpsc};
-use gpui::{App, BorrowAppContext};
+use gpui::App;
 
 use crate::{
     cli::{Request, Wanted},
@@ -155,9 +156,7 @@ fn start(folder: PathBuf, cx: &mut App) {
     }
     cx.set_global(State::new(folder));
     state::apply_theme(cx.window_appearance(), cx);
-    let problems = commands::bind_keys(cx);
-    cx.update_global(|state: &mut State, _| state.problems.extend(problems));
-    commands::set_menus(cx);
+    state::bind_keys(cx);
     cx.on_action(act);
     cx.on_app_quit(|cx| {
         workspace::prepare_to_quit(cx);

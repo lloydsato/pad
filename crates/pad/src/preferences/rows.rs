@@ -21,7 +21,7 @@ use crate::{
     picker::{Choice, Opening},
     skin::{ActiveSkin, Skin, hsla},
     state::{AppState, update_settings},
-    ui,
+    ui::{self, Named},
 };
 
 type Change = Rc<dyn Fn(&mut Settings)>;
@@ -165,7 +165,7 @@ fn stepper(
     div()
         .id(label)
         .role(Role::Group)
-        .aria_label(label)
+        .named(label)
         .aria_value(text.clone())
         .flex()
         .flex_none()
@@ -1208,7 +1208,7 @@ impl Preferences {
         div()
             .id("themes")
             .role(Role::RadioGroup)
-            .aria_label("Theme")
+            .named("Theme")
             .flex()
             .flex_none()
             .flex_wrap()
@@ -1339,7 +1339,7 @@ fn theme_tile(theme: Theme, is_on: bool, skin: &Skin) -> AnyElement {
     div()
         .id(SharedString::from(format!("theme-{name}")))
         .role(Role::RadioButton)
-        .aria_label(name.clone())
+        .named(name.clone())
         .aria_toggled(is_on.into())
         .tab_index(0)
         .group("theme")

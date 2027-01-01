@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use toml_edit::{DocumentMut, Item, Table};
+use toml_edit::{Decor, DocumentMut, Item, Table};
 
 use crate::{
     document::Indent, editor::Options, encoding::Encoding, line_ending::LineEnding, storage::Tidy,
@@ -210,14 +210,7 @@ impl Settings {
 
     /// Reads settings, skipping what does not make sense and saying so.
     pub fn parse(source: &str) -> (Self, Vec<String>) {
-        let mut problems = Vec::new();
-        let document: DocumentMut = match source.parse() {
-            Ok(document) => document,
-            Err(error) => {
-                let error: toml_edit::TomlError = error;
-                return (Self::default(), vec![describe(&error, source)]);
-            }
-        };
+        let (document, mut problems) = read(source);
         let mut settings = Self::default();
         let mut known = match toml_edit::ser::to_document(&settings) {
             Ok(document) => document,
@@ -246,7 +239,7 @@ impl Settings {
     /// The file with these settings in it. Comments, order and settings that
     /// did not change are left as they were.
     pub fn write_over(&self, source: &str) -> String {
-        let mut document: DocumentMut = source.parse().unwrap_or_default();
+        let (mut document, _) = read(source);
         let new = toml_edit::ser::to_document(self).unwrap_or_default();
         let default = toml_edit::ser::to_document(&Self::default()).unwrap_or_default();
         let (old, _) = Self::parse(source);
@@ -255,7 +248,8 @@ impl Settings {
             if plain(old.get(key)) == plain(Some(item)) {
                 continue;
             }
-            if plain(default.get(key)) == plain(Some(item)) {
+            let is_usual = plain(default.get(key)) == plain(Some(item));
+            if is_usual && !is_commented(&document, key) {
                 document.remove(key);
             } else {
                 set(document.as_table_mut(), key, item);
@@ -333,15 +327,86 @@ fn from_document<T: DeserializeOwned>(document: DocumentMut) -> Result<T, String
     })
 }
 
-fn describe(error: &toml_edit::TomlError, source: &str) -> String {
-    let line = error.span().map(|span| {
-        let upto = source.get(..span.start).unwrap_or(source);
-        upto.matches('\n').count() + 1
-    });
-    match line {
-        Some(line) => format!("Line {line}: {}", error.message()),
-        None => error.message().to_owned(),
+/// Makes sense of a file even if there are mistakes in it. Lines that cannot be
+/// read become comments, so that a slip costs nothing but the line it is in.
+fn read(source: &str) -> (DocumentMut, Vec<String>) {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    if let Ok(document) = source.parse::<DocumentMut>() {
+        return (document, Vec::new());
     }
+    let lines: Vec<&str> = source.split_inclusive('\n').collect();
+    let mut good = String::new();
+    let mut problems = Vec::new();
+    let mut more = 0;
+    let mut at = 0;
+    while at < lines.len() {
+        // Lists may go on over several lines.
+        let goes_on = ["[", "{", "\"\"\"", "'''"];
+        let most = match goes_on.iter().any(|open| lines[at].contains(open)) {
+            true => 40,
+            false => 1,
+        };
+        let mut next = good.clone();
+        let mut message = None;
+        let whole = lines[at..].iter().take(most).position(|line| {
+            next.push_str(line);
+            let result = next.parse::<DocumentMut>();
+            if let Err(error) = &result {
+                // What else could be there is of no help.
+                let (text, _) = error
+                    .message()
+                    .split_once(", expected")
+                    .unwrap_or((error.message(), ""));
+                message.get_or_insert_with(|| text.to_owned());
+            }
+            result.is_ok()
+        });
+        if let Some(count) = whole {
+            good = next;
+            at += count + 1;
+            continue;
+        }
+        match message.filter(|_| problems.is_empty()) {
+            Some(message) => problems.push(format!("Line {}: {message}", at + 1)),
+            None => more += 1,
+        }
+        // Without its heading, what follows would mean something else.
+        let is_heading = |line: &&&str| line.trim_start().starts_with('[');
+        let rest = &lines[at + 1..];
+        let count = match is_heading(&&lines[at]) {
+            true => 1 + rest.iter().take_while(|line| !is_heading(line)).count(),
+            false => 1,
+        };
+        for line in &lines[at..at + count] {
+            if !line.trim().is_empty() {
+                good.push_str("# ");
+            }
+            good.push_str(line);
+        }
+        at += count;
+    }
+    if more > 0 {
+        let more = crate::editor::count(more, "more line", "more lines");
+        problems.push(format!("{more} could not be read"));
+    }
+    (good.parse().unwrap_or_default(), problems)
+}
+
+/// Whether someone wrote something next to a setting, or above it.
+fn is_commented(document: &DocumentMut, key: &str) -> bool {
+    let has_comment = |decor: &Decor| {
+        let parts = [decor.prefix(), decor.suffix()].into_iter().flatten();
+        let mut parts = parts.filter_map(|part| part.as_str());
+        parts.any(|part| part.contains('#'))
+    };
+    document.get_key_value(key).is_some_and(|(key, item)| {
+        has_comment(key.leaf_decor())
+            || match item {
+                Item::Value(value) => has_comment(value.decor()),
+                Item::Table(table) => has_comment(table.decor()),
+                _ => false,
+            }
+    })
 }
 
 /// An item without its comments and spacing, for comparing.
@@ -454,6 +519,12 @@ mod tests {
         // Back to what is usual: no need to mention it.
         assert!(!written.contains("tab-width"));
         assert_eq!(Settings::parse(&written), (settings, Vec::new()));
+        // Unless someone wrote something about it.
+        let written = Settings::default().write_over(source);
+        assert!(
+            written.starts_with("# My settings\nfont-size = 13.5 # easier to read\n"),
+            "{written}"
+        );
     }
 
     #[test]
@@ -466,9 +537,56 @@ mod tests {
         assert_eq!(problems.len(), 2);
         assert!(problems[0].contains("font-size"), "{problems:?}");
         assert!(problems[1].contains("foo"));
-        let (settings, problems) = Settings::parse("tab-width = 3\nfont = ");
+    }
+
+    #[test]
+    fn a_slip_costs_only_its_line() {
+        let source = "\u{feff}# Mine\ntab-width = 3\nfont = \nrulers = [\n  80,\n  100, # wide\n]\nna\n\
+            tab-width = 5\n[languages.go]\nwrap = 'window'\n[languages.rust\ntab-width = 7\n\n\
+            [file-types]\n\"*.conf\" = \"nginx\"\n";
+        let (mut settings, problems) = Settings::parse(source);
+        assert_eq!(problems[0], "Line 3: string values must be quoted");
+        assert_eq!(problems[1], "3 more lines could not be read");
+        assert_eq!(settings.tab_width, 3);
+        assert_eq!(settings.rulers, [80, 100]);
+        assert_eq!(settings.languages["go"].wrap, Some(Wrap::Window));
+        assert!(!settings.languages.contains_key("rust"));
+        assert_eq!(settings.file_types["*.conf"], "nginx");
+
+        // Nothing is thrown away when a setting is changed from the window.
+        settings.tab_width = 4;
+        settings.blink_caret = false;
+        let written = settings.write_over(source);
+        for kept in [
+            "# Mine\n",
+            "# font = \n",
+            "# wide\n",
+            "# na\n",
+            "# tab-width = 5\n",
+            "# [languages.rust\n# tab-width = 7\n",
+            "blink-caret = false\n",
+        ] {
+            assert!(written.contains(kept), "{kept:?} is not in {written}");
+        }
+        assert_eq!(Settings::parse(&written), (settings, Vec::new()));
+    }
+
+    #[test]
+    fn nonsense_is_kept_as_comments() {
+        let source = "{ \"a\": [1,\n2], 'x\n\"\"\"\n\n= 3\nü";
+        let (settings, problems) = Settings::parse(source);
         assert_eq!(settings, Settings::default());
-        assert!(problems[0].starts_with("Line 2"), "{problems:?}");
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        let other = Settings {
+            tab_width: 2,
+            ..Settings::default()
+        };
+        let written = other.write_over(source);
+        assert!(
+            source.lines().all(|line| written.contains(line)),
+            "{written}"
+        );
+        assert_eq!(Settings::parse(&written), (other, Vec::new()));
     }
 
     #[test]

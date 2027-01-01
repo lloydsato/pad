@@ -30,7 +30,7 @@ use crate::{
     menu::Line,
     skin::ActiveSkin,
     state::{AppState, State},
-    ui,
+    ui::{self, Named},
 };
 
 /// More matches than this are not shown one by one.
@@ -794,12 +794,8 @@ impl Render for FindBar {
                 let is_on = self.marked == Some(pen as u8);
                 let ring = ui::focus_ring(&skin);
                 let label = format!("Highlight all matches in {}", name.to_lowercase());
-                div()
-                    .id(("pen", pen))
-                    .role(Role::Button)
-                    .aria_label(label.clone())
+                ui::as_button(div().id(("pen", pen)), label.clone(), ring)
                     .aria_toggled(is_on.into())
-                    .tab_index(0)
                     .size(px(PEN))
                     .rounded(px(PEN / 2.0))
                     .bg(skin.pens[pen])
@@ -824,7 +820,6 @@ impl Render for FindBar {
                             },
                         ])
                     })
-                    .focus_visible(move |style| style.shadow(ring.clone()))
                     .tooltip(ui::tooltip(label, None))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.mark(pen as u8, window, cx);
@@ -933,7 +928,7 @@ impl Render for FindBar {
         div()
             .id("find-bar")
             .role(Role::Search)
-            .aria_label("Find")
+            .named("Find")
             .flex()
             .flex_col()
             .flex_none()

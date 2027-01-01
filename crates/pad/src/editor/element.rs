@@ -310,7 +310,8 @@ impl EditorView {
         let row_count = display.row_count();
         let rows_high =
             f64::from(f32::from(bounds.size.height - top_padding) / f32::from(line_height));
-        let last_position = if is_field {
+        let fits = row_count as f64 <= rows_high;
+        let last_position = if is_field || fits {
             0.0
         } else if settings.scroll_past_end && self.kind == Kind::Page {
             (row_count as f64 - 2.0_f64.min(rows_high)).max(0.0)
@@ -367,11 +368,14 @@ impl EditorView {
             });
         }
         let same_text = self.same_text_in(&text, &laid_out, cx);
-        let widest_scroll = if self.editor.display().is_wrapped() {
+        // Room for the caret, and some air after text that is wider than the page.
+        let caret = 2.0;
+        let fits = widest + caret <= f32::from(text_width);
+        let widest_scroll = if self.editor.display().is_wrapped() || fits {
             0.0
         } else {
-            let room = if is_field { 2.0 } else { cell * 6.0 };
-            (widest + room - f32::from(text_width)).max(0.0)
+            let room = if is_field { caret } else { cell * 6.0 };
+            widest + room - f32::from(text_width)
         };
         self.position.x = self.position.x.clamp(0.0, widest_scroll);
         if self.position != before && !is_field {

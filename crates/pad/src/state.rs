@@ -1,13 +1,18 @@
 //! What the whole app shares.
 
 use std::{
-    path::PathBuf,
+    io,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use gpui::{App, BorrowAppContext, Bounds, EntityId, Global, Pixels, WeakEntity, WindowAppearance};
+use futures::channel::oneshot;
+use gpui::{
+    App, AppContext, BorrowAppContext, Bounds, EntityId, Global, Pixels, Task, WeakEntity,
+    WindowAppearance,
+};
 use pad_core::{
     session::{Session, Store},
     settings::{Appearance, Settings},
@@ -17,7 +22,18 @@ use pad_core::{
     theme::Themes,
 };
 
-use crate::{buffer::Buffer, instance::Done, skin, workspace::Wish};
+use crate::{
+    buffer::Buffer,
+    instance::Done,
+    problems::{self, Problem},
+    skin,
+    workspace::Wish,
+};
+
+/// What problems are about.
+const IN_SETTINGS: &str = "There is a mistake in your settings.";
+const IN_SHORTCUTS: &str = "There is a mistake in your shortcuts.";
+const NOT_SAVED: &str = "Your settings could not be saved.";
 
 pub struct State {
     /// Where settings and everything else that is kept are.
@@ -27,7 +43,7 @@ pub struct State {
     /// What the settings file said when it was last read or written.
     settings_source: String,
     /// What was wrong with the settings file, until someone has seen it.
-    pub problems: Vec<String>,
+    pub problems: Vec<Problem>,
     pub themes: Themes,
     pub registry: Arc<Registry>,
     pub snippets: Vec<Snippet>,
@@ -49,6 +65,8 @@ pub struct State {
     /// Where the window in front is. Asking the window itself does not work
     /// while it is busy, and a new window is mostly opened from another one.
     pub place: Option<Bounds<Pixels>>,
+    /// What is being written in the background.
+    unfinished: Vec<oneshot::Receiver<()>>,
     started: Instant,
     next_id: u64,
 }
@@ -58,25 +76,58 @@ impl Global for State {}
 impl State {
     pub fn new(folder: PathBuf) -> Self {
         let settings_path = folder.join("settings.toml");
-        let settings_source = std::fs::read_to_string(&settings_path).unwrap_or_default();
-        let (settings, mut problems) = Settings::load(&settings_path);
+        let mut problems = Vec::new();
+        let settings_source = read_settings(&settings_path).unwrap_or_else(|error| {
+            problems.extend(unreadable("your settings", &settings_path, &error));
+            String::new()
+        });
+        let (settings, mistakes) = Settings::parse(&settings_source);
+        problems.extend(Problem::of(IN_SETTINGS, mistakes, Some(&settings_path)));
+        let mut read_all = |name: &str| read_folder(&folder.join(name), &mut problems);
+        let (own_themes, own_languages, own_snippets) = (
+            read_all("themes"),
+            read_all("languages"),
+            read_all("snippets"),
+        );
+
         let mut themes = Themes::default();
-        for (name, source) in read_folder(&folder.join("themes")) {
-            if let Err(message) = themes.add(&source) {
-                problems.push(format!("Theme “{name}”: {message}"));
+        // Some are based on others, in any order.
+        let mut left: Vec<(OwnFile, String)> = Vec::new();
+        left.extend(own_themes.into_iter().map(|own| (own, String::new())));
+        loop {
+            let number = left.len();
+            left.retain_mut(|(own, message)| match themes.add(&own.source) {
+                Ok(()) => false,
+                Err(problem) => {
+                    *message = problem;
+                    true
+                }
+            });
+            if left.len() == number {
+                break;
             }
         }
-        let (registry, mistakes) = Registry::new(read_folder(&folder.join("languages")));
-        problems.extend(mistakes.iter().map(ToString::to_string));
+        problems.extend(
+            left.iter()
+                .filter_map(|(own, message)| own.problem("theme", message)),
+        );
+        let sources = own_languages.iter();
+        let sources = sources.map(|own| (own.name.clone(), own.source.clone()));
+        let (registry, mistakes) = Registry::new(sources);
+        problems.extend(mistakes.iter().filter_map(|mistake| {
+            let mut all = own_languages.iter();
+            let own = all.find(|own| own.name == mistake.language)?;
+            own.problem("language", &mistake.message)
+        }));
         let mut snippets = snippets::built_in();
-        for (name, source) in read_folder(&folder.join("snippets")) {
-            match snippets::parse(&source) {
+        for file in own_snippets {
+            match snippets::parse(&file.source) {
                 Ok(own) => {
                     // One's own take the place of those with the same name.
                     snippets.retain(|known| own.iter().all(|own| own.name != known.name));
                     snippets.extend(own);
                 }
-                Err(message) => problems.push(format!("Snippets “{name}”: {message}")),
+                Err(message) => problems.extend(file.problem("file of snippets", &message)),
             }
         }
         let store = Store::new(folder.clone());
@@ -100,6 +151,7 @@ impl State {
             folder,
             buffers: Vec::new(),
             waiting: Vec::new(),
+            unfinished: Vec::new(),
             zoom: 1.0,
             place: None,
             started: Instant::now(),
@@ -117,23 +169,42 @@ impl State {
     }
 }
 
-/// The `.toml` files in a folder, by name without the extension.
-fn read_folder(folder: &std::path::Path) -> Vec<(String, String)> {
+/// A file someone wrote for Pad, such as a theme.
+struct OwnFile {
+    /// Without the extension.
+    name: String,
+    path: PathBuf,
+    source: String,
+}
+
+impl OwnFile {
+    fn problem(&self, kind: &str, message: &str) -> Option<Problem> {
+        let about = format!("There is a mistake in your {kind} “{}”.", self.name);
+        Problem::of(about, vec![message.to_owned()], Some(&self.path))
+    }
+}
+
+/// The `.toml` files in a folder, by name.
+fn read_folder(folder: &Path, problems: &mut Vec<Problem>) -> Vec<OwnFile> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
     };
-    let mut files: Vec<(String, String)> = entries
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.path();
-            let name = path.file_stem()?.to_str()?.to_owned();
-            if path.extension()? != "toml" {
-                return None;
-            }
-            Some((name, std::fs::read_to_string(&path).ok()?))
-        })
-        .collect();
-    files.sort();
+    let mut files = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = path.file_stem().and_then(|name| name.to_str());
+        let Some(name) = name.map(str::to_owned) else {
+            continue;
+        };
+        if name.starts_with('.') || path.extension().is_none_or(|it| it != "toml") {
+            continue;
+        }
+        match std::fs::read_to_string(&path) {
+            Ok(source) => files.push(OwnFile { name, path, source }),
+            Err(error) => problems.extend(unreadable(&format!("“{name}.toml”"), &path, &error)),
+        }
+    }
+    files.sort_by(|a, b| a.name.cmp(&b.name));
     files
 }
 
@@ -179,38 +250,117 @@ fn use_settings(settings: Settings, cx: &mut App) {
     cx.update_global(|state: &mut State, _| state.settings = Arc::new(settings));
     apply_theme(cx.window_appearance(), cx);
     if keys_changed {
-        let problems = crate::commands::bind_keys(cx);
-        cx.update_global(|state: &mut State, _| state.problems.extend(problems));
-        crate::commands::set_menus(cx);
+        bind_keys(cx);
     }
+}
+
+/// Makes the shortcuts those of the settings, in the menus too.
+pub fn bind_keys(cx: &mut App) {
+    let mistakes = crate::commands::bind_keys(cx);
+    let file = cx.state().settings_path.clone();
+    problems::forget(|problem| problem.about == IN_SHORTCUTS, cx);
+    problems::report(Problem::of(IN_SHORTCUTS, mistakes, Some(&file)), cx);
+    crate::commands::set_menus(cx);
+}
+
+/// Does something in the background that the app waits for before it ends, such
+/// as writing a file.
+pub fn see_through<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+    cx: &mut App,
+) -> Task<T> {
+    let (done, ended) = oneshot::channel::<()>();
+    cx.update_global(|state: &mut State, _| {
+        state
+            .unfinished
+            .retain_mut(|ended| ended.try_recv() == Ok(None));
+        state.unfinished.push(ended);
+    });
+    cx.background_spawn(async move {
+        let result = work.await;
+        drop(done);
+        result
+    })
+}
+
+/// Waits for all of that. Not for ever, because disks can go away.
+pub fn wait_for_writing(cx: &mut App) {
+    let unfinished = cx.update_global(|state: &mut State, _| std::mem::take(&mut state.unfinished));
+    let all = futures::future::join_all(unfinished);
+    let patience = Duration::from_secs(10);
+    let _ = cx.foreground_executor().block_with_timeout(patience, all);
+}
+
+/// What is in the settings file. Nothing, if there is none.
+fn read_settings(path: &Path) -> io::Result<String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
+    }
+}
+
+fn unreadable(what: &str, file: &Path, error: &io::Error) -> Option<Problem> {
+    let about = format!("Pad could not read {what}.");
+    let why = pad_core::storage::explain(error);
+    Problem::of(about, vec![why], Some(file))
 }
 
 /// Changes settings and writes them to their file.
 pub fn update_settings(cx: &mut App, change: impl FnOnce(&mut Settings)) {
+    let path = cx.state().settings_path.clone();
+    let source = read_settings(&path);
+    if let Ok(source) = &source {
+        // Changed by hand a moment ago.
+        take_in(source, cx);
+    }
     let mut settings = (*cx.settings()).clone();
     change(&mut settings);
     if settings == *cx.settings() {
         return;
     }
-    let path = cx.state().settings_path.clone();
     // What someone wrote there by hand stays as it is, comments included.
-    let source = std::fs::read_to_string(&path).unwrap_or_default();
-    let written = settings.write_over(&source);
-    use_settings(settings, cx);
-    let result = pad_core::storage::write_atomically(&path, written.as_bytes());
-    cx.update_global(|state: &mut State, _| match result {
-        Ok(()) => state.settings_source = written,
-        Err(error) => state.problems.push(format!(
-            "Your settings could not be saved: {}",
-            pad_core::storage::explain(&error)
-        )),
+    let written = source.and_then(|source| {
+        let written = settings.write_over(&source);
+        pad_core::storage::write_atomically(&path, written.as_bytes())?;
+        Ok(written)
     });
+    use_settings(settings, cx);
+    problems::forget(|problem| problem.about == NOT_SAVED, cx);
+    match written {
+        Ok(written) => {
+            cx.update_global(|state: &mut State, _| state.settings_source = written);
+        }
+        Err(error) => {
+            let why = pad_core::storage::explain(&error);
+            problems::report(Problem::of(NOT_SAVED, vec![why], None), cx);
+        }
+    }
+}
+
+/// Uses what is in the settings file, unless it is known already.
+fn take_in(source: &str, cx: &mut App) {
+    // Written by Pad itself, most likely.
+    if source == cx.state().settings_source {
+        return;
+    }
+    let (settings, mistakes) = Settings::parse(source);
+    // Half a file is no reason to lose every setting.
+    let is_broken = !mistakes.is_empty() && settings == Settings::default();
+    let file = cx.state().settings_path.clone();
+    cx.update_global(|state: &mut State, _| state.settings_source = source.to_owned());
+    problems::forget(|problem| problem.file.as_ref() == Some(&file), cx);
+    problems::report(Problem::of(IN_SETTINGS, mistakes, Some(&file)), cx);
+    if !is_broken {
+        use_settings(settings, cx);
+    }
+    cx.refresh_windows();
 }
 
 /// Notices when the settings file is changed by hand.
 pub fn watch_settings(cx: &mut App) {
     let path = cx.state().settings_path.clone();
-    let time_of = move |path: &std::path::Path| std::fs::metadata(path).ok()?.modified().ok();
+    let time_of = move |path: &Path| std::fs::metadata(path).ok()?.modified().ok();
     cx.spawn(async move |cx| {
         let mut seen = time_of(&path);
         loop {
@@ -220,24 +370,12 @@ pub fn watch_settings(cx: &mut App) {
                 continue;
             }
             seen = time;
-            let source = std::fs::read_to_string(&path).unwrap_or_default();
-            cx.update(|cx| {
-                // Written by Pad itself.
-                if source == cx.state().settings_source {
-                    return;
+            let source = read_settings(&path);
+            cx.update(|cx| match source {
+                Ok(source) => take_in(&source, cx),
+                Err(error) => {
+                    problems::report(unreadable("your settings", &path, &error), cx);
                 }
-                let (settings, problems) = Settings::parse(&source);
-                // Half a file, or one with a mistake in it, is no reason to
-                // lose every setting.
-                let is_broken = !problems.is_empty() && settings == Settings::default();
-                cx.update_global(|state: &mut State, _| {
-                    state.settings_source = source;
-                    state.problems.extend(problems);
-                });
-                if !is_broken {
-                    use_settings(settings, cx);
-                }
-                cx.refresh_windows();
             });
         }
     })

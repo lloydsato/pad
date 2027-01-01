@@ -26,7 +26,7 @@ use crate::{
     compare::CompareView,
     editor::Run,
     macros,
-    state::{AppState, State},
+    state::{self, AppState, State},
 };
 
 /// Where to go in a file once it is open.
@@ -369,8 +369,9 @@ impl Workspace {
 
     /// Moves a file or folder to the trash, where it can be taken out again.
     pub fn trash(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        settle_saves(cx);
         let target = path.clone();
-        let work = cx.background_spawn(async move { move_to_trash(&target) });
+        let work = state::see_through(async move { move_to_trash(&target) }, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -519,13 +520,31 @@ impl Workspace {
                 });
                 true
             }
-            Err(SaveError::CannotEncode {
-                encoding,
-                offsets,
-                count,
-            }) => {
-                let problem = (encoding, offsets, count);
+            Err(error) if matches!(*error, SaveError::CannotEncode { .. }) => {
+                let SaveError::CannotEncode {
+                    encoding,
+                    offsets,
+                    count,
+                } = &*error
+                else {
+                    return false;
+                };
+                let problem = (*encoding, offsets.clone(), *count);
                 ask_about_encoding(this, buffer, path, problem, cx).await
+            }
+            Err(error) if matches!(*error, SaveError::Changed) => {
+                // Shows what can be done about it. Saving again writes over it.
+                let _ = this.update(cx, |this, cx| {
+                    let name = path.file_name().unwrap_or(path.as_os_str());
+                    let name = name.to_string_lossy();
+                    let message = match buffer.read(cx).document.is_modified() {
+                        true => format!("Another app changed “{name}”. It was not saved yet"),
+                        false => format!("Another app changed “{name}”. It was read again"),
+                    };
+                    this.say(message, true, cx);
+                    buffer.update(cx, |buffer, cx| buffer.check_disk(cx));
+                });
+                false
             }
             Err(error) => {
                 let name = path.file_name().unwrap_or(path.as_os_str());
@@ -618,6 +637,7 @@ impl Workspace {
             );
             return;
         }
+        settle_saves(cx);
         if let Err(error) = std::fs::rename(old, &new) {
             self.say(storage::explain(&error), true, cx);
             return;
@@ -870,15 +890,20 @@ impl Workspace {
     // ----- files that change -------------------------------------------------------------------------
 
     pub(super) fn check_files(&mut self, cx: &mut Context<Self>) {
-        if !cx.settings().check_for_changes {
-            return;
-        }
+        let checks_all = cx.settings().check_for_changes;
+        let own = cx.state().settings_path.clone();
         for tab in &self.tabs {
-            if let Some(buffer) = tab.buffer() {
+            let Some(buffer) = tab.buffer() else {
+                continue;
+            };
+            // The settings are written by Pad itself.
+            if checks_all || buffer.read(cx).path.as_ref() == Some(&own) {
                 buffer.update(cx, |buffer, cx| buffer.check_disk(cx));
             }
         }
-        self.sidebar.update(cx, |sidebar, cx| sidebar.check(cx));
+        if checks_all {
+            self.sidebar.update(cx, |sidebar, cx| sidebar.check(cx));
+        }
     }
 
     pub(super) fn toggle_follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1199,14 +1224,15 @@ impl Workspace {
             pad_core::export::html(&registry, &language, &text, &theme, &options)
         });
         if print {
+            let path = std::env::temp_dir().join(format!("pad-print-{}.html", std::process::id()));
+            let url = file_url(&path);
+            let write = async move { storage::write_atomically(&path, work.await.as_bytes()) };
+            let write = state::see_through(write, cx);
             cx.spawn_in(window, async move |this, cx| {
-                let page = work.await;
-                let path =
-                    std::env::temp_dir().join(format!("pad-print-{}.html", std::process::id()));
-                let written = storage::write_atomically(&path, page.as_bytes());
+                let written = write.await;
                 let _ = this.update(cx, |this, cx| match written {
                     Ok(()) => {
-                        cx.open_url(&format!("file://{}", path.display()));
+                        cx.open_url(&url);
                         this.say("Your browser opens to print it", false, cx);
                     }
                     Err(error) => this.say(storage::explain(&error), true, cx),
@@ -1228,7 +1254,10 @@ impl Workspace {
             let Ok(Ok(Some(path))) = chosen.await else {
                 return;
             };
-            let written = storage::write_atomically(&path, work.await.as_bytes());
+            let write = async move { storage::write_atomically(&path, work.await.as_bytes()) };
+            let written = cx.update(|_, cx| state::see_through(write, cx));
+            let Ok(written) = written else { return };
+            let written = written.await;
             let _ = this.update(cx, |this, cx| match written {
                 Ok(()) => this.say("Exported", false, cx),
                 Err(error) => this.say(storage::explain(&error), true, cx),
@@ -1436,7 +1465,25 @@ pub fn open_windows(cx: &App) -> Vec<WindowHandle<Workspace>> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+/// Shows a file where the system shows files.
+pub fn reveal(path: &Path, cx: &App) {
+    // The platform for tests has no such thing.
+    if !cfg!(test) {
+        cx.reveal_path(path);
+    }
+}
+
+/// Tests leave nothing behind.
+#[cfg(test)]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    let done = match path.is_dir() {
+        true => std::fs::remove_dir_all(path),
+        false => std::fs::remove_file(path),
+    };
+    done.map_err(|error| error.to_string())
+}
+
+#[cfg(all(target_os = "macos", not(test)))]
 fn move_to_trash(path: &Path) -> Result<(), String> {
     use trash::macos::{DeleteMethod, TrashContextExtMacos};
     // Asking the Finder to do it would need a permission of its own.
@@ -1445,7 +1492,7 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
     context.delete(path).map_err(|error| error.to_string())
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", test)))]
 fn move_to_trash(path: &Path) -> Result<(), String> {
     trash::delete(path).map_err(|error| error.to_string())
 }
@@ -1521,10 +1568,39 @@ fn save_session(known: Option<(WindowId, WindowState)>, at_once: bool, cx: &mut 
     }
 }
 
+/// A path the way browsers want it.
+fn file_url(path: &Path) -> String {
+    let mut path = path.to_string_lossy().into_owned();
+    let mut url = String::from("file://");
+    if cfg!(windows) {
+        path = path.replace('\\', "/");
+        url.push('/');
+    }
+    for byte in path.bytes() {
+        match byte {
+            b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'/' | b':' | b'-' | b'_' | b'.' | b'~' => {
+                url.push(byte.into());
+            }
+            _ => url.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    url
+}
+
+/// Waits for the files that are being written, for what must not come in
+/// between.
+fn settle_saves(cx: &mut App) {
+    state::wait_for_writing(cx);
+    for buffer in all_buffers(cx) {
+        buffer.update(cx, |buffer, cx| buffer.note_saves(cx));
+    }
+}
+
 /// Saves everything that is needed to carry on next time. To be called when
 /// the app ends and not before: a window that is busy with a click or a
 /// shortcut cannot say what is open in it.
 pub fn prepare_to_quit(cx: &mut App) {
+    state::wait_for_writing(cx);
     for buffer in all_buffers(cx) {
         buffer.update(cx, |buffer, cx| buffer.back_up_now(cx));
     }
@@ -1557,6 +1633,15 @@ mod tests {
         let text = Text::from("first\nsecond");
         assert_eq!(found.range(&text), 6..6);
         assert_eq!(found.range(&Text::new()), 0..0);
+    }
+
+    #[test]
+    fn paths_for_browsers() {
+        let (path, url) = match cfg!(windows) {
+            true => ("C:\\a b\\ü#1.html", "file:///C:/a%20b/%C3%BC%231.html"),
+            false => ("/tmp/a b/ü#1.html", "file:///tmp/a%20b/%C3%BC%231.html"),
+        };
+        assert_eq!(file_url(Path::new(path)), url);
     }
 
     #[test]

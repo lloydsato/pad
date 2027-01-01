@@ -30,7 +30,7 @@ use crate::{
     buffer::Buffer,
     editor::{EditorView, Run},
     skin::ActiveSkin,
-    state::{AppState, State},
+    state::{self, AppState, State},
     ui,
 };
 
@@ -64,7 +64,7 @@ impl FileSearch {
     ) -> Self {
         let find = EditorView::field("Find", true, window, cx);
         let replace = EditorView::field("Replace with", true, window, cx);
-        let files = EditorView::field("All files, or *.txt, docs/**", true, window, cx);
+        let files = EditorView::field("All files, or *.txt", true, window, cx);
         let subscriptions = [&find, &replace, &files]
             .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
             .into();
@@ -96,6 +96,14 @@ impl FileSearch {
         let focus = self.find.focus_handle(cx);
         window.focus(&focus, cx);
         cx.notify();
+    }
+
+    /// Whether something is typed here.
+    pub fn has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+        let fields = [&self.find, &self.replace, &self.files];
+        fields
+            .iter()
+            .any(|field| field.focus_handle(cx).is_focused(window))
     }
 
     pub fn look_in(&mut self, folder: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
@@ -379,13 +387,11 @@ impl FileSearch {
             .settings()
             .keep_versions
             .then(|| cx.state().versions.clone());
-        cx.background_spawn(async move {
+        let work = async move {
             for path in files {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                if let Some(versions) = &versions
-                    && let Ok(bytes) = std::fs::read(&path)
-                {
-                    let _ = versions.record(&path, &bytes, std::time::SystemTime::now());
+                if let Some(versions) = &versions {
+                    let _ = versions.record_file(&path);
                 }
                 match files::replace_in_file(&path, &finder, &with, false) {
                     Ok(number) => replaced += number,
@@ -395,7 +401,8 @@ impl FileSearch {
                 }
             }
             (count(replaced, "match", "matches"), problems)
-        })
+        };
+        state::see_through(work, cx)
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -551,14 +558,17 @@ impl Render for FileSearch {
                 window,
                 cx,
             ))
-            .child(ui::field_box(
-                &self.files,
-                "File names to search in",
-                Some(Icon::File.sized(14.0).into_any_element()),
-                None,
-                window,
-                cx,
-            ))
+            .child(
+                ui::field_box(
+                    &self.files,
+                    "File names to search in",
+                    Some(Icon::File.sized(14.0).into_any_element()),
+                    None,
+                    window,
+                    cx,
+                )
+                .tooltip(ui::tooltip("Such as *.txt, docs/** or !*.log", None)),
+            )
             .child(
                 div()
                     .flex()

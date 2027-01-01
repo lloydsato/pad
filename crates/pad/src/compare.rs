@@ -19,7 +19,7 @@ use crate::{
     buffer::Buffer,
     editor::{Differences, EditorView, Kind, Run, Tint, ViewEvent},
     skin::{ActiveSkin, Skin},
-    ui,
+    ui::{self, Named},
     workspace::file_search::field_toggle,
 };
 
@@ -581,7 +581,7 @@ impl Render for CompareView {
         div()
             .id("compare")
             .role(Role::Group)
-            .aria_label("Comparison")
+            .named("Comparison")
             .flex()
             .flex_col()
             .size_full()

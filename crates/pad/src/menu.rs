@@ -1,11 +1,11 @@
 //! Menus that open on a right click or from a button.
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui::{
     Anchor, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    MouseButton, Pixels, Point, Render, Role, SharedString, Subscription, Window, anchored,
-    deferred, div, point, prelude::*, px,
+    Pixels, Point, Render, Role, SharedString, Subscription, Task, Window, anchored, deferred, div,
+    point, prelude::*, px,
 };
 
 use crate::{
@@ -13,8 +13,12 @@ use crate::{
     commands::{self, MenuLine, What},
     skin::ActiveSkin,
     state::AppState,
-    ui,
+    ui::{self, Named},
 };
+
+/// How long an open submenu stays when the pointer crosses other lines on its
+/// way there.
+const PATIENCE: Duration = Duration::from_millis(220);
 
 pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 
@@ -108,6 +112,10 @@ pub struct Menu {
     previous: Option<FocusHandle>,
     chosen: Option<usize>,
     submenu: Option<(usize, Entity<Menu>, Subscription)>,
+    /// Where the pointer was last.
+    pointer: Point<Pixels>,
+    /// Goes to another line when the pointer stays on it.
+    turning: Option<(usize, Task<()>)>,
     is_submenu: bool,
     _blur: Subscription,
 }
@@ -162,6 +170,8 @@ impl Menu {
             previous,
             chosen: None,
             submenu: None,
+            pointer: window.mouse_position(),
+            turning: None,
             is_submenu,
             _blur: blur,
         }
@@ -254,8 +264,43 @@ impl Menu {
         cx.notify();
     }
 
+    /// The pointer came to a line. It may only cross it on the way to the open
+    /// submenu, which is somewhere to the side.
+    fn point_at(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let way = window.mouse_position() - self.pointer;
+        let goes_sideways = way.x.abs() * 2.0 > way.y.abs();
+        let is_other = |(open, ..): &(usize, _, _)| *open != index;
+        if !goes_sideways || !self.submenu.as_ref().is_some_and(is_other) {
+            return self.turn_to(index, window, cx);
+        }
+        let turn = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(PATIENCE).await;
+            let _ = this.update_in(cx, |this, window, cx| this.turn_to(index, window, cx));
+        });
+        self.turning = Some((index, turn));
+    }
+
+    fn turn_to(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.turning = None;
+        self.chosen = Some(index);
+        self.submenu = self.submenu.take().filter(|(open, ..)| *open == index);
+        if self.is_choosable(index) {
+            self.open_submenu(index, false, window, cx);
+        }
+        cx.notify();
+    }
+
+    fn point_away(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.turning.take_if(|(line, _)| *line == index);
+        if self.chosen == Some(index) && self.submenu.is_none() {
+            self.chosen = None;
+            cx.notify();
+        }
+    }
+
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
+        self.turning = None;
         match key {
             "down" => self.step(true, cx),
             "up" => self.step(false, cx),
@@ -321,9 +366,13 @@ impl Menu {
         div()
             .id("menu")
             .role(Role::Menu)
+            .key_context(ui::IN_POPUP)
             .occlude()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, _| {
+                this.pointer = event.position;
+            }))
             .min_w(px(200.0))
             .max_w(px(420.0))
             .max_h(px(620.0))
@@ -344,7 +393,7 @@ impl Menu {
                     div()
                         .id(index)
                         .role(Role::MenuItem)
-                        .aria_label(title.clone())
+                        .named(title.clone())
                         .flex()
                         .items_center()
                         .gap(px(8.0))
@@ -383,14 +432,11 @@ impl Menu {
                                     })
                                     .child(ui::readable_keys(keys).join(" "))
                             }))
-                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                                if *hovered {
-                                    this.chosen = Some(index);
-                                    this.submenu = None;
-                                } else if this.chosen == Some(index) {
-                                    this.chosen = None;
+                            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                                match hovered {
+                                    true => this.point_at(index, window, cx),
+                                    false => this.point_away(index, cx),
                                 }
-                                cx.notify();
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.choose(index, window, cx);
@@ -402,17 +448,12 @@ impl Menu {
                         .when(has_checks, |this| this.child(div().w(px(14.0))))
                         .child(div().flex_1().truncate().child(title))
                         .child(Icon::ChevronRight.sized(13.0))
-                        .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                            if *hovered {
-                                this.chosen = Some(index);
-                                this.submenu =
-                                    this.submenu.take().filter(|(open, ..)| *open == index);
-                                if this.is_choosable(index) {
-                                    this.open_submenu(index, false, window, cx);
-                                }
-                                cx.notify();
-                            }
-                        }))
+                        .on_hover(cx.listener(
+                            move |this, hovered: &bool, window, cx| match hovered {
+                                true => this.point_at(index, window, cx),
+                                false => this.point_away(index, cx),
+                            },
+                        ))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.choose(index, window, cx);
                         }))
@@ -421,11 +462,15 @@ impl Menu {
                                 .as_ref()
                                 .filter(|(open, ..)| *open == index)
                                 .map(|(_, menu, _)| {
-                                    div().absolute().top(px(-5.0)).right(px(-3.0)).child(
-                                        anchored()
-                                            .snap_to_window_with_margin(px(8.0))
-                                            .child(menu.clone()),
-                                    )
+                                    // Above the lines that come after this one.
+                                    let menu = anchored()
+                                        .snap_to_window_with_margin(px(8.0))
+                                        .child(menu.clone());
+                                    div()
+                                        .absolute()
+                                        .top(px(-5.0))
+                                        .right(px(-3.0))
+                                        .child(deferred(menu).with_priority(ui::POPUP))
                                 }),
                         )
                         .into_any_element(),
@@ -435,29 +480,12 @@ impl Menu {
 }
 
 impl Render for Menu {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = self.panel(cx).into_any_element();
         if self.is_submenu {
-            return self.panel(cx).into_any_element();
+            return panel;
         }
-        let (position, anchor) = (self.position, self.anchor);
-        deferred(
-            anchored()
-                .position(position)
-                .anchor(anchor)
-                .snap_to_window_with_margin(px(8.0))
-                .child(div().child(self.panel(cx)).on_mouse_down_out(cx.listener(
-                    |this, event: &gpui::MouseDownEvent, window, cx| {
-                        // A press on an open submenu is not outside.
-                        let over_submenu = this.submenu.as_ref().is_some_and(|(_, menu, _)| {
-                            menu.read(cx).focus.contains_focused(window, cx)
-                        });
-                        if !over_submenu || event.button != MouseButton::Left {
-                            this.close(window, cx);
-                        }
-                    },
-                ))),
-        )
-        .with_priority(3)
-        .into_any_element()
+        let close = cx.listener(|this, _, window, cx| this.close(window, cx));
+        ui::popup(panel, self.position, self.anchor, close, window).into_any_element()
     }
 }
