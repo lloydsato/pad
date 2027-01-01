@@ -22,7 +22,7 @@ use crate::{
     change::{ChangeSet, Edit, Transaction},
     chars::WordStop,
     command::{Command, LineAction},
-    display::{DisplayMap, Metrics},
+    display::{DisplayMap, Fold, Metrics},
     document::Document,
     history::EditKind,
     selection::{Selection, Selections},
@@ -1012,24 +1012,37 @@ impl Editor {
 
     // ----- folding ----------------------------------------------------------------------
 
-    /// Folds or unfolds at each caret, or whichever applies.
+    /// Folds or unfolds at each caret, or whichever applies. What is selected
+    /// over several lines is folded as it is.
     fn fold(&mut self, document: &mut Document, close: Option<bool>) -> Outcome {
-        let lines: Vec<usize> = self
-            .selections
-            .iter()
-            .map(|selection| document.text().line_of(selection.head))
-            .collect();
         let (highlighter, text) = document.syntax();
         let mut changed = false;
-        for line in lines {
-            let line = self.display.visible_line(line);
+        let selections = self.selections.map(|&selection| {
+            let first = text.line_of(selection.start());
+            let mut last = text.line_of(selection.end());
+            // Up to the start of a line means without that line.
+            if last > first && selection.end() == text.line_start(last) {
+                last -= 1;
+            }
+            if last > first {
+                let closes = close.unwrap_or(self.display.fold_at(first).is_none());
+                if closes {
+                    self.display.fold(text, [Fold { first, last }]);
+                    changed = true;
+                    return Selection::caret(text.line_end(first));
+                }
+                let is_in = |fold: &Fold| (first..=last).contains(&fold.first);
+                changed |= self.display.unfold(text, is_in);
+                return selection;
+            }
+            let line = self.display.visible_line(text.line_of(selection.head));
             let is_folded = self.display.fold_at(line).is_some();
             if is_folded && close != Some(true) {
                 changed |= self.display.unfold(text, |fold| fold.first == line);
-                continue;
+                return selection;
             }
             if close == Some(false) {
-                continue;
+                return selection;
             }
             // The innermost block around the line that can still be folded.
             let fold = (0..=line).rev().take(20_000).find_map(|first| {
@@ -1043,7 +1056,9 @@ impl Editor {
                 self.display.fold(text, [fold]);
                 changed = true;
             }
-        }
+            selection
+        });
+        self.selections = selections;
         self.leave_folds(document.text());
         if changed {
             Outcome::caret()

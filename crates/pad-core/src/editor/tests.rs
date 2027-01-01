@@ -1156,3 +1156,32 @@ fn random_commands_hold_together() {
         assert_eq!(bench.document.text(), &start, "round {round}: {log:?}");
     }
 }
+
+#[test]
+fn what_is_selected_can_be_folded() {
+    let mut bench = Bench::new("a\nb\n«c\nd\ne\n»f\ng {\n  h\n}\ni");
+    bench.run(Command::Fold);
+    // The line with the end of the selection at its start is not a part of it.
+    assert_eq!(bench.show(), "a\nb\nc|\nd\ne\nf\ng {\n  h\n}\ni");
+    let fold = Fold { first: 2, last: 4 };
+    assert_eq!(bench.editor.display().fold_at(2), Some(fold));
+    assert_eq!(bench.editor.display().row_count(), 8);
+    // It moves along with what is written above it.
+    bench.run(Command::Move(Motion::DocumentStart));
+    bench.run(Command::NewLine);
+    let fold = Fold { first: 3, last: 5 };
+    assert_eq!(bench.editor.display().fold_at(3), Some(fold));
+    bench.run(Command::Move(Motion::DocumentEnd));
+    bench.run(Command::FoldAll);
+    assert_eq!(bench.editor.display().row_count(), 8);
+    // Everything in the selection opens.
+    bench.run(Command::SelectAll);
+    bench.run(Command::Unfold);
+    assert_eq!(bench.editor.display().row_count(), 11);
+    assert!(bench.show().starts_with('«'));
+    bench.run(Command::ToggleFold);
+    assert_eq!(bench.editor.display().row_count(), 1);
+    assert!(bench.show().starts_with("|\na\nb"));
+    bench.run(Command::ToggleFold);
+    assert_eq!(bench.editor.display().row_count(), 11);
+}

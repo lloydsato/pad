@@ -9,7 +9,10 @@ use std::{
     },
 };
 
-use ignore::{WalkBuilder, WalkState, overrides::OverrideBuilder};
+use ignore::{
+    WalkBuilder, WalkState,
+    overrides::{Override, OverrideBuilder},
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -90,16 +93,7 @@ impl Scope {
         folders.for_each(|folder| {
             walk.add(folder);
         });
-        let mut patterns = OverrideBuilder::new(first);
-        for pattern in self.files.split([',', ';']).map(str::trim) {
-            if !pattern.is_empty() {
-                patterns
-                    .add(pattern)
-                    .map_err(|_| format!("“{pattern}” is not a file name pattern"))?;
-            }
-        }
-        let patterns = patterns.build().map_err(|error| error.to_string())?;
-        walk.overrides(patterns)
+        walk.overrides(self.patterns(first)?)
             .hidden(!self.include_hidden)
             .git_ignore(self.skip_ignored)
             .git_global(self.skip_ignored)
@@ -127,6 +121,28 @@ impl Scope {
             })
         });
         Ok(())
+    }
+
+    /// Whether a document that is open is one of the files to look in, going
+    /// by its name.
+    pub fn includes(&self, path: &Path) -> Result<bool, String> {
+        let root = self.folders.iter().find(|folder| path.starts_with(folder));
+        let root = root.map(PathBuf::as_path).or(path.parent());
+        let patterns = self.patterns(root.unwrap_or(Path::new("")))?;
+        Ok(!patterns.matched(path, false).is_ignore())
+    }
+
+    /// What is typed as the files to look in.
+    fn patterns(&self, root: &Path) -> Result<Override, String> {
+        let mut patterns = OverrideBuilder::new(root);
+        for pattern in self.files.split([',', ';']).map(str::trim) {
+            if !pattern.is_empty() {
+                patterns
+                    .add(pattern)
+                    .map_err(|_| format!("“{pattern}” is not a file name pattern"))?;
+            }
+        }
+        patterns.build().map_err(|error| error.to_string())
     }
 
     /// Lists files, for opening one by name.
@@ -328,6 +344,28 @@ mod tests {
         let mut found = found.into_inner().unwrap();
         found.sort_by(|a, b| a.path.cmp(&b.path));
         (found, summary)
+    }
+
+    #[test]
+    fn open_documents_go_by_their_names() {
+        let scope = |files: &str| Scope {
+            folders: vec![PathBuf::from("/work/app")],
+            files: files.to_owned(),
+            ..Scope::default()
+        };
+        let includes = |files: &str, path: &str| scope(files).includes(Path::new(path)).unwrap();
+        for path in ["/work/app/src/a.rs", "/elsewhere/a.rs", "Untitled"] {
+            assert!(includes("", path));
+            assert!(includes("!*.txt", path));
+            assert!(!includes("*.txt", path));
+        }
+        assert!(includes("*.txt, *.rs", "/work/app/src/a.rs"));
+        assert!(includes("*.rs", "/elsewhere/a.rs"));
+        // Folders count from the one that is open.
+        assert!(includes("src/**", "/work/app/src/deep/a.rs"));
+        assert!(!includes("src/**", "/work/app/docs/a.rs"));
+        assert!(!includes("!*.rs", "/elsewhere/a.rs"));
+        assert!(scope("[").includes(Path::new("a")).is_err());
     }
 
     #[test]

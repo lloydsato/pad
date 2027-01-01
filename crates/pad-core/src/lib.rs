@@ -24,6 +24,7 @@ pub mod fuzzy;
 pub mod history;
 pub mod inspect;
 pub mod line_ending;
+pub mod links;
 pub mod marks;
 pub mod outline;
 pub mod search;
