@@ -64,6 +64,9 @@ pub struct History {
     /// Nesting depth and start of a group that is undone as one.
     group: usize,
     group_started: bool,
+    /// What was selected before the group, if it is not what was selected at its
+    /// first change.
+    group_origin: Option<Selections>,
     sealed: bool,
 }
 
@@ -109,6 +112,11 @@ impl History {
         self.applied > 0
     }
 
+    /// How many steps can be undone.
+    pub fn depth(&self) -> usize {
+        self.applied
+    }
+
     pub fn can_redo(&self) -> bool {
         self.applied < self.entries.len()
     }
@@ -126,10 +134,19 @@ impl History {
         self.group += 1;
     }
 
+    /// The same, and undoing it goes back to these selections.
+    pub fn begin_group_from(&mut self, selections: Selections) {
+        self.begin_group();
+        if self.group == 1 {
+            self.group_origin = Some(selections);
+        }
+    }
+
     pub fn end_group(&mut self) {
         self.group = self.group.saturating_sub(1);
         if self.group == 0 {
             self.sealed = true;
+            self.group_origin = None;
         }
     }
 
@@ -184,7 +201,7 @@ impl History {
         self.bytes += bytes;
         self.entries.push(Entry {
             steps: vec![Step { redo, undo }],
-            before,
+            before: self.group_origin.take().unwrap_or(before),
             after,
             kind,
             state,

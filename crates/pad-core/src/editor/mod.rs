@@ -7,10 +7,12 @@
 mod find;
 mod lines;
 mod motion;
+mod play;
 mod select;
 mod typing;
 
 pub use lines::trailing_blanks;
+pub use play::{Course, Place, Played, Times};
 
 use std::{ops::Range, sync::Arc, time::Duration};
 
@@ -971,6 +973,7 @@ impl Editor {
     }
 
     fn revert_change(&mut self, document: &mut Document, cx: &Context) -> Outcome {
+        document.compare();
         let text = document.text();
         let line = text.line_of(self.selections.primary().head);
         let found = [document.unsaved_changes(), document.session_changes()]

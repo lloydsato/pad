@@ -33,7 +33,8 @@ const REFINE_LIMIT: usize = 4_000;
 
 /// Finds the lines that differ between two texts.
 pub fn hunks(base: &Text, current: &Text) -> Vec<Hunk> {
-    hunks_within(base, 0..base.line_count(), current, 0..current.line_count())
+    let all = |text: &Text| 0..text.line_count();
+    hunks_within(base, all(base), current, all(current), usize::MAX)
 }
 
 /// Differences that do not count.
@@ -101,11 +102,13 @@ pub fn carry_over(from: &Text, lines: Range<usize>, to: &Text, onto: Range<usize
     Edit::new(start..to.len(), format!("{ending}{text}"))
 }
 
+/// More than `limit` lines are not looked at any closer.
 fn hunks_within(
     base: &Text,
     mut base_lines: Range<usize>,
     current: &Text,
     mut current_lines: Range<usize>,
+    limit: usize,
 ) -> Vec<Hunk> {
     // Most of a file is usually the same, so walk in from both ends first.
     let same_start = base
@@ -130,7 +133,8 @@ fn hunks_within(
     if base_lines.is_empty() && current_lines.is_empty() {
         return Vec::new();
     }
-    if base_lines.is_empty() || current_lines.is_empty() {
+    let is_large = base_lines.len().max(current_lines.len()) > limit;
+    if base_lines.is_empty() || current_lines.is_empty() || is_large {
         return vec![Hunk {
             base: base_lines,
             current: current_lines,
@@ -166,6 +170,9 @@ fn hunks_within(
 pub struct DiffTracker {
     base: Text,
     hunks: Vec<Hunk>,
+    /// For every hunk, whether it was edited since it was compared. Some of its
+    /// lines may be the same then.
+    rough: Vec<bool>,
 }
 
 impl DiffTracker {
@@ -174,12 +181,14 @@ impl DiffTracker {
         Self {
             base,
             hunks: Vec::new(),
+            rough: Vec::new(),
         }
     }
 
     pub fn new(base: Text, current: &Text) -> Self {
         let hunks = hunks(&base, current);
-        Self { base, hunks }
+        let rough = vec![false; hunks.len()];
+        Self { base, hunks, rough }
     }
 
     pub fn base(&self) -> &Text {
@@ -187,49 +196,49 @@ impl DiffTracker {
     }
 
     pub fn hunks(&self) -> &[Hunk] {
+        debug_assert!(!self.rough.contains(&true), "nobody compared the texts");
         &self.hunks
     }
 
-    /// Follows an edit. `text` is the document after it.
-    pub fn apply_change(&mut self, text: &Text, changes: &ChangeSet) {
-        if changes.is_empty() {
+    /// Follows an edit, but leaves it to [`Self::compare`] to find out what
+    /// differs in the lines it touched.
+    pub fn apply_change(&mut self, changes: &ChangeSet) {
+        let Some(first) = changes.spans().first() else {
             return;
-        }
-        let old = std::mem::take(&mut self.hunks);
-        let mut hunks = Vec::with_capacity(old.len() + changes.spans().len());
-        let mut old = old.into_iter().peekable();
+        };
+        let untouched = |hunk: &Hunk| hunk.current.end < first.old.start;
+        let index = self.hunks.partition_point(untouched);
+        let old = self.hunks.split_off(index).into_iter();
+        let mut old = old.zip(self.rough.split_off(index)).peekable();
         let mut spans = changes.spans().iter().peekable();
         // Outside hunks the base and the old text run side by side, and so do
         // the old and the new text outside spans. These say how far apart.
-        let (mut to_base, mut to_new) = (0isize, 0isize);
+        let distance = |hunk: &Hunk| hunk.base.end as isize - hunk.current.end as isize;
+        let (mut to_base, mut to_new) = (self.hunks.last().map_or(0, distance), 0);
         loop {
             let Some(span) = spans.peek() else {
-                hunks.extend(old.map(|hunk| Hunk {
-                    current: shift(&hunk.current, to_new, to_new),
-                    ..hunk
-                }));
+                for (hunk, rough) in old {
+                    self.push(hunk.base, shift(&hunk.current, to_new, to_new), rough);
+                }
                 break;
             };
-            if let Some(hunk) = old.next_if(|hunk| hunk.current.end < span.old.start) {
-                to_base = hunk.base.end as isize - hunk.current.end as isize;
-                hunks.push(Hunk {
-                    current: shift(&hunk.current, to_new, to_new),
-                    ..hunk
-                });
+            if let Some((hunk, rough)) = old.next_if(|(hunk, _)| hunk.current.end < span.old.start)
+            {
+                to_base = distance(&hunk);
+                self.push(hunk.base, shift(&hunk.current, to_new, to_new), rough);
                 continue;
             }
 
-            // Take in everything that touches this edit, then compare what is
-            // left again.
+            // Takes in everything that touches this edit.
             let mut edited = span.old.clone();
             let (base_before, new_before) = (to_base, to_new);
             to_new = span.shift_after();
             spans.next();
             loop {
-                if let Some(hunk) = old.next_if(|hunk| hunk.current.start <= edited.end) {
+                if let Some((hunk, _)) = old.next_if(|(hunk, _)| hunk.current.start <= edited.end) {
                     edited.start = edited.start.min(hunk.current.start);
                     edited.end = edited.end.max(hunk.current.end);
-                    to_base = hunk.base.end as isize - hunk.current.end as isize;
+                    to_base = distance(&hunk);
                 } else if let Some(span) = spans.next_if(|span| span.old.start <= edited.end) {
                     edited.end = edited.end.max(span.old.end);
                     to_new = span.shift_after();
@@ -238,14 +247,28 @@ impl DiffTracker {
                 }
             }
             let base = shift(&edited, base_before, to_base);
-            let current = shift(&edited, new_before, to_new);
-            if base.len().max(current.len()) > REFINE_LIMIT {
-                hunks.push(Hunk { base, current });
-            } else {
-                hunks.extend(hunks_within(&self.base, base, text, current));
-            }
+            self.push(base, shift(&edited, new_before, to_new), true);
         }
-        self.hunks = hunks;
+    }
+
+    fn push(&mut self, base: Range<usize>, current: Range<usize>, is_rough: bool) {
+        self.hunks.push(Hunk { base, current });
+        self.rough.push(is_rough);
+    }
+
+    /// Compares what was edited since the last time. `text` is the document as
+    /// it is now.
+    pub fn compare(&mut self, text: &Text) {
+        for index in (0..self.hunks.len()).rev() {
+            if !self.rough[index] {
+                continue;
+            }
+            let Hunk { base, current } = self.hunks[index].clone();
+            let found = hunks_within(&self.base, base, text, current, REFINE_LIMIT);
+            self.rough
+                .splice(index..=index, found.iter().map(|_| false));
+            self.hunks.splice(index..=index, found);
+        }
     }
 
     /// The hunk covering a line, or a removal right above it.
@@ -386,12 +409,14 @@ mod tests {
         let mut text = Text::from("one\ntwo\nthree\n");
         let mut tracker = DiffTracker::same(text.clone());
         let (_, changes) = Transaction::single(4..7, "2").apply(&mut text);
-        tracker.apply_change(&text, &changes);
+        tracker.apply_change(&changes);
+        tracker.compare(&text);
         assert_eq!(tracker.hunks(), [hunk(1..2, 1..2)]);
         assert!(tracker.hunk_at(1).is_some());
         assert!(tracker.hunk_at(2).is_none());
         let (_, changes) = Transaction::single(4..5, "two").apply(&mut text);
-        tracker.apply_change(&text, &changes);
+        tracker.apply_change(&changes);
+        tracker.compare(&text);
         assert_eq!(tracker.hunks(), []);
     }
 
@@ -415,7 +440,12 @@ mod tests {
                 }
                 edits.dedup_by(|b, a| b.range.start <= a.range.end);
                 let (_, changes) = Transaction::new(edits).apply(&mut text);
-                tracker.apply_change(&text, &changes);
+                tracker.apply_change(&changes);
+                // Several changes may come before anybody looks.
+                if rng.below(3) == 0 {
+                    continue;
+                }
+                tracker.compare(&text);
 
                 let base = tracker.base();
                 let mut rebuilt: Vec<String> = Vec::new();
@@ -438,6 +468,25 @@ mod tests {
                 assert_eq!(rebuilt, actual, "round {round}, step {step}");
             }
         }
+    }
+
+    #[test]
+    fn large_changes_are_gone_after_undoing_them() {
+        let text = |line: &str| Text::from(format!("first\n{}last", line.repeat(20_000)));
+        let (base, other) = (text("a\n"), text("b\n"));
+        let mut tracker = DiffTracker::same(base.clone());
+        let mut current = base.clone();
+        let edits = vec![Edit::new(6..base.len() - 4, "b\n".repeat(20_000))];
+        let (undo, changes) = Transaction::new(edits).apply(&mut current);
+        tracker.apply_change(&changes);
+        tracker.compare(&current);
+        assert_eq!(current, other);
+        // Too large to look into, but not larger than it has to be.
+        assert_eq!(tracker.hunks(), [hunk(1..20_001, 1..20_001)]);
+        let (_, changes) = undo.apply(&mut current);
+        tracker.apply_change(&changes);
+        tracker.compare(&current);
+        assert_eq!(tracker.hunks(), []);
     }
 
     #[test]

@@ -21,6 +21,7 @@ use pad_core::{
 use super::{EditorView, ViewEvent};
 use crate::{
     frame,
+    macros::{self, Step},
     skin::ActiveSkin,
     state::AppState,
     ui::{self, Named},
@@ -424,33 +425,43 @@ impl EditorView {
                 return true;
             }
         }
-        if let Some(stops) = &mut self.stops {
-            let next = match command {
-                Command::Tab => Some(stops.at + 1),
-                Command::Outdent => Some(stops.at.saturating_sub(1)),
+        if self.stops.is_some() {
+            match command {
+                Command::Tab => return self.go_to_stop(false, window, cx),
+                Command::Outdent => return self.go_to_stop(true, window, cx),
                 Command::Cancel => {
                     self.stops = None;
                     cx.notify();
                     return true;
                 }
-                _ => None,
-            };
-            if let Some(next) = next {
-                stops.at = next;
-                let spots = stops.current().to_vec();
-                let is_last = next + 1 == stops.list.len();
-                let selections = spots
-                    .iter()
-                    .map(|spot| Selection::new(spot.start, spot.end));
-                self.select(Selections::new(selections, 0), window, cx);
-                self.follow = Scroll::Caret;
-                if is_last {
-                    self.stops = None;
-                }
-                return true;
+                _ => {}
             }
         }
         *command == Command::Tab && self.expand_trigger(window, cx)
+    }
+
+    /// Selects the next place to fill in of a snippet, or the one before.
+    /// Returns whether there is a snippet.
+    pub fn go_to_stop(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(stops) = &mut self.stops else {
+            return false;
+        };
+        stops.at = if back {
+            stops.at.saturating_sub(1)
+        } else {
+            stops.at + 1
+        };
+        let spots = stops.current().iter();
+        let selections = spots.map(|spot| Selection::new(spot.start, spot.end));
+        let selections = Selections::new(selections, 0);
+        let is_last = stops.at + 1 == stops.list.len();
+        macros::note_step(Step::Stop { back }, None, cx);
+        self.select(selections, window, cx);
+        self.follow = Scroll::Caret;
+        if is_last {
+            self.stops = None;
+        }
+        true
     }
 
     /// Leaves a snippet once the caret is somewhere else.
@@ -561,10 +572,11 @@ impl EditorView {
                 &|wanted| value_of(wanted, &name, clipboard.as_deref()),
             )
         };
-        for edit in &edits {
-            cx.emit(ViewEvent::Ran(Command::Insert(edit.text.clone())));
-        }
+        let depth = self.depth(cx);
         self.edit(edits, window, cx);
+        let entry = (self.depth(cx) > depth).then_some((self.buffer.entity_id(), depth));
+        let text = template.to_owned();
+        macros::note_step(Step::Snippet { text, before }, entry, cx);
         let first = places[0].iter();
         let selections = first.map(|spot| Selection::new(spot.start, spot.end));
         self.select(Selections::new(selections, 0), window, cx);

@@ -17,6 +17,9 @@ impl Editor {
         extend: bool,
         cx: &Context,
     ) -> Outcome {
+        if matches!(motion, Motion::NextChange | Motion::PreviousChange) {
+            document.compare();
+        }
         let moved: Vec<Option<Selection>> = self
             .selections
             .clone()

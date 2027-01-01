@@ -131,6 +131,8 @@ pub struct Document {
     bookmarks: Vec<usize>,
     unsaved: DiffTracker,
     session: DiffTracker,
+    /// Nesting depth of changes that belong together.
+    batch: usize,
     indent: Indent,
     line_ending: LineEnding,
     /// How many of each there are in the text.
@@ -155,6 +157,7 @@ impl Document {
             highlighter: Highlighter::new(registry, language, &text),
             unsaved: DiffTracker::same(text.clone()),
             session: DiffTracker::same(text.clone()),
+            batch: 0,
             text,
             revision: 0,
             recent: VecDeque::new(),
@@ -233,8 +236,11 @@ impl Document {
         }
         self.highlighter.apply_change(&changes);
         self.marks.apply_change(&changes);
-        self.unsaved.apply_change(&self.text, &changes);
-        self.session.apply_change(&self.text, &changes);
+        self.unsaved.apply_change(&changes);
+        self.session.apply_change(&changes);
+        if self.batch == 0 {
+            self.compare();
+        }
         if !self.bookmarks.is_empty() {
             for offset in &mut self.bookmarks {
                 let moved = changes.map(*offset, Bias::Right);
@@ -252,6 +258,26 @@ impl Document {
         undo
     }
 
+    /// Many changes follow, and which lines differ from earlier versions does
+    /// not matter until the matching [`Self::end_batch`].
+    pub fn begin_batch(&mut self) {
+        self.batch += 1;
+    }
+
+    pub fn end_batch(&mut self) {
+        self.batch -= 1;
+        if self.batch == 0 {
+            self.compare();
+        }
+    }
+
+    /// Finds out which lines differ from earlier versions in the middle of a
+    /// batch.
+    pub fn compare(&mut self) {
+        self.unsaved.compare(&self.text);
+        self.session.compare(&self.text);
+    }
+
     pub fn can_undo(&self) -> bool {
         self.history.can_undo()
     }
@@ -263,18 +289,26 @@ impl Document {
     /// Undoes one step and returns the selections from before it.
     pub fn undo(&mut self) -> Option<Selections> {
         let (steps, selections) = self.history.undo()?;
-        for step in &steps {
-            self.apply(step);
-        }
+        self.apply_all(&steps);
         Some(selections)
     }
 
     pub fn redo(&mut self) -> Option<Selections> {
         let (steps, selections) = self.history.redo()?;
-        for step in &steps {
+        self.apply_all(&steps);
+        Some(selections)
+    }
+
+    fn apply_all(&mut self, steps: &[Transaction]) {
+        self.begin_batch();
+        for step in steps {
             self.apply(step);
         }
-        Some(selections)
+        self.end_batch();
+    }
+
+    pub fn history(&self) -> &History {
+        &self.history
     }
 
     pub fn history_mut(&mut self) -> &mut History {

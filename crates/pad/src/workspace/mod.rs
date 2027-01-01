@@ -21,6 +21,7 @@ use gpui::{
 use pad_core::{
     Selection, Selections,
     command::Command,
+    editor::Times,
     session::remember,
     settings::{Invisibles, LineNumbers, Wrap},
 };
@@ -143,6 +144,9 @@ pub struct Workspace {
 struct Message {
     text: SharedString,
     failed: bool,
+    /// What it is about is still going on. What that did to the text comes in
+    /// after the message.
+    is_new: bool,
 }
 
 impl Focusable for Workspace {
@@ -503,7 +507,6 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ViewEvent::Ran(command) => macros::note(What::Edit(command.clone()), cx),
             ViewEvent::Said { message, failed } => self.say(message.clone(), *failed, cx),
             ViewEvent::Focused => {
                 let pane = (0..self.panes.len())
@@ -518,7 +521,7 @@ impl Workspace {
                 cx.notify();
             }
             ViewEvent::Selected => {
-                self.message = None;
+                self.message.take_if(|message| !message.is_new);
                 self.sidebar.update(cx, |_, cx| cx.notify());
                 schedule_session_save(cx);
                 cx.notify();
@@ -678,6 +681,15 @@ impl Workspace {
         self.message = Some(Message {
             text: text.into(),
             failed,
+            is_new: true,
+        });
+        let workspace = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |this, _| {
+                if let Some(message) = &mut this.message {
+                    message.is_new = false;
+                }
+            });
         });
         self.message_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(8)).await;
@@ -872,7 +884,7 @@ impl Workspace {
 
     fn act(&mut self, Do(command): &Do, window: &mut Window, cx: &mut Context<Self>) {
         use AppCommand as A;
-        macros::note(What::App(command.clone()), cx);
+        macros::note_command(command, cx);
         match command {
             A::NewNote => {
                 let note = Buffer::note(cx);
@@ -1041,12 +1053,12 @@ impl Workspace {
             A::InspectCharacters => self.open_palette(Mode::Characters, window, cx),
             A::CopyDataPath => self.copy_data_path(cx),
             A::AlignTable => self.align_table(cx),
-            A::InsertDate => self.insert_date(window, cx),
+            A::InsertDate => macros::quietly(cx, |cx| self.insert_date(window, cx)),
             A::InsertSnippet => self.open_palette(Mode::Snippets, window, cx),
             A::Complete => self.complete(window, cx),
 
             A::RecordMacro => macros::toggle_recording(cx),
-            A::PlayMacro => self.play_macro(1, window, cx),
+            A::PlayMacro => self.play_macro(Times::Once, window, cx),
             A::PlayMacroMany => self.open_palette(Mode::PlayMacro, window, cx),
             A::SaveMacro => self.open_palette(Mode::SaveMacro, window, cx),
             A::RunMacro(name) => self.run_saved_macro(name, window, cx),

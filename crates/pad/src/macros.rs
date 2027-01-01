@@ -5,12 +5,13 @@
 
 use std::{
     io::{Read, Write},
+    ops::DerefMut,
     path::{Path, PathBuf},
     process::{Command as Process, Stdio},
     time::{Duration, Instant},
 };
 
-use gpui::{App, BorrowAppContext, Global};
+use gpui::{App, BorrowAppContext, EntityId, Global};
 use pad_core::{Edit, Selections, Text, command::Command};
 use serde::{Deserialize, Serialize};
 
@@ -24,6 +25,16 @@ use crate::{
 #[serde(rename_all = "kebab-case")]
 pub enum Step {
     Edit(Command),
+    /// A snippet, in place of some letters before the caret.
+    Snippet {
+        text: String,
+        #[serde(default)]
+        before: usize,
+    },
+    /// On to the next place to fill in, or back to the one before.
+    Stop {
+        back: bool,
+    },
     /// A command of the app, by its id in the catalog.
     App(String),
 }
@@ -34,10 +45,99 @@ struct MacroFile {
     steps: Vec<Step>,
 }
 
+/// An entry in the history of a document, counted from the first one.
+pub type Entry = (EntityId, usize);
+
+/// Something that was recorded.
+struct Recorded {
+    step: Step,
+    /// The entry that began with it. Undoing that leads to before this step.
+    entry: Option<Entry>,
+}
+
+/// What was undone while recording, in case it is done again.
+struct Undone {
+    at: usize,
+    steps: Vec<Recorded>,
+}
+
+#[derive(Default)]
+struct Recording {
+    steps: Vec<Recorded>,
+    undone: Vec<Undone>,
+}
+
+impl Recording {
+    fn add(&mut self, step: Step, entry: Option<Entry>) {
+        // Letters typed one after another are one step as long as they are
+        // undone together.
+        if entry.is_none()
+            && let Some(last) = self.steps.last_mut()
+            && join(&mut last.step, &step)
+        {
+            return;
+        }
+        self.steps.push(Recorded { step, entry });
+    }
+
+    /// Something was undone, back to where an entry began. It is as if nothing
+    /// since had ever happened.
+    fn undo(&mut self, entry: Entry) {
+        let began = |recorded: &Recorded| recorded.entry == Some(entry);
+        let at = self.steps.iter().rposition(began);
+        // What happened elsewhere in the meantime was not undone.
+        let at = at.filter(|&at| {
+            let mut since = self.steps[at..].iter();
+            since.all(|recorded| !matches!(recorded.step, Step::App(_)))
+        });
+        let at = at.unwrap_or(self.steps.len());
+        let steps = self.steps.split_off(at);
+        self.undone.push(Undone { at, steps });
+    }
+
+    fn redo(&mut self) {
+        if let Some(undone) = self.undone.pop() {
+            self.steps.truncate(undone.at);
+            self.steps.extend(undone.steps);
+        }
+    }
+
+    fn into_steps(self) -> Vec<Step> {
+        let mut steps: Vec<Step> = Vec::with_capacity(self.steps.len());
+        for recorded in self.steps {
+            let is_joined = steps
+                .last_mut()
+                .is_some_and(|last| join(last, &recorded.step));
+            if !is_joined {
+                steps.push(recorded.step);
+            }
+        }
+        steps
+    }
+}
+
+/// Makes letters typed one after another one step.
+fn join(last: &mut Step, next: &Step) -> bool {
+    // Brackets and quotes may do more than add themselves, which only works if
+    // they are typed on their own.
+    let is_plain = |text: &str| text.chars().all(|c| c.is_alphanumeric() || c == ' ');
+    match (last, next) {
+        (Step::Edit(Command::Type(typed)), Step::Edit(Command::Type(more)))
+            if is_plain(typed) && is_plain(more) =>
+        {
+            typed.push_str(more);
+            true
+        }
+        _ => false,
+    }
+}
+
 #[derive(Default)]
 struct Macros {
-    /// What was recorded so far, while recording.
-    recording: Option<Vec<Step>>,
+    /// What was done so far, while recording.
+    recording: Option<Recording>,
+    /// How many are at work that do not want to be recorded.
+    quiet: usize,
     last: Option<Vec<Step>>,
 }
 
@@ -50,66 +150,82 @@ fn with<R>(cx: &mut App, f: impl FnOnce(&mut Macros) -> R) -> R {
     cx.update_global(|macros: &mut Macros, _| f(macros))
 }
 
-/// Takes note of something that was done, if a macro is being recorded.
-pub fn note(what: What, cx: &mut App) {
-    if !cx
+/// Takes note of something, if a macro is being recorded.
+fn note(cx: &mut App, take: impl FnOnce(&mut Recording)) {
+    let is_recording = cx
         .try_global::<Macros>()
-        .is_some_and(|macros| macros.recording.is_some())
-    {
-        return;
+        .is_some_and(|macros| macros.recording.is_some() && macros.quiet == 0);
+    if is_recording {
+        with(cx, |macros| macros.recording.as_mut().map(take));
     }
-    let step = match what {
-        What::Edit(command) => Step::Edit(command),
-        What::App(command) => {
-            // Only what makes sense to repeat. Dialogs and panels do not.
-            let repeats = matches!(
-                command,
-                AppCommand::FindNext
-                    | AppCommand::FindPrevious
-                    | AppCommand::NextTab
-                    | AppCommand::PreviousTab
-                    | AppCommand::Save
-                    | AppCommand::InsertDate
-                    | AppCommand::OtherSide
-            );
-            let entry = commands::catalog()
-                .iter()
-                .find(|entry| entry.what == What::App(command.clone()));
-            match entry {
-                Some(entry) if repeats => Step::App(entry.id.to_owned()),
-                _ => return,
+}
+
+/// Does something that is no part of a macro: nobody did it by hand, or it is
+/// part of a step that was noted already.
+pub fn quietly<C: DerefMut<Target = App>, R>(cx: &mut C, act: impl FnOnce(&mut C) -> R) -> R {
+    with(cx, |macros| macros.quiet += 1);
+    let result = act(cx);
+    with(cx, |macros| macros.quiet -= 1);
+    result
+}
+
+/// A command ran in a text. `depth` is how many steps could be undone before and
+/// after it.
+pub fn note_edit(
+    command: &Command,
+    document: EntityId,
+    depth: (usize, usize),
+    edited: bool,
+    cx: &mut App,
+) {
+    note(cx, |recording| match command {
+        Command::Undo => recording.undo((document, depth.1)),
+        Command::Redo => recording.redo(),
+        command => {
+            if edited {
+                recording.undone.clear();
             }
-        }
-    };
-    with(cx, |macros| {
-        if let Some(steps) = &mut macros.recording {
-            push(steps, step);
+            let entry = (depth.1 > depth.0).then_some((document, depth.0));
+            recording.add(Step::Edit(command.clone()), entry);
         }
     });
 }
 
-/// Adds a step. Letters typed one after another become one step.
-fn push(steps: &mut Vec<Step>, step: Step) {
-    if let Step::Edit(Command::Type(more)) = &step
-        && let Some(Step::Edit(Command::Type(typed))) = steps.last_mut()
-    {
-        // Brackets and quotes may do more than add themselves, which only
-        // works if they are typed on their own.
-        let is_plain = |text: &str| text.chars().all(|c| c.is_alphanumeric() || c == ' ');
-        if is_plain(typed) && is_plain(more) {
-            typed.push_str(more);
-            return;
+/// Something else was done in a text.
+pub fn note_step(step: Step, entry: Option<Entry>, cx: &mut App) {
+    note(cx, |recording| {
+        if entry.is_some() {
+            recording.undone.clear();
         }
+        recording.add(step, entry);
+    });
+}
+
+pub fn note_command(command: &AppCommand, cx: &mut App) {
+    // Only what makes sense to repeat. Dialogs and panels do not, and what the
+    // find bar does is noted with what it looks for.
+    let repeats = matches!(
+        command,
+        AppCommand::NextTab
+            | AppCommand::PreviousTab
+            | AppCommand::Save
+            | AppCommand::InsertDate
+            | AppCommand::OtherSide
+    );
+    let entry = commands::catalog()
+        .iter()
+        .find(|entry| repeats && entry.what == What::App(command.clone()));
+    if let Some(entry) = entry {
+        note_step(Step::App(entry.id.to_owned()), None, cx);
     }
-    steps.push(step);
 }
 
 pub fn toggle_recording(cx: &mut App) {
     with(cx, |macros| match macros.recording.take() {
         // An empty recording leaves the last macro alone.
-        Some(steps) if steps.is_empty() => {}
-        Some(steps) => macros.last = Some(steps),
-        None => macros.recording = Some(Vec::new()),
+        Some(recording) if recording.steps.is_empty() => {}
+        Some(recording) => macros.last = Some(recording.into_steps()),
+        None => macros.recording = Some(Recording::default()),
     });
     cx.refresh_windows();
 }
@@ -117,12 +233,59 @@ pub fn toggle_recording(cx: &mut App) {
 /// How many steps were recorded so far, while recording.
 pub fn recording(cx: &App) -> Option<usize> {
     let macros = cx.try_global::<Macros>()?;
-    macros.recording.as_ref().map(Vec::len)
+    Some(macros.recording.as_ref()?.steps.len())
 }
 
 /// The macro that was recorded last.
 pub fn last(cx: &App) -> Option<Vec<Step>> {
     cx.try_global::<Macros>()?.last.clone()
+}
+
+/// What to do in one go when a macro is played.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Edits(Vec<Command>),
+    Snippet { text: String, before: usize },
+    Stop { back: bool },
+    App(AppCommand),
+}
+
+pub fn parts(steps: &[Step]) -> Vec<Part> {
+    let mut parts: Vec<Part> = Vec::new();
+    for step in steps {
+        let command = match step {
+            Step::Edit(command) => What::Edit(command.clone()),
+            Step::Snippet { text, before } => {
+                let (text, before) = (text.clone(), *before);
+                parts.push(Part::Snippet { text, before });
+                continue;
+            }
+            Step::Stop { back } => {
+                parts.push(Part::Stop { back: *back });
+                continue;
+            }
+            Step::App(id) => match commands::find(id) {
+                Some(entry) => entry.what.clone(),
+                None => continue,
+            },
+        };
+        match command {
+            What::Edit(command) => match parts.last_mut() {
+                Some(Part::Edits(edits)) => edits.push(command),
+                _ => parts.push(Part::Edits(vec![command])),
+            },
+            // A macro that plays macros might never end.
+            What::App(
+                AppCommand::PlayMacro
+                | AppCommand::PlayMacroMany
+                | AppCommand::RecordMacro
+                | AppCommand::RunMacro(_)
+                | AppCommand::RunScript(_),
+            ) => {}
+            What::App(command) => parts.push(Part::App(command)),
+        }
+    }
+    parts
 }
 
 // ----- files ---------------------------------------------------------------------
@@ -464,15 +627,15 @@ mod tests {
 
     #[test]
     fn typing_becomes_one_step() {
-        let mut steps = Vec::new();
-        for letter in ["h", "i", " ", "1", "(", "x"] {
-            push(&mut steps, Step::Edit(Command::Type(letter.into())));
-        }
-        push(&mut steps, Step::Edit(Command::Move(Motion::Left)));
-        push(&mut steps, Step::Edit(Command::Type("y".into())));
         let typed = |text: &str| Step::Edit(Command::Type(text.into()));
+        let mut recording = Recording::default();
+        for letter in ["h", "i", " ", "1", "(", "x"] {
+            recording.add(typed(letter), None);
+        }
+        recording.add(Step::Edit(Command::Move(Motion::Left)), None);
+        recording.add(typed("y"), None);
         assert_eq!(
-            steps,
+            recording.into_steps(),
             [
                 typed("hi 1"),
                 typed("("),

@@ -17,21 +17,22 @@ use std::{
 };
 
 use gpui::{
-    AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
+    App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
     FontFeatures, InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
     Styled, Subscription, Task, Window, div, px,
 };
 use pad_core::{
     Bias, Selection, Selections, Text, WrapIndent,
     command::Command,
-    editor::{self, Clip, ClipShape, Editor, Outcome, Scroll},
+    document::Document,
+    editor::{self, Clip, ClipShape, Course, Editor, Outcome, Place, Played, Scroll, Times},
     settings::{Invisibles, LineNumbers, Wrap},
 };
 
 pub use assist::{Differences, Tint};
 pub use element::Frame;
 
-use crate::{assets::CODE_FONT, buffer::Buffer, metrics::FontMetrics, state::AppState};
+use crate::{assets::CODE_FONT, buffer::Buffer, macros, metrics::FontMetrics, state::AppState};
 
 /// After scrolling, scrollbars start to fade at the first and are gone at the
 /// second.
@@ -56,7 +57,6 @@ pub enum Kind {
 #[derive(Clone, Debug)]
 pub enum ViewEvent {
     /// A command ran, for macros to take note of.
-    Ran(Command),
     Said {
         message: SharedString,
         failed: bool,
@@ -98,6 +98,8 @@ pub struct EditorView {
     frame: Option<Rc<Frame>>,
     /// Text being composed with an input method, at every caret.
     composing: Option<Vec<Range<usize>>>,
+    /// What it came to so far, and how many steps could be undone before it.
+    composed: Option<(String, usize)>,
     drag: Option<mouse::Drag>,
     autoscroll: Option<Task<()>>,
     /// Whether the caret is at the visible part of its blinking.
@@ -186,6 +188,7 @@ impl EditorView {
             metrics: None,
             frame: None,
             composing: None,
+            composed: None,
             drag: None,
             autoscroll: None,
             caret_shown: true,
@@ -303,6 +306,95 @@ impl EditorView {
         if folds && self.kind != Kind::Page {
             return Outcome::default();
         }
+        let depth = self.depth(cx);
+        let (outcome, edited, moved) =
+            self.with_engine(pastes(command), cx, |editor, document, context| {
+                editor.run(document, command, context)
+            });
+        self.follow = self.follow.max(outcome.scroll);
+        if let Some(message) = &outcome.message {
+            cx.emit(ViewEvent::Said {
+                message: message.clone().into(),
+                failed: outcome.failed,
+            });
+        }
+        // What is being composed is noted once it is done.
+        if !outcome.failed && !self.is_field() && self.composing.is_none() {
+            let document = self.buffer.entity_id();
+            macros::note_edit(command, document, (depth, self.depth(cx)), edited, cx);
+        }
+        self.after_change(edited, moved, window, cx);
+        self.offer_after(command, cx);
+        outcome
+    }
+
+    /// Plays commands back, as one step to undo.
+    pub fn play(
+        &mut self,
+        commands: &[Command],
+        times: Times,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Played {
+        self.play_with(commands, window, cx, |editor, document, context| {
+            editor.play(document, commands, times, context)
+        })
+    }
+
+    /// Plays commands once, as a part of a macro that does other things too.
+    pub fn play_part(
+        &mut self,
+        commands: &[Command],
+        course: &Course,
+        times: Times,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Outcome, Outcome> {
+        self.play_with(commands, window, cx, |editor, document, context| {
+            document.begin_batch();
+            let result = editor.pass(document, commands, course, times, context);
+            document.end_batch();
+            result
+        })
+    }
+
+    fn play_with<R>(
+        &mut self,
+        commands: &[Command],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        play: impl FnOnce(&mut Editor, &mut Document, &mut editor::Context) -> R,
+    ) -> R {
+        self.stop_composing(cx);
+        self.close_offers(cx);
+        let (result, edited, moved) = self.with_engine(commands.iter().any(pastes), cx, play);
+        self.follow = Scroll::Jump;
+        self.after_change(edited, moved, window, cx);
+        result
+    }
+
+    /// Whether a macro gets any further when it is played once more.
+    pub fn goes_on(&self, course: &Course, before: &Place, cx: &App) -> bool {
+        course.goes_on(before, &self.editor, &self.buffer.read(cx).document)
+    }
+
+    pub fn place(&self, course: &Course, cx: &App) -> Place {
+        course.place(&self.editor, &self.buffer.read(cx).document)
+    }
+
+    /// How many steps can be undone.
+    pub(super) fn depth(&self, cx: &App) -> usize {
+        self.buffer.read(cx).document.history().depth()
+    }
+
+    /// Lets the engine work on the document. Says whether that changed the text
+    /// and whether it changed what is selected.
+    fn with_engine<R>(
+        &mut self,
+        pastes: bool,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&mut Editor, &mut Document, &mut editor::Context) -> R,
+    ) -> (R, bool, bool) {
         let settings = cx.settings();
         let mut options = settings.options();
         options.line_length = self.line_length(cx);
@@ -312,10 +404,6 @@ impl EditorView {
             options.auto_close = false;
             options.copy_whole_line = false;
         }
-        let pastes = matches!(
-            command,
-            Command::Paste | Command::PastePlain | Command::CopyAppend
-        );
         let mut context = editor::Context {
             now: cx.state().now(),
             options: &options,
@@ -328,10 +416,10 @@ impl EditorView {
             copied: false,
         };
         let buffer = self.buffer.clone();
-        let (outcome, edited, moved) = buffer.update(cx, |buffer, cx| {
+        let result = buffer.update(cx, |buffer, cx| {
             let revision = buffer.document.revision();
             let before = self.editor.selections().clone();
-            let outcome = self.editor.run(&mut buffer.document, command, &mut context);
+            let result = work(&mut self.editor, &mut buffer.document, &mut context);
             let edited = buffer.document.revision() != revision;
             let moved = *self.editor.selections() != before;
             if moved || edited {
@@ -342,24 +430,12 @@ impl EditorView {
             } else {
                 cx.notify();
             }
-            (outcome, edited, moved)
+            (result, edited, moved)
         });
         if context.copied {
             write_clipboard(context.clip, cx);
         }
-        self.follow = self.follow.max(outcome.scroll);
-        if let Some(message) = &outcome.message {
-            cx.emit(ViewEvent::Said {
-                message: message.clone().into(),
-                failed: outcome.failed,
-            });
-        }
-        if !outcome.failed {
-            cx.emit(ViewEvent::Ran(command.clone()));
-        }
-        self.after_change(edited, moved, window, cx);
-        self.offer_after(command, cx);
-        outcome
+        result
     }
 
     /// What follows from text or selections having changed.
@@ -872,6 +948,14 @@ impl Render for EditorView {
             .child(element::EditorElement::new(cx.entity()))
             .children(self.offers_list(window, cx))
     }
+}
+
+/// Whether a command needs what is on the clipboard.
+fn pastes(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Paste | Command::PastePlain | Command::CopyAppend
+    )
 }
 
 /// What can be pasted. The shape of what was copied travels with the text, so

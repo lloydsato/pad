@@ -8,10 +8,18 @@ use gpui::{
 use pad_core::{Bias, Selection, Selections, command::Command};
 
 use super::EditorView;
+use crate::macros::{self, Step};
 
 impl EditorView {
     /// Leaves text that an input method was composing as it is.
     pub(super) fn stop_composing(&mut self, cx: &mut Context<Self>) {
+        if let Some((text, depth)) = self.composed.take()
+            && !text.is_empty()
+            && !self.is_field()
+        {
+            let entry = (self.buffer.entity_id(), depth);
+            macros::note_step(Step::Edit(Command::Insert(text)), Some(entry), cx);
+        }
         if self.composing.take().is_some() {
             self.buffer.update(cx, |buffer, _| {
                 buffer.document.history_mut().end_group();
@@ -157,6 +165,9 @@ impl EntityInputHandler for EditorView {
             Command::Type(text)
         };
         self.run_composing(&command, window, cx);
+        if let (Some(composed), Command::Insert(text)) = (&mut self.composed, command) {
+            composed.0 = text;
+        }
         self.stop_composing(cx);
     }
 
@@ -172,6 +183,7 @@ impl EntityInputHandler for EditorView {
             return;
         }
         if self.composing.is_none() {
+            self.composed = Some((String::new(), self.depth(cx)));
             self.buffer.update(cx, |buffer, _| {
                 let history = buffer.document.history_mut();
                 history.seal();
@@ -182,6 +194,9 @@ impl EntityInputHandler for EditorView {
         self.composing.get_or_insert_default();
         self.run_composing(&Command::Insert(new_text.to_owned()), window, cx);
 
+        if let Some(composed) = &mut self.composed {
+            composed.0 = new_text.to_owned();
+        }
         let length = new_text.len();
         let composing: Vec<Range<usize>> = self
             .selections()

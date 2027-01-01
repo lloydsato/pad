@@ -92,6 +92,13 @@ impl Bench {
         self
     }
 
+    fn play(&mut self, commands: &[Command], times: Times) -> Played {
+        let mut cx = Context::new(&self.options);
+        cx.now = self.now;
+        self.editor
+            .play(&mut self.document, commands, times, &mut cx)
+    }
+
     fn type_in(&mut self, text: &str) -> &mut Self {
         for c in text.chars() {
             self.run(match c {
@@ -755,6 +762,211 @@ fn a_read_only_document_can_be_read_but_not_changed() {
     assert!(bench.outcome(Command::Type("x".into())).failed);
     assert!(!bench.outcome(Command::SelectAll).failed);
     assert_eq!(bench.show(), "«a b»");
+}
+
+// ----- playing macros --------------------------------------------------------------
+
+use Command as C;
+use Motion as M;
+
+/// Plays a macro. One undo has to take all of it back.
+#[track_caller]
+fn check_play(before: &str, commands: &[Command], times: Times, after: &str, played: usize) {
+    let mut bench = Bench::in_language("markdown", before);
+    let original = bench.document.text().clone();
+    let result = bench.play(commands, times);
+    assert_eq!(bench.document.text().to_string(), after, "{commands:?}");
+    assert_eq!(result.times, played, "{commands:?}");
+    if *bench.document.text() != original {
+        bench.run(C::Undo);
+        assert_eq!(bench.show(), before, "undoing {commands:?}");
+    }
+}
+
+fn typed(text: &str) -> Command {
+    C::Type(text.to_owned())
+}
+
+#[test]
+fn macros_go_from_line_to_line() {
+    let end = Times::ToTheEnd;
+    let bullets = [C::Move(M::RowStart), typed("- "), C::Move(M::Down)];
+    check_play(
+        "|one\ntwo\nthree",
+        &bullets,
+        end,
+        "- one\n- two\n- three",
+        3,
+    );
+    // Lines before the caret are none of its business, and neither is what
+    // follows the last line break.
+    check_play(
+        "one\nt|wo\nthree\n",
+        &bullets,
+        end,
+        "one\n- two\n- three\n",
+        2,
+    );
+    check_play("one\n|", &bullets, end, "one\n- ", 1);
+
+    // The caret gets to the end of a last line that is shorter.
+    let commas = [C::Move(M::RowEnd), typed(","), C::Move(M::Down)];
+    check_play(
+        "|three\ntwo\n\none",
+        &commas,
+        end,
+        "three,\ntwo,\n,\none,",
+        4,
+    );
+
+    // Goes on before it does something.
+    let after_the_first = [C::Move(M::Down), C::Move(M::RowStart), typed("- ")];
+    check_play("|a\nb\nc", &after_the_first, end, "a\n- b\n- c", 2);
+    check_play("|a\nb\nc\n", &after_the_first, end, "a\n- b\n- c\n", 2);
+
+    // Does not eat up the last line.
+    let first_letter = [
+        C::Move(M::RowStart),
+        C::Delete(M::Right),
+        C::Move(M::Down),
+        C::Move(M::RowStart),
+    ];
+    check_play("|four\nfive\nsix", &first_letter, end, "our\nive\nix", 3);
+
+    // Without going up or down.
+    let along = [C::Move(M::LineEnd), typed(";"), C::Move(M::Right)];
+    check_play("|a\nb\nc", &along, end, "a;\nb;\nc;", 3);
+    check_play("|a\nb\n", &along, end, "a;\nb;\n", 2);
+}
+
+#[test]
+fn macros_go_up() {
+    let bullets = [C::Move(M::RowStart), typed("- "), C::Move(M::Up)];
+    let end = Times::ToTheEnd;
+    check_play(
+        "one\ntwo\nth|ree\nfour",
+        &bullets,
+        end,
+        "- one\n- two\n- three\nfour",
+        3,
+    );
+    check_play("\n|one", &bullets, end, "- \n- one", 2);
+}
+
+#[test]
+fn macros_go_from_match_to_match() {
+    let end = Times::ToTheEnd;
+    let foo = || C::FindNext(Query::text("foo"));
+    check_play("foo |foo a foo", &[foo(), typed("x")], end, "foo x a x", 2);
+    // Matches that are still there are not taken twice.
+    let marks = [foo(), C::Collapse { to_end: true }, typed("!")];
+    check_play("foo| foo foo", &marks, end, "foo foo! foo!", 2);
+    check_play("|foo foo", &marks, Times::Many(9), "foo! foo!", 2);
+    let back = [C::FindPrevious(Query::text("foo")), typed("x")];
+    check_play("foo foo |foo", &back, end, "x x foo", 2);
+    // What cannot be found is not followed by the rest.
+    for times in [Times::Once, Times::Many(3), end] {
+        check_play("|bar", &[foo(), C::Delete(M::Right)], times, "bar", 0);
+    }
+}
+
+#[test]
+fn macros_remove_lines() {
+    let end = Times::ToTheEnd;
+    let delete = [C::DeleteLines];
+    check_play("keep\n|x\ny", &delete, end, "keep", 2);
+    check_play("keep\n|x\ny\n", &delete, end, "keep\n", 2);
+    check_play("keep\nlong|er\nx\ny", &delete, end, "keep", 3);
+    check_play("keep\n|x", &delete, end, "keep", 1);
+    let cut = [C::SelectLine, C::Cut];
+    check_play("keep\n|x\ny", &cut, end, "keep\n", 2);
+    check_play("a\n|b\nc\nd", &[C::JoinLines], end, "a\nb c d", 2);
+}
+
+#[test]
+fn macros_that_get_nowhere_end() {
+    let end = Times::ToTheEnd;
+    check_play("|a b", &[typed("x")], end, "xa b", 1);
+    check_play("|a b", &[C::Move(M::Left)], end, "a b", 1);
+    check_play("|a b", &[], end, "a b", 0);
+    check_play("a b|", &[C::Delete(M::Left)], end, "a ", 1);
+    check_play("|a\nb", &[C::DuplicateLines], end, "a\na\nb", 1);
+    let words = [C::Move(M::WordRight), typed("_")];
+    check_play("|a b c", &words, end, "a_ b_ c_", 3);
+    // The number of times is the most, not a duty.
+    let bullets = [C::Move(M::RowStart), typed("- "), C::Move(M::Down)];
+    check_play("|a\nb", &bullets, Times::Many(10), "- a\n- b", 2);
+    check_play("|a\nb\nc", &bullets, Times::Many(2), "- a\n- b\nc", 2);
+    check_play("|a\nb", &bullets, Times::Once, "- a\nb", 1);
+}
+
+#[test]
+fn what_a_macro_copies_can_be_pasted_by_it() {
+    let swap = [
+        C::Move(M::RowStart),
+        C::Extend(M::Right),
+        C::Cut,
+        C::Move(M::RowEnd),
+        C::Paste,
+        C::Move(M::Down),
+    ];
+    check_play("|abc\ndef", &swap, Times::ToTheEnd, "bca\nefd", 2);
+}
+
+#[test]
+fn random_macros_end() {
+    let commands = [
+        C::Move(M::Down),
+        C::Move(M::Up),
+        C::Move(M::Right),
+        C::Move(M::WordLeft),
+        C::Move(M::LineEnd),
+        C::Move(M::RowStart),
+        C::Move(M::ParagraphDown),
+        C::Move(M::NextBookmark),
+        C::Extend(M::Down),
+        C::Extend(M::WordRight),
+        C::FindNext(Query::text("a")),
+        C::FindPrevious(Query::text("b")),
+        C::SelectLine,
+        C::DeleteLines,
+        C::JoinLines,
+        C::DuplicateLines,
+        C::MoveLinesDown,
+        C::AddCaretBelow,
+        C::ToggleBookmark,
+        C::NewLine,
+        C::Cut,
+        C::Paste,
+        C::Undo,
+        C::Redo,
+        C::Delete(M::Left),
+        C::Delete(M::Right),
+        typed("x"),
+        typed("a"),
+    ];
+    let mut rng = Rng::new(9);
+    for _ in 0..3000 {
+        let source: String = (0..rng.below(30))
+            .map(|_| *rng.pick(&["a", "b", " ", "\n", "ab\n", "\n\n"]))
+            .collect();
+        let mut bench = Bench::in_language("markdown", &source);
+        let caret = rng.below(source.len() + 1);
+        bench.editor.select(
+            &mut bench.document,
+            Selections::single(Selection::caret(caret)),
+        );
+        let list: Vec<Command> = (0..1 + rng.below(6))
+            .map(|_| rng.pick(&commands).clone())
+            .collect();
+        let played = bench.play(&list, Times::ToTheEnd);
+        // Every round leaves less of the text.
+        assert!(played.times <= source.len() + 1, "{source:?} {list:?}");
+        while bench.document.can_undo() {
+            bench.run(C::Undo);
+        }
+        assert_eq!(bench.document.text().to_string(), source, "{list:?}");
+    }
 }
 
 /// Any command in any order: nothing may panic, selections stay inside the

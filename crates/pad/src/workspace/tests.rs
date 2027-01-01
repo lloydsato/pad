@@ -7,7 +7,7 @@ use gpui::{
     Action, AnyWindowHandle, Bounds, Modifiers, MouseButton, TestAppContext, WindowHandle, point,
     px, size,
 };
-use pad_core::command::Motion;
+use pad_core::{command::Motion, editor::Times};
 use tempfile::TempDir;
 
 use super::{AppCommand as A, *};
@@ -637,6 +637,215 @@ fn questions_by_keyboard(cx: &mut TestAppContext) {
     assert!(bench.names().is_empty());
     let saved = std::fs::read_to_string(bench.files.path().join("main.rs")).unwrap();
     assert!(saved.starts_with('x'));
+}
+
+impl Bench {
+    /// Records what is done meanwhile.
+    fn record(&mut self, act: impl FnOnce(&mut Bench)) -> Vec<macros::Step> {
+        self.run(A::RecordMacro);
+        act(self);
+        self.run(A::RecordMacro);
+        self.cx
+            .update(|cx| macros::last(cx))
+            .expect("nothing was recorded")
+    }
+
+    fn play(&mut self, times: Times) {
+        let play = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            workspace.play_macro(times, window, cx);
+        };
+        self.window.update(&mut self.cx, play).unwrap();
+        self.settle();
+    }
+
+    fn note(&mut self, text: &str) {
+        self.run(A::NewNote);
+        self.edit(Command::Insert(text.into()));
+        self.edit(Command::Move(Motion::DocumentStart));
+    }
+
+    fn find_next(&mut self, text: &'static str) {
+        let look =
+            move |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                workspace
+                    .find
+                    .update(cx, |find, cx| find.look_for(text, window, cx));
+            };
+        self.window.update(&mut self.cx, look).unwrap();
+        self.run(A::FindNext);
+    }
+}
+
+/// What the status bar says.
+fn said(bench: &mut Bench) -> Option<String> {
+    let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
+        Some(workspace.message.as_ref()?.text.to_string())
+    };
+    bench.window.update(&mut bench.cx, look).unwrap()
+}
+
+#[gpui::test]
+fn messages_stay_until_something_else_is_done(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.note("a b a b");
+    bench.find_next("b");
+    assert_eq!(said(&mut bench), None);
+    bench.run(A::FindNext);
+    bench.run(A::FindNext);
+    assert_eq!(said(&mut bench).unwrap(), "Continued from the top");
+    bench.edit(Command::Move(Motion::Right));
+    assert_eq!(said(&mut bench), None);
+
+    bench.record(|bench| {
+        bench.edit(Command::Move(Motion::WordRight));
+        bench.edit(Command::Type(".".into()));
+    });
+    bench.edit(Command::Move(Motion::DocumentStart));
+    bench.play(Times::ToTheEnd);
+    // The dot from recording it is a stop as well.
+    assert_eq!(said(&mut bench).unwrap(), "Played 5 times");
+    bench.wait(9000);
+    assert_eq!(said(&mut bench), None);
+    let query = pad_core::search::Query::text("b");
+    bench.edit(Command::ReplaceAll {
+        query,
+        with: "c".into(),
+        preserve_case: false,
+        in_selection: false,
+    });
+    assert_eq!(said(&mut bench).unwrap(), "Replaced 2 matches");
+}
+
+fn step(command: Command) -> macros::Step {
+    macros::Step::Edit(command)
+}
+
+#[gpui::test]
+fn a_macro_finds_and_changes(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.note("one two one two one");
+    let steps = bench.record(|bench| {
+        bench.find_next("two");
+        bench.edit(Command::Type("2".into()));
+    });
+    let query = pad_core::search::Query::text("two");
+    assert_eq!(
+        steps,
+        [
+            step(Command::FindNext(query)),
+            step(Command::Type("2".into()))
+        ]
+    );
+    assert_eq!(bench.text(), "one 2 one two one");
+    bench.play(Times::ToTheEnd);
+    assert_eq!(bench.text(), "one 2 one 2 one");
+    bench.edit(Command::Undo);
+    assert_eq!(bench.text(), "one 2 one two one");
+}
+
+#[gpui::test]
+fn what_was_undone_is_not_recorded(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.note("abc");
+    let typed = |text: &str| step(Command::Type(text.into()));
+    let right = || step(Command::Move(Motion::Right));
+    let steps = bench.record(|bench| {
+        bench.edit(Command::Undo);
+        bench.edit(Command::Redo);
+        bench.edit(Command::Move(Motion::DocumentStart));
+        bench.type_in("x");
+        bench.edit(Command::Move(Motion::Right));
+        bench.type_in("slip");
+        bench.edit(Command::Undo);
+        bench.type_in("y");
+        // Undone, something else done, and then it is back after all.
+        bench.edit(Command::Undo);
+        bench.edit(Command::Move(Motion::Left));
+        bench.edit(Command::Redo);
+        bench.edit(Command::Move(Motion::Right));
+    });
+    let start = step(Command::Move(Motion::DocumentStart));
+    assert_eq!(bench.text(), "xaybc");
+    assert_eq!(steps, [start, typed("x"), right(), typed("y"), right()]);
+    bench.note("123");
+    bench.play(Times::Once);
+    assert_eq!(bench.text(), "x1y23");
+}
+
+#[gpui::test]
+fn composed_letters_are_recorded_once(cx: &mut TestAppContext) {
+    use gpui::EntityInputHandler;
+    let mut bench = Bench::new(cx);
+    bench.note("");
+    let steps = bench.record(|bench| {
+        bench.type_in("caf");
+        bench.with_view(|view, window, cx| {
+            view.replace_and_mark_text_in_range(None, "´", None, window, cx);
+            view.replace_text_in_range(None, "é", window, cx);
+            // Some are just left the way they are.
+            view.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            view.replace_and_mark_text_in_range(None, "日本", None, window, cx);
+            view.unmark_text(window, cx);
+        });
+        bench.settle();
+        bench.type_in("!");
+    });
+    assert_eq!(bench.text(), "café日本!");
+    let insert = |text: &str| step(Command::Insert(text.into()));
+    let typed = |text: &str| step(Command::Type(text.into()));
+    assert_eq!(
+        steps,
+        [typed("caf"), insert("é"), insert("日本"), typed("!")]
+    );
+}
+
+#[gpui::test]
+fn a_macro_goes_through_all_tabs(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    for text in ["a b", "b b", "none", "b"] {
+        bench.note(text);
+    }
+    // The first one is the empty note there is at the start.
+    bench.run(A::Tab(2));
+    bench.record(|bench| {
+        bench.find_next("b");
+        bench.edit(Command::Type("x".into()));
+        bench.run(A::NextTab);
+    });
+    bench.run(A::Tab(2));
+    bench.edit(Command::Undo);
+    bench.edit(Command::Move(Motion::DocumentStart));
+    bench.play(Times::ToTheEnd);
+    let mut texts = Vec::new();
+    for tab in 1..=5 {
+        bench.run(A::Tab(tab));
+        texts.push(bench.text());
+    }
+    // Where nothing is found, nothing is typed.
+    assert_eq!(texts, ["", "a x", "x b", "none", "x"]);
+}
+
+#[gpui::test]
+fn macros_with_dates_and_snippets(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.note("");
+    let steps = bench.record(|bench| bench.run(A::InsertDate));
+    assert_eq!(steps, [macros::Step::App("insert-date".into())]);
+    let steps = bench.record(|bench| {
+        bench.edit(Command::SelectAll);
+        bench.type_in("no");
+        bench.with_view(|view, window, cx| view.insert_snippet("<$1>$2;", 1, window, cx));
+        bench.type_in("b");
+        bench.edit(Command::Tab);
+        bench.type_in("text");
+    });
+    assert_eq!(bench.text(), "n<b>text;");
+    assert_eq!(steps.len(), 6);
+    bench.note("");
+    bench.play(Times::Many(1));
+    assert_eq!(bench.text(), "n<b>text;");
+    bench.edit(Command::Undo);
+    assert_eq!(bench.text(), "");
 }
 
 /// How far the tabs are scrolled, and how far they could be.

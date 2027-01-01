@@ -14,7 +14,7 @@ use gpui::{
 use pad_core::{
     Encoding, Text,
     command::{Command, Motion},
-    editor::count,
+    editor::{Course, Outcome, Played, Times, count},
     session::WindowState,
     storage::{self, SaveError},
 };
@@ -22,10 +22,11 @@ use pad_core::{
 use super::{Wish, Workspace, note_recent, restore::until_closed};
 use crate::{
     buffer::Buffer,
-    commands::{AppCommand, Do, What},
+    commands::{AppCommand as A, Do},
     compare::CompareView,
     editor::Run,
-    macros, question,
+    macros::{self, Part},
+    question,
     state::{self, AppState, State},
 };
 
@@ -879,9 +880,9 @@ impl Workspace {
                 let note = Buffer::note(cx);
                 self.show_buffer(note.clone(), window, cx);
                 if let Some(view) = self.active_view(cx) {
-                    view.update(cx, |view, cx| {
-                        let insert = Command::Insert(text.to_string());
-                        view.run(&insert, window, cx);
+                    let insert = Command::Insert(text.to_string());
+                    macros::quietly(cx, |cx| {
+                        view.update(cx, |view, cx| view.run(&insert, window, cx))
                     });
                 }
                 note.update(cx, |note, _| note.title = title);
@@ -980,7 +981,8 @@ impl Workspace {
                 let was_at_end = view.followed.replace(length);
                 let head = view.selections().primary().head;
                 if was_at_end.is_some_and(|before| head >= before) && head < length {
-                    view.run(&Command::Move(Motion::DocumentEnd), window, cx);
+                    let end = Command::Move(Motion::DocumentEnd);
+                    macros::quietly(cx, |cx| view.run(&end, window, cx));
                 }
             });
         }
@@ -1271,7 +1273,7 @@ impl Workspace {
 
     // ----- macros and scripts ------------------------------------------------------------------------------
 
-    pub fn play_macro(&mut self, times: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn play_macro(&mut self, times: Times, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = macros::last(cx) else {
             self.say("No macro was recorded yet", true, cx);
             return;
@@ -1281,74 +1283,130 @@ impl Workspace {
 
     pub fn run_saved_macro(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         match macros::load(name, cx) {
-            Ok(steps) => self.play(&steps, 1, window, cx),
+            Ok(steps) => self.play(&steps, Times::Once, window, cx),
             Err(message) => self.say(message, true, cx),
         }
     }
 
-    /// Plays steps back. Zero times means until the end of the document or until
-    /// a step cannot be done.
-    pub fn play(
+    /// Plays steps back.
+    fn play(
         &mut self,
         steps: &[macros::Step],
-        times: usize,
+        times: Times,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if macros::recording(cx).is_some() {
+            self.say("Finish recording the macro first", true, cx);
+            return;
+        }
         let Some(view) = self.active_view(cx) else {
             return;
         };
-        let buffer = view.read(cx).buffer.clone();
-        buffer.update(cx, |buffer, _| {
-            let history = buffer.document.history_mut();
-            history.seal();
-            history.begin_group();
+        let parts = macros::parts(steps);
+        let played = match parts.as_slice() {
+            [Part::Edits(commands)] => {
+                view.update(cx, |view, cx| view.play(commands, times, window, cx))
+            }
+            parts => self.play_parts(parts, times, window, cx),
+        };
+        let outcome = played.outcome;
+        match outcome.message {
+            Some(message) if played.times == 0 || times == Times::Once => {
+                self.say(message, outcome.failed, cx);
+            }
+            _ if times == Times::Once => {}
+            _ => {
+                let times = count(played.times, "time", "times");
+                self.say(format!("Played {times}"), false, cx);
+            }
+        }
+    }
+
+    /// The same for a macro that does more than to change one text.
+    fn play_parts(
+        &mut self,
+        parts: &[Part],
+        times: Times,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Played {
+        let commands = parts.iter().flat_map(|part| match part {
+            Part::Edits(commands) => commands.as_slice(),
+            _ => &[],
         });
-        let most = if times == 0 { 100_000 } else { times };
-        let mut played = 0;
-        'playing: while played < most {
-            let (before, lines) = {
-                let view = view.read(cx);
-                let text = view.text(cx);
-                (view.selections().primary().head, text.line_count())
+        let course = Course::of(commands);
+        let turns_tabs = parts
+            .iter()
+            .any(|part| matches!(part, Part::App(A::NextTab | A::PreviousTab)));
+        let most = match times {
+            Times::Once => 1,
+            Times::Many(most) => most,
+            // The end is where every tab had its turn.
+            Times::ToTheEnd if turns_tabs => self.tabs.len(),
+            Times::ToTheEnd => usize::MAX,
+        };
+        let mut buffers: Vec<Entity<Buffer>> = Vec::new();
+        let mut played = Played::default();
+        while played.times < most {
+            let Some(first) = self.active_view(cx) else {
+                break;
             };
-            for step in steps {
-                match step {
-                    macros::Step::Edit(command) => {
-                        let outcome = view.update(cx, |view, cx| view.run(command, window, cx));
-                        if outcome.failed && times != 1 {
-                            break 'playing;
-                        }
+            let place = first.read(cx).place(&course, cx);
+            let mut is_done = false;
+            for part in parts {
+                if let Part::App(command) = part {
+                    self.act(&Do(command.clone()), window, cx);
+                    continue;
+                }
+                let Some(view) = self.active_view(cx) else {
+                    continue;
+                };
+                // Undone in one step in every document.
+                let buffer = view.read(cx).buffer.clone();
+                if !buffers.contains(&buffer) {
+                    let selections = view.read(cx).selections().clone();
+                    buffer.update(cx, |buffer, _| {
+                        let history = buffer.document.history_mut();
+                        history.seal();
+                        history.begin_group_from(selections);
+                    });
+                    buffers.push(buffer);
+                }
+                let result = view.update(cx, |view, cx| match part {
+                    Part::Edits(commands) => view.play_part(commands, &course, times, window, cx),
+                    Part::Snippet { text, before } => {
+                        view.insert_snippet(text, *before, window, cx);
+                        Ok(Outcome::default())
                     }
-                    macros::Step::App(id) => {
-                        if let Some(entry) = crate::commands::find(id)
-                            && let What::App(command) = &entry.what
-                            && *command != AppCommand::PlayMacro
-                        {
-                            window.dispatch_action(Box::new(Do(command.clone())), cx);
+                    Part::Stop { back } => {
+                        view.go_to_stop(*back, window, cx);
+                        Ok(Outcome::default())
+                    }
+                    Part::App(_) => Ok(Outcome::default()),
+                });
+                match result {
+                    Ok(outcome) => played.outcome = outcome,
+                    Err(outcome) => {
+                        played.outcome = outcome;
+                        is_done = true;
+                        // In the next tab it may find something again.
+                        if !turns_tabs {
+                            break;
                         }
                     }
                 }
             }
-            played += 1;
-            let (head, text) = {
-                let view = view.read(cx);
-                (view.selections().primary().head, view.text(cx))
-            };
-            // Without getting anywhere it would go on for ever.
-            let is_stuck = head <= before && text.line_count() >= lines;
-            if times == 0 && (is_stuck || head >= text.len()) {
+            played.times += 1;
+            let goes_on = || first.read(cx).goes_on(&course, &place, cx);
+            if !turns_tabs && (is_done || times == Times::ToTheEnd && !goes_on()) {
                 break;
             }
         }
-        buffer.update(cx, |buffer, _| buffer.document.history_mut().end_group());
-        if times != 1 {
-            self.say(
-                format!("Played {}", count(played, "time", "times")),
-                false,
-                cx,
-            );
+        for buffer in buffers {
+            buffer.update(cx, |buffer, _| buffer.document.history_mut().end_group());
         }
+        played
     }
 
     pub fn run_script(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {

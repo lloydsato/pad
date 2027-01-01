@@ -411,8 +411,8 @@ fn build() -> Vec<Entry> {
     group = "Find";
     app!("find", "Find…", A::Find, "cmd-f", "=");
     app!("replace", "Find and Replace…", A::Replace, "cmd-alt-f", "ctrl-h");
-    app!("find-next", "Find Next", A::FindNext, "cmd-g, f3", "f3, ctrl-g");
-    app!("find-previous", "Find Previous", A::FindPrevious, "cmd-shift-g, shift-f3", "shift-f3, ctrl-shift-g");
+    app!("find-next", "Find Next", A::FindNext, "cmd-g, f3", "f3");
+    app!("find-previous", "Find Previous", A::FindPrevious, "cmd-shift-g, shift-f3", "shift-f3");
     app!("use-selection-for-find", "Use Selection for Find", A::UseSelectionForFind, "cmd-e", "=");
     app!("find-in-files", "Find in Files…", A::FindInFiles, "cmd-shift-f", "=");
     app!("filter-lines", "Filter Lines…", A::FilterLines, "cmd-alt-l", "=");
@@ -420,7 +420,7 @@ fn build() -> Vec<Entry> {
     group = "Go";
     app!("command-palette", "Command Palette…", A::Palette, "cmd-shift-p", "ctrl-shift-p, f1");
     app!("go-to-file", "Go to File…", A::GoToFile, "cmd-p", "=");
-    app!("go-to-line", "Go to Line…", A::GoToLine, "ctrl-g", "ctrl-alt-g");
+    app!("go-to-line", "Go to Line…", A::GoToLine, "ctrl-g", "ctrl-g");
     app!("go-to-symbol", "Go to Symbol…", A::GoToSymbol, "cmd-shift-o", "=");
     app!("go-back", "Back", A::GoBack, "ctrl--", "alt-left");
     app!("go-forward", "Forward", A::GoForward, "ctrl-shift--", "alt-right");

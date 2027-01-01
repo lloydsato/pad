@@ -18,7 +18,7 @@ use pad_core::{
     LineEnding, Selections,
     command::Command,
     document::Indent,
-    editor::{count, grouped},
+    editor::{Times, count, grouped},
     files::Scope,
     fuzzy, inspect,
     session::remember,
@@ -81,12 +81,28 @@ impl Mode {
             Self::Statistics => "Statistics",
             Self::Characters => "Characters",
             Self::Snippets => "Which snippet?",
-            Self::PlayMacro => "How many times? Leave empty to play to the end",
+            Self::PlayMacro => "How many times?",
             Self::SaveMacro => "Name of the macro",
             Self::Rename(_) => "New name",
             Self::NewFile(_) => "Name of the new file",
             Self::NewFolder(_) => "Name of the new folder",
         }
+    }
+
+    /// What to know about a question before answering it.
+    fn explanation(&self) -> Option<String> {
+        let name = |path: &Path| match path.file_name() {
+            Some(name) => name.to_string_lossy().into_owned(),
+            None => path.display().to_string(),
+        };
+        Some(match self {
+            Self::PlayMacro => "Leave it empty to play to the end of the text".to_owned(),
+            Self::SaveMacro => "It will be in the menu under Tools › Saved Macros".to_owned(),
+            Self::Rename(path) => format!("Renames “{}”", name(path)),
+            Self::NewFile(folder) => format!("A new file in “{}”", name(folder)),
+            Self::NewFolder(folder) => format!("A new folder in “{}”", name(folder)),
+            _ => return None,
+        })
     }
 
     /// Whether what is typed is the answer, rather than a filter for a list.
@@ -248,7 +264,6 @@ impl Palette {
             Mode::Rename(path) => path
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned()),
-            Mode::PlayMacro => Some("10".to_owned()),
             _ => None,
         };
         if let Some(text) = text {
@@ -955,11 +970,8 @@ impl Palette {
             let _ = workspace.update(cx, |workspace, cx| match mode {
                 Mode::PlayMacro => {
                     // Nothing typed plays it until the end of the document.
-                    let times = typed.parse().unwrap_or(0);
-                    match macros::last(cx) {
-                        Some(steps) => workspace.play(&steps, times, window, cx),
-                        None => workspace.say("No macro was recorded yet", true, cx),
-                    }
+                    let times = typed.parse().map_or(Times::ToTheEnd, Times::Many);
+                    workspace.play_macro(times, window, cx);
                 }
                 Mode::SaveMacro => match macros::save_last(&typed, cx) {
                     Ok(()) => {
@@ -1282,10 +1294,24 @@ impl Render for Palette {
                 .child(what)
         };
         let line = || div().h(px(1.0)).w_full().bg(skin.line);
+        let footer = || {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(20.0))
+                .h(px(36.0))
+                .px(px(21.0))
+                .text_size(px(12.0))
+                .text_color(skin.ink_soft)
+        };
         let panel = div()
             .id("palette")
             .role(Role::Dialog)
             .named(self.mode.placeholder())
+            .when_some(self.mode.explanation(), |this, text| {
+                this.aria_description(text)
+            })
             .key_context(ui::IN_POPUP)
             .occlude()
             .flex()
@@ -1355,20 +1381,16 @@ impl Render for Palette {
             })
             .when(says_hints, |this| {
                 this.child(line()).child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .items_center()
-                        .gap(px(20.0))
-                        .h(px(36.0))
-                        .px(px(21.0))
-                        .text_size(px(12.0))
-                        .text_color(skin.ink_soft)
+                    footer()
                         .child(hint("@", "symbol"))
                         .child(hint(":", "line"))
                         .child(hint("#", "text in files")),
                 )
-            });
+            })
+            .children(self.mode.explanation().map(|text| {
+                let text = div().min_w_0().truncate().child(text);
+                div().child(line()).child(footer().child(text))
+            }));
         deferred(
             div()
                 .absolute()
