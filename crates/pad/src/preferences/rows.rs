@@ -19,7 +19,7 @@ use crate::{
     commands::{AppCommand, Do},
     macros, palette,
     picker::{Choice, Opening},
-    question,
+    question, scripts,
     skin::{ActiveSkin, Skin, hsla},
     state::{AppState, update_settings},
     ui::{self, Named},
@@ -1121,7 +1121,7 @@ impl Preferences {
                 ui::button("add-examples", "Add Examples", false, cx)
                     .h(px(32.0))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        match macros::add_examples(cx) {
+                        match scripts::add_examples(cx) {
                             Ok(number) => this.say(
                                 format!(
                                     "Added {}",

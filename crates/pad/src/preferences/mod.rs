@@ -22,7 +22,7 @@ use crate::{
     macros,
     menu::{Closed, Menu},
     picker::{Opening, Picker},
-    problems,
+    problems, scripts,
     skin::{ActiveSkin, Skin},
     state::AppState,
     ui::{self, Named, Rounding},
@@ -249,10 +249,10 @@ impl Preferences {
                 (name, steps)
             })
             .collect();
-        self.scripts = macros::scripts(cx)
+        self.scripts = scripts::all(cx)
             .into_iter()
             .map(|name| {
-                let about = macros::about_script(&name, cx);
+                let about = scripts::about(&name, cx);
                 let about = about.unwrap_or_else(|| name.clone());
                 (name, about)
             })

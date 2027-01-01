@@ -101,6 +101,7 @@ pub enum AppCommand {
     SaveMacro,
     RunMacro(String),
     RunScript(String),
+    StopScripts,
     OpenScripts,
 
     ChooseLanguage,
@@ -504,6 +505,7 @@ fn build() -> Vec<Entry> {
     app!("choose-line-ending", "Line Endings…", A::ChooseLineEnding, "", "");
     app!("choose-indent", "Indentation…", A::ChooseIndent, "", "");
     app!("open-scripts", "Open Scripts Folder", A::OpenScripts, "", "");
+    app!("stop-scripts", "Stop Running Scripts", A::StopScripts, "", "");
 
     group = "Macro";
     app!("record-macro", "Record Macro", A::RecordMacro, "ctrl-cmd-r", "ctrl-shift-r");
@@ -683,7 +685,7 @@ pub fn keys_of(id: &str, settings: &Settings) -> Vec<String> {
 pub fn title_of(id: &str) -> String {
     match (find(id), id.split_once(':')) {
         (Some(entry), _) => entry.title.trim_end_matches('…').to_owned(),
-        (None, Some(("script", name))) => crate::macros::script_title(name),
+        (None, Some(("script", name))) => crate::scripts::title(name),
         (None, Some((_, name))) => name.to_owned(),
         (None, None) => id.to_owned(),
     }
@@ -901,7 +903,7 @@ pub const MENUS: &[Layout] = &[
             "choose-language", "choose-encoding", "choose-line-ending", "choose-indent", "-",
             "statistics", "inspect-characters", "copy-data-path", "align-table", "-",
             "record-macro", "play-macro", "play-macro-many", "save-macro", "Saved Macros:",
-            "macros", ".", "-", "Scripts:", "scripts", ".",
+            "macros", ".", "-", "Scripts:", "scripts", "stop-scripts", ".",
         ],
     ),
 ];
@@ -939,7 +941,7 @@ fn lines(ids: &mut dyn Iterator<Item = &'static str>, cx: &App) -> Vec<MenuLine>
             "-" => result.push(MenuLine::Separator),
             "recent" => result.extend(crate::workspace::recent_lines(cx)),
             "macros" => result.extend(crate::macros::macro_lines(cx)),
-            "scripts" => result.extend(crate::macros::script_lines(cx)),
+            "scripts" => result.extend(crate::scripts::menu_lines(cx)),
             _ => match id.strip_suffix(':') {
                 Some(title) => result.push(MenuLine::Submenu {
                     title,

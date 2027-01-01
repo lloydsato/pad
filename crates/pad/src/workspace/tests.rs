@@ -684,6 +684,124 @@ fn said(bench: &mut Bench) -> Option<String> {
     bench.window.update(&mut bench.cx, look).unwrap()
 }
 
+#[cfg(unix)]
+impl Bench {
+    fn script(&mut self, name: &str, source: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = self.cx.update(|cx| crate::scripts::folder(cx));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join(name);
+        std::fs::write(&path, source).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// Scripts are processes of their own, so this takes real time.
+    fn wait_until(&mut self, what: &str, is_so: impl Fn(&mut Self) -> bool) {
+        let start = std::time::Instant::now();
+        loop {
+            self.cx.run_until_parked();
+            if is_so(self) {
+                return;
+            }
+            assert!(start.elapsed() < Duration::from_secs(20), "never: {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+
+/// How many scripts run in a window, and how many of them it tells about.
+#[cfg(unix)]
+fn running(bench: &mut Bench) -> (usize, usize) {
+    let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
+        let shown = workspace.scripts.iter().filter(|script| script.is_shown);
+        (workspace.scripts.len(), shown.count())
+    };
+    bench.window.update(&mut bench.cx, look).unwrap()
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn scripts_run_beside_everything_else(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.cx.executor().allow_parking();
+    bench.script("Upper.sh", "#!/bin/sh\ntr a-z A-Z\n");
+    // It goes on once there is a file called go.
+    let slow = "#!/bin/sh\nuntil [ -e \"$(dirname \"$0\")/go\" ]; do sleep 0.01; done\necho slow\n";
+    bench.script("Slow.sh", slow);
+    let go = bench.cx.update(|cx| crate::scripts::folder(cx)).join("go");
+
+    bench.edit(Command::Type("one".into()));
+    bench.run(A::RunScript("Upper.sh".into()));
+    bench.wait_until("done", |bench| running(bench).0 == 0);
+    assert_eq!(bench.text(), "ONE");
+    assert_eq!(said(&mut bench).unwrap(), "Upper is done");
+
+    // One that takes its time says so, and can be stopped.
+    bench.run(A::RunScript("Slow.sh".into()));
+    assert_eq!(running(&mut bench), (1, 0));
+    bench.cx.executor().advance_clock(Duration::from_secs(1));
+    bench.cx.run_until_parked();
+    assert_eq!(running(&mut bench), (1, 1));
+    bench.run(A::StopScripts);
+    assert_eq!(running(&mut bench), (0, 0));
+    assert_eq!(said(&mut bench).unwrap(), "Slow was stopped");
+    bench.run(A::StopScripts);
+    assert_eq!(said(&mut bench).unwrap(), "No script is running");
+
+    // What was written meanwhile is not lost.
+    bench.run(A::RunScript("Slow.sh".into()));
+    bench.edit(Command::Type("!".into()));
+    std::fs::write(&go, "").unwrap();
+    bench.wait_until("refused", |bench| running(bench).0 == 0);
+    assert_eq!(bench.text(), "ONE!");
+    assert!(said(&mut bench).unwrap().contains("nothing was replaced"));
+    bench.run(A::RunScript("Slow.sh".into()));
+    bench.wait_until("done", |bench| running(bench).0 == 0);
+    assert_eq!(bench.text(), "slow");
+    bench.edit(Command::Undo);
+    assert_eq!(bench.text(), "ONE!");
+
+    // Closing the tab stops what worked on it.
+    std::fs::remove_file(&go).unwrap();
+    bench.run(A::NewNote);
+    bench.run(A::RunScript("Slow.sh".into()));
+    bench.run(A::CloseTab);
+    assert_eq!(running(&mut bench), (0, 0));
+    assert_eq!(bench.text(), "ONE!");
+}
+
+/// Millions of characters along, everything is still where it belongs.
+#[gpui::test]
+fn very_long_lines(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let source = "{\"key\":\"vä\"},".repeat(300_000);
+    bench.edit(Command::Insert(source.clone()));
+    let end = source.len();
+    let look = |bench: &mut Bench, offsets: &[usize]| {
+        bench.cx.run_until_parked();
+        bench.with_view(|view, window, cx| {
+            let frame = view.frame().unwrap();
+            for &offset in offsets {
+                let place = frame.place_of(offset).unwrap();
+                let middle = point(place.left(), place.center().y);
+                assert!(frame.text_bounds.contains(&middle), "{offset}: {place:?}");
+                assert_eq!(view.offset_at(middle, cx), offset);
+            }
+            let _ = window;
+        });
+    };
+    look(&mut bench, &[end, end - 1, end - 9, end - 20]);
+    bench.edit(Command::Move(Motion::DocumentStart));
+    look(&mut bench, &[0, 1, 9]);
+    bench.edit(Command::Move(Motion::DocumentEnd));
+    bench.edit(Command::Type("!".into()));
+    look(&mut bench, &[end + 1, end, end - 9]);
+    bench.edit(Command::Move(Motion::WordLeft));
+    bench.edit(Command::Move(Motion::WordLeft));
+    let caret = bench.with_view(|view, _, _| view.selections().primary().head);
+    look(&mut bench, &[caret, end]);
+}
+
 #[gpui::test]
 fn messages_stay_until_something_else_is_done(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);

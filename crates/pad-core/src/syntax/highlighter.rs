@@ -10,7 +10,7 @@ use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 use super::{
     Language, Registry, Style,
-    lexer::{Lexer, LineInfo, StateId, StateTable, Token, bracket_balance},
+    lexer::{LINE_LIMIT, Lexer, LineInfo, StateId, StateTable, Token, bracket_balance},
 };
 use crate::{
     change::{ChangeSet, LineSpan},
@@ -150,17 +150,19 @@ impl Highlighter {
         if next > line || self.is_done() {
             return self.is_done();
         }
-        let mut contents = text.lines_from(next);
+        let mut contents = text.heads_from(next, LINE_LIMIT + 4);
         while let Some(range) = self.todo.front()
             && range.start <= line
             && spent < budget
         {
             let current = range.start;
             if current != next {
-                contents = text.lines_from(current);
+                contents = text.heads_from(current, LINE_LIMIT + 4);
                 next = current;
             }
-            let content = contents.next().unwrap_or_default();
+            let Some((content, rest)) = contents.next() else {
+                break;
+            };
             next += 1;
             spent += content.len() + 16;
             let after = self.lexer.line(
@@ -170,7 +172,7 @@ impl Highlighter {
                 self.lines[current].state,
                 &mut self.scratch,
             );
-            let (closes, opens) = bracket_balance(&content, &self.scratch);
+            let (closes, opens) = bracket_balance(&content, &self.scratch, rest);
             self.finish_line(closes, opens, after);
         }
         self.is_done()
@@ -220,7 +222,7 @@ impl Highlighter {
         self.lexer.line(
             &mut self.table,
             &self.registry,
-            &text.line(line),
+            &text.line_head(line, LINE_LIMIT + 4),
             state,
             &mut self.scratch,
         );
@@ -236,10 +238,14 @@ impl Highlighter {
     /// quote that is not as a string, although the string ends there.
     pub fn style_when_typed(&mut self, text: &Text, offset: usize) -> Style {
         let line = text.line_of(offset);
-        let mut before = text.slice(text.line_start(line)..offset).into_owned();
+        let start = text.line_start(line);
+        let state = self.info(line).state;
+        if offset - start > LINE_LIMIT {
+            return self.table.style(state);
+        }
+        let mut before = text.slice(start..offset).into_owned();
         let at = before.len() as u32;
         before.push('x');
-        let state = self.info(line).state;
         self.lexer.line(
             &mut self.table,
             &self.registry,
@@ -318,7 +324,7 @@ impl LexJob {
         let mut lines = Vec::new();
         let mut state = self.state;
         let mut spent = 0;
-        for content in self.text.lines_from(self.first) {
+        for (content, rest) in self.text.heads_from(self.first, LINE_LIMIT + 4) {
             let after = lexer.line(
                 &mut self.table,
                 &self.registry,
@@ -326,7 +332,7 @@ impl LexJob {
                 state,
                 &mut tokens,
             );
-            let (closes, opens) = bracket_balance(&content, &tokens);
+            let (closes, opens) = bracket_balance(&content, &tokens, rest);
             lines.push(LineInfo {
                 state,
                 closes,

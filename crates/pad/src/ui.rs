@@ -211,7 +211,8 @@ impl Render for Tooltip {
             return div();
         }
         let skin = cx.skin();
-        div().pt(px(4.0)).child(
+        // Away from the pointer, on whatever side of it there is room.
+        div().px(px(8.0)).py(px(12.0)).child(
             div()
                 .flex()
                 .gap(px(8.0))

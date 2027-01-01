@@ -3954,6 +3954,7 @@ dependencies = [
  "memchr",
  "pad-core",
  "rustc-hash 2.1.5",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",

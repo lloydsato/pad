@@ -18,6 +18,7 @@ mod picker;
 mod preferences;
 mod problems;
 mod question;
+mod scripts;
 mod skin;
 mod state;
 mod ui;
@@ -256,7 +257,7 @@ fn act(Do(command): &Do, cx: &mut App) {
         A::HideOthers => cx.hide_other_apps(),
         A::ShowAll => cx.unhide_other_apps(),
         A::OpenScripts => {
-            if let Ok(folder) = macros::prepare_scripts_folder(cx) {
+            if let Ok(folder) = scripts::prepare_folder(cx) {
                 cx.open_with_system(&folder);
             }
         }

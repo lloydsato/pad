@@ -1125,7 +1125,7 @@ fn random_commands_hold_together() {
             }
             if rng.below(12) == 0 {
                 let rows = bench.editor.display().row_count();
-                let corner = |rng: &mut Rng| (rng.below(rows), rng.below(9) as f32);
+                let corner = |rng: &mut Rng| (rng.below(rows), rng.below(9) as f64);
                 let (from, to) = (corner(&mut rng), corner(&mut rng));
                 bench.editor.select_column(&mut bench.document, from, to);
             }

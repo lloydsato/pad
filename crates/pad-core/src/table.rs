@@ -13,9 +13,9 @@ use crate::{
 const SAMPLE: usize = 50;
 /// A cell may push its neighbours this many characters to the right at most.
 /// What is longer sticks out instead of moving everything off the screen.
-const WIDEST: f32 = 60.0;
+const WIDEST: f64 = 60.0;
 /// Space between columns, in characters.
-const GAP: f32 = 2.0;
+const GAP: f64 = 2.0;
 
 /// Cuts a line into its cells, without the delimiters.
 pub fn cells(line: &str, delimiter: char) -> Vec<Range<usize>> {
@@ -71,7 +71,7 @@ pub fn delimiter(text: &Text) -> Option<char> {
 /// Measures every cell and says where the columns have to start.
 pub fn columns(text: &Text, delimiter: char, metrics: &dyn Metrics) -> Columns {
     let cell = metrics.width("0");
-    let mut widths: Vec<f32> = Vec::new();
+    let mut widths: Vec<f64> = Vec::new();
     for line in text.lines() {
         for (index, range) in cells(&line, delimiter).into_iter().enumerate() {
             let width = width(&line[range], metrics) + metrics.width(",");
@@ -99,9 +99,9 @@ pub fn columns(text: &Text, delimiter: char, metrics: &dyn Metrics) -> Columns {
     }
 }
 
-fn width(content: &str, metrics: &dyn Metrics) -> f32 {
+fn width(content: &str, metrics: &dyn Metrics) -> f64 {
     match metrics.ascii_width() {
-        Some(width) if content.is_ascii() => width * content.len() as f32,
+        Some(width) if content.is_ascii() => width * content.len() as f64,
         _ => content
             .graphemes(true)
             .map(|cluster| metrics.width(cluster))

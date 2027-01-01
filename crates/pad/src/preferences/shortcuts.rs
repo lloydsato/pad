@@ -11,6 +11,7 @@ use crate::{
     commands::{self, Clash},
     macros,
     menu::{Closed, Line, Menu},
+    scripts,
     skin::Skin,
     state::{AppState, update_settings},
     ui::{self, Named},
@@ -284,7 +285,7 @@ impl Preferences {
         } else if let Some((kind, name)) = id.split_once(':') {
             let folder = match kind {
                 "macro" => macros::macros_folder(cx).join(format!("{name}.json")),
-                _ => macros::scripts_folder(cx).join(name),
+                _ => scripts::folder(cx).join(name),
             };
             let shown = folder.clone();
             let edited = folder;

@@ -110,6 +110,20 @@ fn hunks_within(
     mut current_lines: Range<usize>,
     limit: usize,
 ) -> Vec<Hunk> {
+    // Typing changes one line, and there is nothing to find out about that but
+    // whether it is the same again.
+    if base_lines.len() == 1 && current_lines.len() == 1 {
+        let (old, new) = (base_lines.start, current_lines.start);
+        let same_length = base.line_range(old).len() == current.line_range(new).len();
+        if same_length && base.line(old) == current.line(new) {
+            return Vec::new();
+        }
+        return vec![Hunk {
+            base: base_lines,
+            current: current_lines,
+        }];
+    }
+
     // Most of a file is usually the same, so walk in from both ends first.
     let same_start = base
         .lines_from(base_lines.start)

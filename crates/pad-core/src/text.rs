@@ -148,6 +148,35 @@ impl Text {
         self.lines_from(0)
     }
 
+    /// The same as [`Self::lines_from`], with the contents of very long lines
+    /// cut off after `limit` bytes or a little less. What is left of a line
+    /// comes in pieces, line ending and all.
+    pub fn heads_from(
+        &self,
+        first: usize,
+        limit: usize,
+    ) -> impl Iterator<Item = (Cow<'_, str>, impl Iterator<Item = &str>)> {
+        let lines = self.rope.lines_at(first.min(self.line_count()));
+        lines
+            .map(move |line| {
+                let length = line.len_bytes();
+                if length <= limit {
+                    return (trim_ending(Cow::from(line)), None);
+                }
+                let cut = line.char_to_byte(line.byte_to_char(limit));
+                let head = trim_ending(Cow::from(line.byte_slice(..cut)));
+                (head, Some(line.byte_slice(cut..).chunks()))
+            })
+            .map(|(head, rest)| (head, rest.into_iter().flatten()))
+    }
+
+    /// The content of a line, cut off after about `limit` bytes.
+    pub fn line_head(&self, line: usize, limit: usize) -> Cow<'_, str> {
+        let range = self.line_range(line);
+        let end = range.end.min(range.start + limit);
+        self.slice(range.start..self.clip(end, Bias::Left).max(range.start))
+    }
+
     // ----- points --------------------------------------------------------
 
     pub fn point_of(&self, offset: usize) -> Point {

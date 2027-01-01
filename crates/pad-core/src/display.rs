@@ -13,18 +13,18 @@ use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 use crate::{
-    change::{ChangeSet, LineSpan},
+    change::{Change, ChangeSet, LineSpan},
     text::{Bias, Text},
 };
 
 /// How wide things are. The UI answers from the real font; tests use cells.
 pub trait Metrics: Send + Sync {
     /// Width of one user-perceived character.
-    fn width(&self, cluster: &str) -> f32;
+    fn width(&self, cluster: &str) -> f64;
 
     /// The width every printable ASCII character shares, when the font is
     /// monospaced. Lets most lines skip measuring altogether.
-    fn ascii_width(&self) -> Option<f32>;
+    fn ascii_width(&self) -> Option<f64>;
 }
 
 /// A terminal-like grid: one cell for most characters, two for wide ones.
@@ -32,11 +32,11 @@ pub trait Metrics: Send + Sync {
 pub struct CellMetrics;
 
 impl Metrics for CellMetrics {
-    fn width(&self, cluster: &str) -> f32 {
-        cluster.width().min(2) as f32
+    fn width(&self, cluster: &str) -> f64 {
+        cluster.width().min(2) as f64
     }
 
-    fn ascii_width(&self) -> Option<f32> {
+    fn ascii_width(&self) -> Option<f64> {
         Some(1.0)
     }
 }
@@ -73,7 +73,7 @@ pub struct Columns {
     /// Delimiters between two of these are part of the cell.
     pub quote: Option<char>,
     /// Where the second, third, … cell of every line starts.
-    pub starts: Arc<[f32]>,
+    pub starts: Arc<[f64]>,
 }
 
 /// Why the text after a [`Piece`] does not simply follow it.
@@ -102,7 +102,7 @@ pub struct Row {
     /// Document offsets of the row's text, without the line ending.
     pub range: Range<usize>,
     /// Where the row's text starts, for continuation rows of a wrapped line.
-    pub indent: f32,
+    pub indent: f64,
     pub is_first: bool,
     pub is_last: bool,
     /// How many lines are folded away behind this row.
@@ -115,7 +115,7 @@ pub struct Row {
 pub struct DisplayMap {
     metrics: Arc<dyn Metrics>,
     tab_size: usize,
-    wrap_width: Option<f32>,
+    wrap_width: Option<f64>,
     wrap_indent: WrapIndent,
     folds: Vec<Fold>,
     /// Which lines a filter lets through, as lines that have one row or none.
@@ -127,13 +127,77 @@ pub struct DisplayMap {
     rows: RowIndex,
     /// Break positions of recently used lines.
     cache: RefCell<Vec<(usize, Arc<Breaks>)>>,
+    /// Places on very long lines that were measured already, every [`STEP`]
+    /// bytes or so. Only for lines that are not wrapped.
+    marks: RefCell<Vec<(usize, Vec<Mark>)>>,
+}
+
+/// Rows are measured in steps of about this many bytes.
+const STEP: usize = if cfg!(test) { 24 } else { 4096 };
+/// How much of a long row is drawn in one go.
+const STRETCH: usize = if cfg!(test) { 7 } else { 512 };
+
+/// A place on a line, and how far along it is.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
+    column: usize,
+    x: f64,
+    cells: Cells,
+}
+
+/// Part of a long row that can be drawn in one go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stretch {
+    /// Document offsets.
+    pub range: Range<usize>,
+    /// Distance from the left edge of the text.
+    pub x: f64,
 }
 
 /// Byte offsets into a line where its second, third, … rows start.
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Breaks {
     starts: SmallVec<[usize; 4]>,
-    indent: f32,
+    indent: f64,
+}
+
+/// An edit that did not touch any line break: how much of a line was replaced,
+/// from a column on, by how much.
+struct Inside {
+    line: usize,
+    column: usize,
+    old: usize,
+    new: usize,
+}
+
+impl Inside {
+    /// The same for each line of a change, or nothing if lines moved.
+    fn of(text: &Text, changes: &ChangeSet) -> Option<Vec<Self>> {
+        let is_inside = |span: &LineSpan| span.old == span.new && span.new.len() == 1;
+        if !changes.spans().iter().all(is_inside) {
+            return None;
+        }
+        let mut list: Vec<(Self, &Change)> = Vec::new();
+        for change in changes.changes() {
+            let line = text.line_of(change.new.start);
+            match list.last_mut() {
+                Some((inside, first)) if inside.line == line => {
+                    inside.old = change.old.end - first.old.start;
+                    inside.new = change.new.end - first.new.start;
+                }
+                _ => {
+                    let inside = Self {
+                        line,
+                        column: change.new.start - text.line_start(line),
+                        old: change.old.len(),
+                        new: change.new.len(),
+                    };
+                    list.push((inside, change));
+                }
+            }
+        }
+        Some(list.into_iter().map(|(inside, _)| inside).collect())
+    }
 }
 
 impl DisplayMap {
@@ -149,6 +213,7 @@ impl DisplayMap {
             columns: None,
             rows: RowIndex::uniform(text.line_count()),
             cache: RefCell::default(),
+            marks: RefCell::default(),
         }
     }
 
@@ -161,7 +226,7 @@ impl DisplayMap {
         text: &Text,
         metrics: Option<Arc<dyn Metrics>>,
         tab_size: usize,
-        wrap_width: Option<f32>,
+        wrap_width: Option<f64>,
         wrap_indent: WrapIndent,
     ) -> bool {
         let tab_size = tab_size.max(1);
@@ -180,6 +245,7 @@ impl DisplayMap {
         self.wrap_width = wrap_width;
         self.wrap_indent = wrap_indent;
         self.cache.borrow_mut().clear();
+        self.marks.borrow_mut().clear();
         if was_wrapped || wrap_width.is_some() {
             self.rebuild(text);
         }
@@ -204,6 +270,7 @@ impl DisplayMap {
         self.folds.clear();
         self.filter = None;
         self.fillers.clear();
+        self.marks.borrow_mut().clear();
         self.rebuild(text);
     }
 
@@ -213,7 +280,7 @@ impl DisplayMap {
             return;
         }
         let spans = changes.spans();
-        self.cache.borrow_mut().clear();
+        self.follow_edits(text, changes);
         for (line, _) in &mut self.fillers {
             *line = changes.map_line(*line);
         }
@@ -341,6 +408,7 @@ impl DisplayMap {
 
     /// Sets how cells line up. Lines must not wrap meanwhile.
     pub fn set_columns(&mut self, columns: Option<Columns>) {
+        self.marks.borrow_mut().clear();
         self.columns = columns;
     }
 
@@ -569,63 +637,182 @@ impl DisplayMap {
 
     // ----- horizontal positions --------------------------------------------------
 
+    /// Goes along a row in big steps, for as long as a place is not after what
+    /// is looked for. Returns the last one that is not.
+    fn walk(
+        &self,
+        text: &Text,
+        row: &Row,
+        is_before: impl Fn(usize, f64) -> bool,
+    ) -> (usize, Walk<'_>) {
+        let start = row.range.start;
+        let mut at = start;
+        let mut walk = Walk::new(self, row.indent);
+        if row.range.len() <= STEP {
+            return (at, walk);
+        }
+        let mut lines = self.marks.borrow_mut();
+        // The rows of a wrapped line are short, all but the strangest of them.
+        let mut unkept = Vec::new();
+        let marks = if self.wrap_width.is_none() {
+            let index = lines.iter().position(|(line, _)| *line == row.line);
+            let index = index.unwrap_or_else(|| {
+                if lines.len() >= 64 {
+                    lines.drain(..32);
+                }
+                lines.push((row.line, Vec::new()));
+                lines.len() - 1
+            });
+            &mut lines[index].1
+        } else {
+            &mut unkept
+        };
+        let known = marks.partition_point(|mark| is_before(start + mark.column, mark.x));
+        if let Some(mark) = known.checked_sub(1).map(|index| marks[index]) {
+            at = start + mark.column;
+            (walk.x, walk.cells) = (mark.x, mark.cells);
+        }
+        if known < marks.len() {
+            return (at, walk);
+        }
+        while row.range.end - at > STEP {
+            let end = step_end(text, at + STEP, row.range.end);
+            let mut next = walk;
+            next.pass(&text.slice(at..end));
+            marks.push(Mark {
+                column: end - start,
+                x: next.x,
+                cells: next.cells,
+            });
+            if !is_before(end, next.x) {
+                break;
+            }
+            (at, walk) = (end, next);
+        }
+        (at, walk)
+    }
+
+    /// Keeps what is known about lines, as far as it still holds.
+    fn follow_edits(&self, text: &Text, changes: &ChangeSet) {
+        let (mut cache, mut marks) = (self.cache.borrow_mut(), self.marks.borrow_mut());
+        let edits = match changes.changes().len() {
+            1..=REBUILD => Inside::of(text, changes),
+            _ => None,
+        };
+        let Some(edits) = edits else {
+            cache.clear();
+            marks.clear();
+            return;
+        };
+        for edit in edits {
+            if let Some((_, breaks)) = cache.iter_mut().find(|(line, _)| *line == edit.line) {
+                *breaks = Arc::new(self.break_again(&text.line(edit.line), breaks, &edit));
+            }
+            if let Some((_, marks)) = marks.iter_mut().find(|(line, _)| *line == edit.line) {
+                marks.truncate(marks.partition_point(|mark| mark.column < edit.column));
+            }
+        }
+    }
+
     /// Distance from the left edge of the text to `offset`, on its own row.
-    pub fn x_of(&self, text: &Text, offset: usize) -> f32 {
+    pub fn x_of(&self, text: &Text, offset: usize) -> f64 {
         let row = self.row(text, self.row_of(text, offset));
         self.x_in_row(text, &row, offset)
     }
 
-    pub fn x_in_row(&self, text: &Text, row: &Row, offset: usize) -> f32 {
+    pub fn x_in_row(&self, text: &Text, row: &Row, offset: usize) -> f64 {
         let offset = offset.clamp(row.range.start, row.range.end);
-        self.advance(row.indent, &text.slice(row.range.start..offset))
+        let (at, mut walk) = self.walk(text, row, |place, _| place <= offset);
+        walk.pass(&text.slice(at..offset));
+        walk.x
+    }
+
+    /// What can be seen of a row between two distances from the left. For rows
+    /// that are too long to be drawn as a whole.
+    pub fn stretches(&self, text: &Text, row: &Row, seen: Range<f64>) -> Vec<Stretch> {
+        let (mut at, mut walk) = self.walk(text, row, |_, x| x <= seen.start);
+        let mut stretches = Vec::new();
+        while at < row.range.end && walk.x <= seen.end {
+            let end = step_end(text, at + STRETCH, row.range.end);
+            let content = text.slice(at..end);
+            let (mut start, mut x, mut index) = (at, walk.x, 0);
+            while let Some(cluster) = cluster_at(&content, index) {
+                index += cluster.len();
+                if walk.step(cluster).1 {
+                    let shown = at + index - if cluster == "\t" { 1 } else { 0 };
+                    stretches.push(Stretch {
+                        range: start..shown,
+                        x,
+                    });
+                    (start, x) = (at + index, walk.x);
+                }
+            }
+            stretches.push(Stretch {
+                range: start..end,
+                x,
+            });
+            if walk.x < seen.start {
+                stretches.clear();
+            }
+            at = end;
+        }
+        stretches
     }
 
     /// The offset nearest to `x` on a row. With `Bias::Left` it is the
     /// character `x` is inside of instead, which is what hovering wants.
-    pub fn offset_at(&self, text: &Text, row: &Row, x: f32, bias: Bias) -> usize {
-        let content = text.slice(row.range.clone());
-        let limit = self.caret_limit(row, &content);
-        if let Some(width) = self.uniform_width(&content) {
-            let cells = (x - row.indent) / width;
-            let cells = if bias == Bias::Left {
-                cells.floor()
-            } else {
-                cells.round()
-            };
-            return row.range.start + (cells.max(0.0) as usize).min(limit);
-        }
-        let mut walk = Walk::new(self, row.indent);
-        for (index, cluster) in content.grapheme_indices(true) {
-            let start = walk.x;
-            let drawn = walk.step(cluster);
-            let edge = if bias == Bias::Left {
-                walk.x
-            } else {
-                start + drawn / 2.0
-            };
-            if x < edge || index >= limit {
-                return row.range.start + index.min(limit);
+    pub fn offset_at(&self, text: &Text, row: &Row, x: f64, bias: Bias) -> usize {
+        let limit = self.row_end(text, row);
+        let (mut at, mut walk) = self.walk(text, row, |_, place| place <= x);
+        while at < limit {
+            let end = step_end(text, at + STEP, limit);
+            let content = text.slice(at..end);
+            if let Some(width) = self.uniform_width(&content) {
+                let cells = (x - walk.x) / width;
+                let cells = if bias == Bias::Left {
+                    cells.floor()
+                } else {
+                    cells.round()
+                };
+                let cells = cells.max(0.0) as usize;
+                // Half a character away from the next step counts for that.
+                if cells < content.len() || end == limit {
+                    return at + cells.min(content.len());
+                }
+                walk.pass(&content);
+                at = end;
+                continue;
             }
+            let mut index = 0;
+            while let Some(cluster) = cluster_at(&content, index) {
+                let start = walk.x;
+                let (drawn, _) = walk.step(cluster);
+                let edge = if bias == Bias::Left {
+                    walk.x
+                } else {
+                    start + drawn / 2.0
+                };
+                if x < edge {
+                    return at + index;
+                }
+                index += cluster.len();
+            }
+            at = end;
         }
-        row.range.start + limit
+        limit
     }
 
-    /// The last place a caret can sit on a row. The position after the final
-    /// character of a wrapped row is also the start of the next row, so a
-    /// wrapped row stops one short, which hides in the space it wrapped at.
-    fn caret_limit(&self, row: &Row, content: &str) -> usize {
-        if row.is_last || row.filler {
-            return content.len();
-        }
-        content
-            .grapheme_indices(true)
-            .next_back()
-            .map_or(0, |(index, _)| index)
-    }
-
-    /// Where the caret goes for "end of row".
+    /// The last place a caret can sit on a row, which is where it goes for "end
+    /// of row". The position after the final character of a wrapped row is also
+    /// the start of the next row, so a wrapped row stops one short, which hides
+    /// in the space it wrapped at.
     pub fn row_end(&self, text: &Text, row: &Row) -> usize {
-        row.range.start + self.caret_limit(row, &text.slice(row.range.clone()))
+        if row.is_last || row.filler {
+            return row.range.end;
+        }
+        let content = text.slice(row.range.clone());
+        let last = content.grapheme_indices(true).next_back();
+        row.range.start + last.map_or(0, |(index, _)| index)
     }
 
     /// Moves a position by whole rows, aiming for `goal`. Going past either end
@@ -634,9 +821,9 @@ impl DisplayMap {
         &self,
         text: &Text,
         offset: usize,
-        goal: Option<f32>,
+        goal: Option<f64>,
         delta: isize,
-    ) -> (usize, f32) {
+    ) -> (usize, f64) {
         let from = self.row_of(text, offset);
         let goal = goal.unwrap_or_else(|| {
             let row = self.row(text, from);
@@ -662,22 +849,17 @@ impl DisplayMap {
 
     /// The width every character of `content` has, if that is all there is to
     /// know about it.
-    fn uniform_width(&self, content: &str) -> Option<f32> {
-        self.metrics
-            .ascii_width()
-            .filter(|_| self.columns.is_none() && content.is_ascii() && !content.contains('\t'))
+    fn uniform_width(&self, content: &str) -> Option<f64> {
+        let width = self.metrics.ascii_width()?;
+        let is_plain = self.columns.is_none() && plain_run(content.as_bytes()) == content.len();
+        is_plain.then_some(width)
     }
 
     /// Where `content` ends when it starts at `x`, which has to be the start of
     /// a row if cells are being lined up.
-    pub fn advance(&self, x: f32, content: &str) -> f32 {
-        if let Some(width) = self.uniform_width(content) {
-            return x + width * content.len() as f32;
-        }
+    pub fn advance(&self, x: f64, content: &str) -> f64 {
         let mut walk = Walk::new(self, x);
-        for cluster in content.graphemes(true) {
-            walk.step(cluster);
-        }
+        walk.pass(content);
         walk.x
     }
 
@@ -706,7 +888,7 @@ impl DisplayMap {
     }
 
     /// Where text continues after a stop that was reached at `x`.
-    pub fn after_stop(&self, stop: Stop, x: f32) -> f32 {
+    pub fn after_stop(&self, stop: Stop, x: f64) -> f64 {
         if let (Stop::Column(cell), Some(columns)) = (stop, &self.columns)
             && let Some(&start) = columns.starts.get(cell - 1)
             && start > x
@@ -716,7 +898,7 @@ impl DisplayMap {
         if matches!(stop, Stop::Column(_)) && self.columns_split_at('\t').is_none() {
             return x;
         }
-        let tab = self.tab_size as f32 * self.metrics.width(" ");
+        let tab = self.tab_size as f64 * self.metrics.width(" ");
         // A hair of tolerance keeps a tab that starts exactly on a stop from
         // being swallowed by rounding.
         (((x + 0.01) / tab).floor() + 1.0) * tab
@@ -754,11 +936,8 @@ impl DisplayMap {
         if hidden && !self.stands_in(line) {
             return 0;
         }
-        let content = match self.wrap_width {
-            Some(_) => text.line(line),
-            None => "".into(),
-        };
-        self.count_shown(&content, line, text.line_count())
+        let (above, below) = self.fillers_around(line, text.line_count());
+        above + self.breaks(text, line).starts.len() as u32 + 1 + below
     }
 
     /// Whether a line is shown only because a filter would leave nothing.
@@ -832,72 +1011,200 @@ impl DisplayMap {
     }
 
     fn break_line(&self, line: &str) -> Breaks {
-        let Some(limit) = self.wrap_width else {
+        // Most lines fit, and then there is nothing to find out about indents.
+        let Some(second) = self.next_row(line, 0, 0.0) else {
             return Breaks::default();
         };
-        if let Some(width) = self.metrics.ascii_width()
-            && line.len() as f32 * width <= limit
-            && line.is_ascii()
-            && !line.contains('\t')
-        {
-            return Breaks::default();
-        }
+        let mut starts = SmallVec::from_slice(&[second]);
+        let indent = self.indent_of(line);
+        self.wrap_from(line, indent, &mut starts, |_| false);
+        Breaks { starts, indent }
+    }
 
-        let indent = match self.wrap_indent {
-            WrapIndent::None => 0.0,
-            WrapIndent::Aligned => {
+    /// Where the second row of a line starts.
+    fn indent_of(&self, line: &str) -> f64 {
+        match (self.wrap_indent, self.wrap_width) {
+            (WrapIndent::Aligned, Some(limit)) => {
                 let content = line.trim_start_matches([' ', '\t']);
                 let width = self.advance(0.0, &line[..line.len() - content.len()]);
                 // Deeply indented text still needs room to be read.
                 if width <= limit * 0.5 { width } else { 0.0 }
             }
-        };
+            _ => 0.0,
+        }
+    }
 
-        let mut starts = SmallVec::new();
-        let mut row_start = 0;
-        let mut x = 0.0;
+    /// Wraps a line again that was changed. Rows well before the change stay as
+    /// they are, and so does everything from the first row on that starts where
+    /// one started before.
+    fn break_again(&self, line: &str, old: &Breaks, edit: &Inside) -> Breaks {
+        if old.starts.len() < 8 || self.indent_of(line) != old.indent {
+            return self.break_line(line);
+        }
+        // How much of a word fits on a row shows only some way into the next
+        // one, and with an indent that may be the one after it.
+        let row = old.starts.partition_point(|&start| start <= edit.column);
+        let mut starts: SmallVec<_> = old.starts[..row.saturating_sub(4)].into();
+        let changed = edit.column + edit.new;
+        let mut rest = old.starts.len();
+        self.wrap_from(line, old.indent, &mut starts, |start| {
+            let before = (start + edit.old).checked_sub(edit.new);
+            let same = before.filter(|_| start >= changed);
+            let same = same.and_then(|before| old.starts.binary_search(&before).ok());
+            rest = same.map_or(rest, |index| index + 1);
+            same.is_some()
+        });
+        let rest = old.starts[rest..].iter();
+        starts.extend(rest.map(|start| start + edit.new - edit.old));
+        if starts.is_empty() {
+            return Breaks::default();
+        }
+        Breaks {
+            starts,
+            indent: old.indent,
+        }
+    }
+
+    /// Wraps a line from where its last known row starts. Stops early if
+    /// `is_known` says so about a row that was just found.
+    fn wrap_from(
+        &self,
+        line: &str,
+        indent: f64,
+        starts: &mut SmallVec<[usize; 4]>,
+        mut is_known: impl FnMut(usize) -> bool,
+    ) {
+        let mut start = starts.last().copied().unwrap_or(0);
+        let mut x = if start == 0 { 0.0 } else { indent };
+        while let Some(next) = self.next_row(line, start, x) {
+            starts.push(next);
+            if is_known(next) {
+                return;
+            }
+            (start, x) = (next, indent);
+        }
+    }
+
+    /// Where the row after the one that starts at `start` begins, if the line
+    /// does not end before.
+    fn next_row(&self, line: &str, start: usize, mut x: f64) -> Option<usize> {
+        // Widths that are added up come out a hair different from what they
+        // should be.
+        let limit = self.wrap_width? + 0.01;
+        let plain_width = self.metrics.ascii_width();
+        if let Some(width) = plain_width {
+            let fits = ((limit - x) / width).max(0.0) as usize;
+            let row = &line.as_bytes()[start..];
+            let row = &row[..row.len().min(fits + 3)];
+            if fits > 0 && plain_run(row) == row.len() {
+                return plain_row(row, fits).map(|length| start + length);
+            }
+        }
+
         // Where this row could end, if the next character does not fit.
-        let mut opportunity: Option<usize> = None;
-        let mut previous: Option<&str> = None;
-        let mut position = 0;
-        while let Some(cluster) = line[position..].graphemes(true).next() {
-            if let Some(previous) = previous
-                && can_break_between(previous, cluster)
-            {
+        let mut opportunity = None;
+        let mut previous: Option<char> = None;
+        let mut position = start;
+        while let Some(cluster) = cluster_at(line, position) {
+            let first = cluster.chars().next()?;
+            if previous.is_some_and(|previous| can_break_between(previous, first)) {
                 opportunity = Some(position);
             }
-            let width = match cluster {
-                "\t" => self.after_stop(Stop::Tab, x) - x,
+            let width = match (cluster, plain_width) {
+                ("\t", _) => self.after_stop(Stop::Tab, x) - x,
+                (_, Some(width)) if plain_run(cluster.as_bytes()) == 1 => width,
                 _ => self.metrics.width(cluster),
             };
-            let hangs = is_blank(cluster) && previous.is_some_and(|p| !is_blank(p));
-            if x + width > limit && position > row_start && !hangs {
-                let at = opportunity.filter(|&at| at > row_start).unwrap_or(position);
-                starts.push(at);
-                row_start = at;
-                position = at;
-                x = indent;
-                opportunity = None;
-                previous = None;
-                continue;
+            let hangs = is_blank(cluster) && previous.is_some_and(|c| !matches!(c, ' ' | '\t'));
+            if x + width > limit && position > start && !hangs {
+                return opportunity.or(Some(position));
             }
             x += width;
             position += cluster.len();
-            previous = Some(cluster);
+            previous = cluster.chars().next_back();
         }
-        Breaks { starts, indent }
+        None
     }
 }
 
+/// How long a row of plain characters is of which so many fit, unless the line
+/// ends before. `row` has to reach a little further than that.
+fn plain_row(row: &[u8], fits: usize) -> Option<usize> {
+    // One space may hang over the edge.
+    let hangs = row.get(fits) == Some(&b' ') && row[fits - 1] != b' ';
+    let over = if hangs { fits + 1 } else { fits };
+    row.get(over)?;
+    let can_end = |&at: &usize| can_break_plain(row[at - 1], row[at]);
+    Some((1..=over).rev().find(can_end).unwrap_or(over))
+}
+
+/// The same as [`can_break_between`] for printable ASCII, and much quicker.
+#[inline]
+fn can_break_plain(l: u8, r: u8) -> bool {
+    const ENDS_PART: [bool; 256] = {
+        let mut ends = [false; 256];
+        let signs = PART_ENDS.as_bytes();
+        let mut index = 0;
+        while index < signs.len() {
+            ends[signs[index] as usize] = true;
+            index += 1;
+        }
+        ends
+    };
+    r != b' ' && (l == b' ' || (ENDS_PART[usize::from(l)] && r.is_ascii_alphanumeric()))
+}
+
+/// Signs after which a long word may go on in the next row.
+const PART_ENDS: &str = "-/\\,;|&?!)]}>";
+
+/// How many printable ASCII characters something starts with.
+fn plain_run(bytes: &[u8]) -> usize {
+    let is_plain = |byte: &u8| (0x20..0x7F).contains(byte);
+    let mut run = 0;
+    // Looking at a block without stopping early is a great deal quicker.
+    for block in bytes.chunks(64) {
+        if !block.iter().fold(true, |all, byte| all & is_plain(byte)) {
+            let other = block.iter().position(|byte| !is_plain(byte));
+            return run + other.unwrap_or(0);
+        }
+        run += block.len();
+    }
+    run
+}
+
+/// The user-perceived character at a place in a text.
+fn cluster_at(content: &str, at: usize) -> Option<&str> {
+    let bytes = content.as_bytes();
+    let first = bytes.get(at)?;
+    // Plain ASCII followed by plain ASCII is always a character of its own.
+    if first.is_ascii() && *first != b'\r' && bytes.get(at + 1).is_none_or(u8::is_ascii) {
+        return Some(&content[at..at + 1]);
+    }
+    content[at..].graphemes(true).next()
+}
+
+/// A place at or after `target` where a row can be cut without cutting a
+/// character in two.
+fn step_end(text: &Text, target: usize, end: usize) -> usize {
+    if target >= end {
+        return end;
+    }
+    let is_plain = |at: usize| text.byte(at).is_some_and(|byte| byte.is_ascii());
+    (target..end.min(target + 64))
+        .find(|&at| is_plain(at - 1) && is_plain(at))
+        .unwrap_or_else(|| text.next_grapheme(text.clip(target, Bias::Left)).min(end))
+}
+
 /// Steps through a row's text, keeping track of how far along it is.
+#[derive(Clone, Copy)]
 struct Walk<'a> {
     map: &'a DisplayMap,
-    x: f32,
+    x: f64,
     cells: Cells,
 }
 
 impl<'a> Walk<'a> {
-    fn new(map: &'a DisplayMap, x: f32) -> Self {
+    fn new(map: &'a DisplayMap, x: f64) -> Self {
         Self {
             map,
             x,
@@ -905,8 +1212,31 @@ impl<'a> Walk<'a> {
         }
     }
 
-    /// Moves past a character and returns how wide the visible part of it is.
-    fn step(&mut self, cluster: &str) -> f32 {
+    /// Moves past a whole piece of text.
+    fn pass(&mut self, content: &str) {
+        let plain_width = self.map.metrics.ascii_width();
+        let plain_width = plain_width.filter(|_| self.map.columns.is_none());
+        let mut at = 0;
+        while at < content.len() {
+            if let Some(width) = plain_width {
+                let mut run = plain_run(&content.as_bytes()[at..]);
+                if at + run < content.len() {
+                    // The last one may be one character with what follows it.
+                    run = run.saturating_sub(1);
+                }
+                self.x += width * run as f64;
+                at += run;
+            }
+            if let Some(cluster) = cluster_at(content, at) {
+                self.step(cluster);
+                at += cluster.len();
+            }
+        }
+    }
+
+    /// Moves past a character. Returns how wide the visible part of it is, and
+    /// whether something other than the next character follows it.
+    fn step(&mut self, cluster: &str) -> (f64, bool) {
         let stop = match cluster.chars().next() {
             Some(c) => self.cells.stop(self.map.columns.as_ref(), c),
             None => None,
@@ -914,19 +1244,19 @@ impl<'a> Walk<'a> {
         if cluster == "\t" {
             let start = self.x;
             self.x = self.map.after_stop(stop.unwrap_or(Stop::Tab), start);
-            return self.x - start;
+            return (self.x - start, true);
         }
         let drawn = self.map.metrics.width(cluster);
         self.x += drawn;
         if let Some(stop) = stop {
             self.x = self.map.after_stop(stop, self.x);
         }
-        drawn
+        (drawn, stop.is_some())
     }
 }
 
 /// Keeps count of the cells on a line of a table.
-#[derive(Default)]
+#[derive(Clone, Copy, Debug, Default)]
 struct Cells {
     passed: usize,
     quoted: bool,
@@ -954,14 +1284,14 @@ fn is_blank(cluster: &str) -> bool {
 /// Whether a wrapped line may break between two characters. Deliberately
 /// simpler than the full Unicode algorithm: it has to suit code as well as
 /// prose.
-fn can_break_between(left: &str, right: &str) -> bool {
-    let (Some(l), Some(r)) = (left.chars().next_back(), right.chars().next()) else {
+fn can_break_between(l: char, r: char) -> bool {
+    if matches!(r, ' ' | '\t') {
         return false;
-    };
-    if l == ' ' || l == '\t' {
-        return r != ' ' && r != '\t';
     }
-    if r == ' ' || r == '\t' {
+    if matches!(l, ' ' | '\t') {
+        return true;
+    }
+    if l.is_ascii_alphanumeric() && r.is_ascii() {
         return false;
     }
     if is_cjk(l) || is_cjk(r) {
@@ -969,7 +1299,7 @@ fn can_break_between(left: &str, right: &str) -> bool {
         return !"、。，．・：；？！゛゜ヽヾゝゞ々ー’”）〕］｝〉》」』】ぁぃぅぇぉっゃゅょァィゥェォッャュョ)]},.:;!?".contains(r)
             && !"‘“（〔［｛〈《「『【([{".contains(l);
     }
-    "-/\\,;|&?!)]}>".contains(l) && r.is_alphanumeric()
+    PART_ENDS.contains(l) && r.is_alphanumeric()
 }
 
 fn is_cjk(c: char) -> bool {
@@ -1167,7 +1497,7 @@ mod tests {
         testing::Rng,
     };
 
-    fn map(source: &str, width: Option<f32>) -> (Text, DisplayMap) {
+    fn map(source: &str, width: Option<f64>) -> (Text, DisplayMap) {
         let text = Text::from(source);
         let mut map = DisplayMap::new(&text, Arc::new(CellMetrics), 4);
         map.configure(&text, None, 4, width, WrapIndent::Aligned);
@@ -1466,6 +1796,217 @@ mod tests {
                     assert_eq!(row.line, map.visible_line(line));
                     assert!(!row.filler);
                 }
+            }
+        }
+    }
+
+    /// Only what an edit can have moved is wrapped again. It has to come out
+    /// the same as wrapping the whole line.
+    #[test]
+    fn long_lines_wrap_the_same_bit_by_bit() {
+        let mut rng = Rng::new(31);
+        let words = [
+            "foo ",
+            "barbaz ",
+            "   ",
+            "\t",
+            "漢字、",
+            "x",
+            "e\u{301}",
+            "long-word/with,breaks ",
+            "averyveryverylongwordwithoutanyplacetobreak",
+        ];
+        for round in 0..120 {
+            let indent = *rng.pick(&["", "", "  ", "\t", "     "]);
+            let width = Some(*rng.pick(&[5.0, 8.0, 13.0, 21.0, 40.0]));
+            let line: String = (0..20 + rng.below(120))
+                .map(|_| *rng.pick(&words))
+                .collect();
+            let (mut text, mut map) = map(&format!("one\n{indent}{line}\nlast"), width);
+            map.rows(&text, 0..map.row_count());
+            for _ in 0..25 {
+                let mut edits = Vec::new();
+                let mut position = text.line_start(1);
+                for _ in 0..1 + rng.below(3) * round % 2 {
+                    let room = text.line_end(1) - position;
+                    let a = text
+                        .clip(position + rng.below(room + 1), Bias::Left)
+                        .max(position);
+                    let b = text
+                        .clip(a + rng.below(20), Bias::Right)
+                        .min(text.line_end(1));
+                    let insert: String = (0..rng.below(3)).map(|_| *rng.pick(&words)).collect();
+                    edits.push(Edit::new(a..b, insert));
+                    position = b;
+                }
+                let (_, changes) = Transaction::new(edits).apply(&mut text);
+                map.apply_change(&text, &changes);
+                let fresh = map.break_line(&text.line(1));
+                assert_eq!(*map.breaks(&text, 1), fresh);
+                assert_eq!(map.row_count(), fresh.starts.len() + 3);
+            }
+        }
+    }
+
+    /// Characters of a width as in a real font. Says only on demand that they
+    /// all have the same.
+    struct FontLike {
+        is_fixed: bool,
+    }
+
+    impl Metrics for FontLike {
+        fn width(&self, cluster: &str) -> f64 {
+            CellMetrics.width(cluster) * f64::from(8.4_f32)
+        }
+
+        fn ascii_width(&self) -> Option<f64> {
+            self.is_fixed.then(|| self.width("0"))
+        }
+    }
+
+    /// Rows of plain characters are not gone through one by one.
+    #[test]
+    fn plain_rows_end_where_others_do() {
+        for l in 0x20..0x7F_u8 {
+            for r in 0x20..0x7F_u8 {
+                let expected = can_break_between(l.into(), r.into());
+                assert_eq!(can_break_plain(l, r), expected, "{l} {r}");
+            }
+        }
+
+        let mut rng = Rng::new(47);
+        let words = [
+            "foo ",
+            "barbaz ",
+            "  ",
+            "(a, b)",
+            "x-",
+            "漢字",
+            "\t",
+            "quiteaword",
+            "/",
+        ];
+        let plain = [&words[..5], &words[7..]].concat();
+        for round in 0..400 {
+            let words = if round % 2 == 0 {
+                &plain[..]
+            } else {
+                &words[..]
+            };
+            let line: String = (0..rng.below(60)).map(|_| *rng.pick(words)).collect();
+            let text = Text::from(line.as_str());
+            let columns = 2 + rng.below(30);
+            let width = Some(columns as f64 * f64::from(8.4_f32));
+            let wrapped = |is_fixed| {
+                let mut map = DisplayMap::new(&text, Arc::new(FontLike { is_fixed }), 4);
+                map.configure(&text, None, 4, width, WrapIndent::Aligned);
+                map.break_line(&line)
+            };
+            let breaks = wrapped(true);
+            assert_eq!(breaks, wrapped(false), "{line:?} in {columns}");
+            // A full row really is full.
+            if let Some(&first) = breaks.starts.first()
+                && line[..first].bytes().all(|byte| byte.is_ascii_lowercase())
+            {
+                assert_eq!(first, columns);
+            }
+        }
+    }
+
+    /// The offset of every character on a row, where it starts, and where the
+    /// visible part of it ends: measured one after the other from the start.
+    fn measured(text: &Text, map: &DisplayMap, row: &Row) -> Vec<(usize, f64, f64)> {
+        let content = text.slice(row.range.clone());
+        let mut walk = Walk::new(map, row.indent);
+        let mut places = Vec::new();
+        for (index, cluster) in content.grapheme_indices(true) {
+            let start = walk.x;
+            let (drawn, _) = walk.step(cluster);
+            places.push((row.range.start + index, start, start + drawn));
+        }
+        places.push((row.range.end, walk.x, walk.x));
+        places
+    }
+
+    /// Long lines are measured in steps, and what is known about them survives
+    /// edits further along. Nobody may notice.
+    #[test]
+    fn long_lines_measure_the_same_in_steps() {
+        let mut rng = Rng::new(23);
+        let words = [
+            "word ",
+            "x",
+            ",",
+            "\t",
+            "漢字",
+            "e\u{301}",
+            "👨‍👩‍👧",
+            "\u{1b}",
+            "\"",
+            "plain text, ",
+        ];
+        for round in 0..150 {
+            let line = |rng: &mut Rng| -> String {
+                (0..rng.below(90)).map(|_| *rng.pick(&words)).collect()
+            };
+            let source = [line(&mut rng), line(&mut rng), line(&mut rng)].join("\n");
+            let (mut text, mut map) = map(&source, None);
+            if round % 3 == 0 {
+                map.set_columns(Some(Columns {
+                    delimiter: ',',
+                    quote: Some('"'),
+                    starts: [6.0, 14.0, 20.0, 60.0].into(),
+                }));
+            }
+            for _ in 0..12 {
+                for line in 0..text.line_count() {
+                    let row = map.row(&text, line);
+                    let places = measured(&text, &map, &row);
+                    for _ in 0..4 {
+                        let (offset, x, _) = *rng.pick(&places);
+                        assert_eq!(map.x_in_row(&text, &row, offset), x);
+
+                        let x = rng.below(700) as f64 / 2.0;
+                        let hovered = |next: &&[(usize, f64, f64)]| x < next[1].1;
+                        let end = (row.range.end, 0.0, 0.0);
+                        let expected = places.windows(2).find(hovered).map_or(end, |it| it[0]);
+                        assert_eq!(map.offset_at(&text, &row, x, Bias::Left), expected.0);
+                        let nearer = |it: &&(usize, f64, f64)| x < (it.1 + it.2) / 2.0;
+                        let expected = places.iter().find(nearer).unwrap_or(&end);
+                        assert_eq!(map.offset_at(&text, &row, x, Bias::Right), expected.0);
+
+                        let seen = x..x + rng.below(60) as f64;
+                        let stretches = map.stretches(&text, &row, seen.clone());
+                        let x_of = |offset| {
+                            let index = places.binary_search_by_key(&offset, |place| place.0);
+                            places[index.expect("a character starts there")].1
+                        };
+                        for stretch in &stretches {
+                            assert_eq!(stretch.x, x_of(stretch.range.start));
+                            assert!(!text.slice(stretch.range.clone()).contains('\t'));
+                        }
+                        for &(offset, start, end) in &places {
+                            let is_seen = start < seen.end && end > seen.start;
+                            let is_drawn = text.byte(offset).is_some_and(|byte| byte != b'\t');
+                            let holds = |it: &Stretch| it.range.contains(&offset);
+                            if is_seen && is_drawn && offset < row.range.end {
+                                assert_eq!(stretches.iter().filter(|it| holds(it)).count(), 1);
+                            }
+                        }
+                    }
+                }
+                let line = rng.below(text.line_count());
+                let inside = text.line_range(line);
+                let at = text.clip(inside.start + rng.below(inside.len() + 1), Bias::Left);
+                let end = text.clip((at + rng.below(12)).min(text.len()), Bias::Right);
+                let insert = match rng.below(12) {
+                    0 => "\n".to_owned(),
+                    1 => "\u{301}".to_owned(),
+                    _ => (0..rng.below(4)).map(|_| *rng.pick(&words)).collect(),
+                };
+                let edits = vec![Edit::new(at..end, insert)];
+                let (_, changes) = Transaction::new(edits).apply(&mut text);
+                map.apply_change(&text, &changes);
             }
         }
     }

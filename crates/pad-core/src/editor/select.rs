@@ -431,7 +431,7 @@ impl Editor {
     /// Selects a rectangle between two corners, each a row and a distance from
     /// the left. Rows that are too short get a caret in the empty space after
     /// them.
-    pub fn select_column(&mut self, document: &mut Document, from: (usize, f32), to: (usize, f32)) {
+    pub fn select_column(&mut self, document: &mut Document, from: (usize, f64), to: (usize, f64)) {
         self.sync(document);
         document.history_mut().seal();
         let text = document.text();

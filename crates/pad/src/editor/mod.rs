@@ -73,7 +73,7 @@ pub enum ViewEvent {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Position {
     pub row: f64,
-    pub x: f32,
+    pub x: f64,
 }
 
 /// What the last layout depended on. When any of it changes, text is measured
@@ -137,7 +137,7 @@ pub struct EditorView {
     /// While following a file, how long it was the last time.
     pub followed: Option<usize>,
     /// The longest line, its length and its width.
-    longest: Option<((usize, usize), f32)>,
+    longest: Option<((usize, usize), f64)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -587,7 +587,7 @@ impl EditorView {
         let line_height = f64::from(f32::from(frame.line_height));
         let position = Position {
             row: (self.position.row + f64::from(y) / line_height).clamp(0.0, frame.last_position),
-            x: (self.position.x + x).clamp(0.0, frame.widest_scroll),
+            x: (self.position.x + f64::from(x)).clamp(0.0, frame.widest_scroll),
         };
         if position != self.position {
             self.position = position;
@@ -796,7 +796,7 @@ impl EditorView {
     }
 
     /// The width of a digit.
-    fn cell(&self) -> f32 {
+    fn cell(&self) -> f64 {
         self.metrics.as_ref().map_or(8.0, |metrics| metrics.cell)
     }
 
@@ -809,11 +809,11 @@ impl EditorView {
     /// Wraps lines to a width, if they are wrapped.
     fn rewrap(&mut self, text_width: Pixels, is_new: bool, cx: &mut Context<Self>) {
         let cell = self.cell();
-        let width = f32::from(text_width);
+        let width = f64::from(f32::from(text_width));
         let wrap_width = match self.wrap(cx) {
             Wrap::Off => None,
             Wrap::Window => Some(width),
-            Wrap::Column => Some((cell * self.line_length(cx) as f32).min(width)),
+            Wrap::Column => Some((cell * self.line_length(cx) as f64).min(width)),
         }
         .map(|width| width.max(cell * 8.0));
         let top = self.top_line(cx);
@@ -833,7 +833,7 @@ impl EditorView {
     }
 
     /// How wide the longest line is, as far as is known.
-    fn longest_width(&mut self, text: &Text, cx: &gpui::App) -> f32 {
+    fn longest_width(&mut self, text: &Text, cx: &gpui::App) -> f64 {
         if self.editor.display().is_wrapped() {
             return 0.0;
         }
@@ -861,8 +861,7 @@ impl EditorView {
             let row = frame.row_at(point.y);
             let display = self.editor.display();
             let row = display.row(text, row.min(display.row_count() - 1));
-            let x = f32::from(point.x - frame.origin_x);
-            display.offset_at(text, &row, x, Bias::Left)
+            display.offset_at(text, &row, frame.distance_at(point.x), Bias::Left)
         })
     }
 

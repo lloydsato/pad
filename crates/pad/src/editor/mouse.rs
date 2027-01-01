@@ -30,7 +30,7 @@ pub enum Drag {
     },
     /// A rectangle, from a row and a distance from the left.
     Column {
-        from: (usize, f32),
+        from: (usize, f64),
     },
     /// Selected text, to be dropped somewhere else.
     Text {
@@ -364,9 +364,11 @@ impl EditorView {
         }
     }
 
-    fn grid_place(&self, position: Point<Pixels>, frame: &Frame) -> (usize, f32) {
-        let x = f32::from(position.x - frame.origin_x).max(0.0);
-        (frame.row_at(position.y), x)
+    fn grid_place(&self, position: Point<Pixels>, frame: &Frame) -> (usize, f64) {
+        (
+            frame.row_at(position.y),
+            frame.distance_at(position.x).max(0.0),
+        )
     }
 
     fn mouse_dragged(
@@ -397,7 +399,8 @@ impl EditorView {
                 };
                 let track = frame.text_bounds.size.width - px(20.0) - thumb.size.width;
                 let offset = position.x - grab - frame.text_bounds.left() - px(4.0);
-                self.position.x = (offset / track).clamp(0.0, 1.0) * frame.widest_scroll;
+                let share = f64::from((offset / track).clamp(0.0, 1.0));
+                self.position.x = share * frame.widest_scroll;
                 cx.emit(ViewEvent::Scrolled);
                 cx.notify();
                 return;

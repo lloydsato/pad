@@ -33,6 +33,9 @@ serde.workspace = true
 serde_json.workspace = true
 trash.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 tempfile.workspace = true

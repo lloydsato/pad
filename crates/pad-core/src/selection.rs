@@ -16,7 +16,7 @@ pub struct Selection {
     pub head: usize,
     /// The horizontal position to aim for when moving up and down, so the caret
     /// comes back out of a short line where it went in.
-    pub goal: Option<f32>,
+    pub goal: Option<f64>,
     /// Columns past the end of the line. Column mode can put a caret in the
     /// empty space after a short line; typing there fills the gap with spaces.
     pub overhang: u32,

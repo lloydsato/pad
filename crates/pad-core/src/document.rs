@@ -229,9 +229,15 @@ impl Document {
         let before = self.text.clone();
         let (undo, changes) = transaction.apply(&mut self.text);
         self.revision += 1;
-        for span in changes.spans() {
-            let gone = endings_of(&before, &span.old);
-            let new = endings_of(&self.text, &span.new);
+        let mut edits = changes.changes().iter().peekable();
+        while let Some(change) = edits.next() {
+            let (mut old, mut new) = (change.old.clone(), change.new.clone());
+            // Two edits can share a line ending.
+            while let Some(next) = edits.next_if(|next| next.old.start < old.end + 2) {
+                (old.end, new.end) = (next.old.end, next.new.end);
+            }
+            let gone = endings_around(&before, &old);
+            let new = endings_around(&self.text, &new);
             self.line_endings = self.line_endings.without(gone).with(new);
         }
         self.highlighter.apply_change(&changes);
@@ -532,12 +538,11 @@ impl Document {
     }
 }
 
-fn endings_of(text: &Text, lines: &Range<usize>) -> LineEndingCounts {
-    let start = text.line_start(lines.start);
-    let end = match lines.end > text.last_line() {
-        true => text.len(),
-        false => text.line_start(lines.end),
-    };
+/// The line endings in a range and right next to it: a `\r` and a `\n` can come
+/// together there, or be separated.
+fn endings_around(text: &Text, range: &Range<usize>) -> LineEndingCounts {
+    let start = text.clip(range.start.saturating_sub(1), Bias::Left);
+    let end = text.clip(range.end + 1, Bias::Right);
     LineEndingCounts::of_chunks(text.chunks(start..end))
 }
 
@@ -584,7 +589,7 @@ pub fn difference(old: &Text, new: &Text) -> Transaction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::selection::Selection;
+    use crate::{selection::Selection, testing::Rng};
 
     fn caret(offset: usize) -> Selections {
         Selections::single(Selection::caret(offset))
@@ -598,6 +603,37 @@ mod tests {
             Duration::ZERO,
             |_, _| caret(at + text.len()),
         );
+    }
+
+    /// Line endings are only counted around what was edited.
+    #[test]
+    fn line_endings_stay_counted() {
+        let mut rng = Rng::new(5);
+        let pieces = ["a", "é", "\r", "\n", "\r\n", "one two"];
+        for _ in 0..300 {
+            let source: String = (0..rng.below(20)).map(|_| *rng.pick(&pieces)).collect();
+            let mut document = Document::plain(source.as_str());
+            for _ in 0..10 {
+                let text = document.text();
+                let (mut edits, mut position) = (Vec::new(), 0);
+                while position < text.len() && rng.below(4) > 0 {
+                    let a = text.clip(position + rng.below(3), Bias::Right);
+                    let b = text.clip(a + rng.below(4), Bias::Right);
+                    let insert: String = (0..rng.below(3)).map(|_| *rng.pick(&pieces)).collect();
+                    edits.push(Edit::new(a..b, insert));
+                    position = b;
+                }
+                document.edit(
+                    Transaction::new(edits),
+                    caret(0),
+                    EditKind::Other,
+                    Duration::ZERO,
+                    |_, _| caret(0),
+                );
+                let text = document.text();
+                assert_eq!(document.line_endings(), text.line_endings(), "{text:?}");
+            }
+        }
     }
 
     #[test]

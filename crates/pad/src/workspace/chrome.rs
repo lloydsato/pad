@@ -1007,6 +1007,36 @@ impl Workspace {
                     }),
             );
         }
+        let scripts = self.scripts.iter().filter(|script| script.is_shown);
+        let scripts = scripts.map(|script| {
+            let (id, title) = (script.running.id(), &script.running.title);
+            let label = format!("Stop {title}");
+            ui::as_button(
+                div().id(("script", id)),
+                label.clone(),
+                ui::focus_ring(skin),
+            )
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .min_w(px(20.0))
+            .h(px(20.0))
+            .px(px(6.0))
+            .mx(px(-6.0))
+            .rounded(px(5.0))
+            .hover(|style| style.bg(skin.hover))
+            .text_color(skin.ink)
+            .tooltip(ui::tooltip(label, None))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(8.0))
+                    .rounded(px(2.0))
+                    .bg(skin.on_removed),
+            )
+            .child(div().truncate().child(format!("Running {title}")))
+            .on_click(cx.listener(move |this, _, _, cx| this.stop_script(id, cx)))
+        });
         if let Some(view) = self.active_view(cx) {
             let view = view.read(cx);
             let buffer = view.buffer.read(cx);
@@ -1024,6 +1054,7 @@ impl Workspace {
                 let command = (index == 0).then_some(AppCommand::GoToLine);
                 left = left.child(item(id, text, command));
             }
+            left = left.children(scripts);
             if let Some(message) = &self.message {
                 left = left.child(
                     div()

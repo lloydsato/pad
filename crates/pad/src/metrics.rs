@@ -1,6 +1,6 @@
 //! How wide text is in the font in use.
 
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use gpui::{Font, Pixels, TextRun, TextSystem, WindowTextSystem, black};
 use pad_core::display::Metrics;
@@ -10,10 +10,13 @@ pub struct FontMetrics {
     text_system: Arc<TextSystem>,
     font: Font,
     size: Pixels,
-    ascii: Option<f32>,
+    ascii: Option<f64>,
     /// The width of a digit, for measuring out space in characters.
-    pub cell: f32,
-    widths: RwLock<FxHashMap<Box<str>, f32>>,
+    pub cell: f64,
+    /// Widths of ASCII characters, which are most of them.
+    letters: [OnceLock<f64>; 128],
+    /// And of everything else.
+    widths: RwLock<FxHashMap<Box<str>, f64>>,
 }
 
 impl FontMetrics {
@@ -24,6 +27,7 @@ impl FontMetrics {
             size,
             ascii: None,
             cell: 0.0,
+            letters: std::array::from_fn(|_| OnceLock::new()),
             widths: RwLock::default(),
         };
         let cell = metrics.measure("0");
@@ -35,7 +39,7 @@ impl FontMetrics {
         metrics
     }
 
-    fn measure(&self, cluster: &str) -> f32 {
+    fn measure(&self, cluster: &str) -> f64 {
         let run = TextRun {
             len: cluster.len(),
             font: self.font.clone(),
@@ -44,15 +48,21 @@ impl FontMetrics {
             underline: None,
             strikethrough: None,
         };
-        WindowTextSystem::new(self.text_system.clone())
-            .layout_line(cluster, self.size, &[run], None)
-            .width
-            .into()
+        let line = WindowTextSystem::new(self.text_system.clone()).layout_line(
+            cluster,
+            self.size,
+            &[run],
+            None,
+        );
+        f64::from(f32::from(line.width))
     }
 }
 
 impl Metrics for FontMetrics {
-    fn width(&self, cluster: &str) -> f32 {
+    fn width(&self, cluster: &str) -> f64 {
+        if let [byte] = cluster.as_bytes() {
+            return *self.letters[usize::from(*byte)].get_or_init(|| self.measure(cluster));
+        }
         let known = self.widths.read().unwrap_or_else(PoisonError::into_inner);
         if let Some(width) = known.get(cluster) {
             return *width;
@@ -66,7 +76,7 @@ impl Metrics for FontMetrics {
         width
     }
 
-    fn ascii_width(&self) -> Option<f32> {
+    fn ascii_width(&self) -> Option<f64> {
         self.ascii
     }
 }

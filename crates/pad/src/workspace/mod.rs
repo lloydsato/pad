@@ -122,6 +122,8 @@ pub struct Workspace {
     grip: Grip,
     message: Option<Message>,
     message_task: Option<Task<()>>,
+    /// The scripts that work on a text in this window.
+    scripts: Vec<files::AtWork>,
     back: Vec<Place>,
     forward: Vec<Place>,
     /// What was closed last, newest at the end.
@@ -220,6 +222,7 @@ impl Workspace {
             grip: Grip::default(),
             message: None,
             message_task: None,
+            scripts: Vec::new(),
             back: Vec::new(),
             forward: Vec::new(),
             closed: Vec::new(),
@@ -1063,6 +1066,7 @@ impl Workspace {
             A::SaveMacro => self.open_palette(Mode::SaveMacro, window, cx),
             A::RunMacro(name) => self.run_saved_macro(name, window, cx),
             A::RunScript(name) => self.run_script(name, window, cx),
+            A::StopScripts => self.stop_scripts(cx),
 
             A::ChooseLanguage => self.open_palette(Mode::Languages, window, cx),
             A::ChooseEncoding => self.open_palette(Mode::Encodings, window, cx),

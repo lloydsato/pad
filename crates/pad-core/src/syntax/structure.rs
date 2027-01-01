@@ -5,10 +5,13 @@ use std::ops::Range;
 
 use super::{
     Folding, Highlighter, Language, Style,
-    lexer::{Lexer, StateId, StateTable, brackets},
+    lexer::{Lexer, StateId, StateTable, brackets, is_bracket},
     registry::Registry,
 };
-use crate::{display::Fold, text::Text};
+use crate::{
+    display::Fold,
+    text::{Bias, Text},
+};
 
 /// A bracket and its partner, by offset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,27 +51,65 @@ fn is_open(bracket: u8) -> bool {
 /// have been highlighted already are skipped without lexing and do not count.
 const SEARCH_LIMIT: usize = 2_000;
 
+/// Very long lines are searched in parts of this many bytes.
+const PART: usize = if cfg!(test) { 16 } else { 8192 };
+
 impl Highlighter {
-    fn brackets_on(&mut self, text: &Text, line: usize) -> Vec<(usize, u8)> {
-        let content = text.line(line);
+    /// Goes through the brackets within a range of a line until `visit` has
+    /// found what it is looking for.
+    fn look_for_bracket<T>(
+        &mut self,
+        text: &Text,
+        line: usize,
+        range: Range<usize>,
+        is_backwards: bool,
+        mut visit: impl FnMut(usize, u8) -> Option<T>,
+    ) -> Option<T> {
         let tokens = self.tokens(text, line);
-        brackets(&content, &tokens).collect()
+        let start = text.line_start(line);
+        let Range {
+            start: mut from,
+            end: mut to,
+        } = range;
+        while from < to {
+            let part = if is_backwards {
+                text.clip(to.saturating_sub(PART).max(from), Bias::Left)..to
+            } else {
+                from..text.clip(to.min(from + PART), Bias::Right)
+            };
+            let content = text.slice(part.clone());
+            let mut found = brackets(&content, &tokens, part.start - start);
+            let next = || match is_backwards {
+                true => found.next_back(),
+                false => found.next(),
+            };
+            let mut visit = |(column, bracket)| visit(start + column, bracket);
+            if let Some(found) = std::iter::from_fn(next).find_map(&mut visit) {
+                return Some(found);
+            }
+            if is_backwards {
+                to = part.start;
+            } else {
+                from = part.end;
+            }
+        }
+        None
     }
 
     /// Whether a bracket opened within the first `upto` bytes of a line is still
     /// open there.
     pub fn has_open_bracket(&mut self, text: &Text, line: usize, upto: usize) -> bool {
         let mut depth = 0usize;
-        for (column, bracket) in self.brackets_on(text, line) {
-            if column >= upto {
-                break;
-            }
+        let start = text.line_start(line);
+        let range = start..text.line_end(line).min(start + upto);
+        self.look_for_bracket(text, line, range, false, |_, bracket| {
             depth = if is_open(bracket) {
                 depth + 1
             } else {
                 depth.saturating_sub(1)
             };
-        }
+            None::<()>
+        });
         depth > 0
     }
 
@@ -90,18 +131,19 @@ impl Highlighter {
             if lexed > SEARCH_LIMIT {
                 return None;
             }
-            let start = text.line_start(line);
-            for (column, bracket) in self.brackets_on(text, line) {
-                if start + column < from {
-                    continue;
-                }
+            let range = text.line_start(line).max(from)..text.line_end(line);
+            let found = self.look_for_bracket(text, line, range, false, |at, bracket| {
                 if is_open(bracket) {
                     depth += 1;
                 } else if depth == 0 {
-                    return Some((start + column, bracket));
+                    return Some((at, bracket));
                 } else {
                     depth -= 1;
                 }
+                None
+            });
+            if found.is_some() {
+                return found;
             }
         }
         None
@@ -125,18 +167,19 @@ impl Highlighter {
             if lexed > SEARCH_LIMIT {
                 return None;
             }
-            let start = text.line_start(line);
-            for (column, bracket) in self.brackets_on(text, line).into_iter().rev() {
-                if start + column >= from {
-                    continue;
-                }
+            let range = text.line_start(line)..text.line_end(line).min(from);
+            let found = self.look_for_bracket(text, line, range, true, |at, bracket| {
                 if !is_open(bracket) {
                     depth += 1;
                 } else if depth == 0 {
-                    return Some((start + column, bracket));
+                    return Some((at, bracket));
                 } else {
                     depth -= 1;
                 }
+                None
+            });
+            if found.is_some() {
+                return found;
             }
         }
         None
@@ -145,15 +188,13 @@ impl Highlighter {
     /// The pair belonging to a bracket next to a caret, trying the one before
     /// it first. The second value is the bracket the caret is at.
     pub fn matching_bracket(&mut self, text: &Text, offset: usize) -> Option<(BracketPair, usize)> {
-        let line = text.line_of(offset);
-        let start = text.line_start(line);
-        let here = self.brackets_on(text, line);
-        let at = |position: usize| {
-            here.iter()
-                .find(|(column, _)| start + column == position)
-                .map(|(column, bracket)| (start + column, *bracket))
+        let mut at = |position: usize| {
+            text.byte(position).filter(|byte| is_bracket(*byte))?;
+            let (line, here) = (text.line_of(position), position..position + 1);
+            self.look_for_bracket(text, line, here, false, |at, bracket| Some((at, bracket)))
         };
-        let (position, bracket) = offset.checked_sub(1).and_then(at).or_else(|| at(offset))?;
+        let before = offset.checked_sub(1).and_then(&mut at);
+        let (position, bracket) = before.or_else(|| at(offset))?;
         let (open, close, other) = if is_open(bracket) {
             let (close, other) = self.find_close(text, position + 1)?;
             (position, close, other)
@@ -194,12 +235,12 @@ impl Highlighter {
                 let (info, next) = (self.info(line), self.info(line + 1));
                 (info.opens > 0 && (next.closes == 0 || next.opens > 0))
                     || self.starts_comment(text, line)
-                    || region_marker(&text.line(line)) == Some(true)
+                    || region_marker(&text.line_head(line, 400)) == Some(true)
             }
             Folding::Indent => {
                 indent_width(&text.line(line)).is_some_and(|indent| {
                     next_indent(text, line + 1).is_some_and(|(_, next)| next > indent)
-                }) || region_marker(&text.line(line)) == Some(true)
+                }) || region_marker(&text.line_head(line, 400)) == Some(true)
             }
             Folding::Headings => {
                 self.heading_level(text, line).is_some() || self.starts_fence(text, line)
@@ -212,7 +253,7 @@ impl Highlighter {
         if line + 1 >= text.line_count() {
             return None;
         }
-        if region_marker(&text.line(line)) == Some(true)
+        if region_marker(&text.line_head(line, 400)) == Some(true)
             && let Some(last) = region_end(text, line)
         {
             return Some(Fold { first: line, last });
@@ -223,15 +264,16 @@ impl Highlighter {
                     self.comment_end(text, line)
                 } else if self.info(line).opens > 0 {
                     // The outermost bracket left open on this line.
-                    let start = text.line_start(line);
                     let mut open = Vec::new();
-                    for (column, bracket) in self.brackets_on(text, line) {
+                    let range = text.line_range(line);
+                    self.look_for_bracket(text, line, range, false, |at, bracket| {
                         if is_open(bracket) {
-                            open.push(start + column);
+                            open.push(at);
                         } else {
                             open.pop();
                         }
-                    }
+                        None::<()>
+                    });
                     let (close, _) = self.find_close(text, open.first()? + 1)?;
                     let close = text.line_of(close);
                     // `}` stays visible unless it is followed by nothing worth
@@ -675,6 +717,50 @@ mod tests {
         assert!(!pair.is_match);
         let (mut highlighter, text) = open("rust", "f(a");
         assert!(highlighter.matching_bracket(&text, 2).is_none());
+    }
+
+    /// Lines are searched in parts, which has to come out the same as following
+    /// every bracket from the start.
+    #[test]
+    fn brackets_match_in_long_lines() {
+        let mut rng = crate::testing::Rng::new(3);
+        let words = [
+            "(", ")", "[", "]", "{", "}", "a", "é漢", " \")\" ", "word ", ", ",
+        ];
+        for _ in 0..200 {
+            let source: String = (0..rng.below(80)).map(|_| *rng.pick(&words)).collect();
+            let (mut highlighter, text) = open("json", &source);
+            // What is in quotes is not a bracket.
+            let is_code = |at: usize| !source[..at].ends_with('"');
+            let all: Vec<(usize, u8)> = source
+                .bytes()
+                .enumerate()
+                .filter(|&(at, byte)| is_bracket(byte) && is_code(at))
+                .collect();
+            for (index, &(at, bracket)) in all.iter().enumerate() {
+                let mut depth = 0;
+                let mut ends = |&&(_, other): &&(usize, u8)| {
+                    depth += if is_open(other) == is_open(bracket) {
+                        1
+                    } else {
+                        -1
+                    };
+                    depth == 0
+                };
+                let expected = if is_open(bracket) {
+                    all[index..]
+                        .iter()
+                        .find(&mut ends)
+                        .map(|other| (at, other.0))
+                } else {
+                    let before = all[..=index].iter();
+                    before.rev().find(&mut ends).map(|other| (other.0, at))
+                };
+                let found = highlighter.matching_bracket(&text, at + 1);
+                let found = found.map(|(pair, _)| (pair.open, pair.close));
+                assert_eq!(found, expected, "{source} at {at}");
+            }
+        }
     }
 
     #[test]

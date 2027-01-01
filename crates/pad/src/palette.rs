@@ -34,6 +34,7 @@ use crate::{
     editor::{EditorView, Run, ViewEvent},
     frame, macros,
     menu::Closed,
+    scripts,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
     ui::{self, Named},
@@ -1167,8 +1168,8 @@ fn command_items(query: &str, cx: &App) -> Vec<Item> {
         })
         .detail("Macro")
     }));
-    items.extend(macros::scripts(cx).into_iter().map(|name| {
-        Item::new(macros::script_title(&name), move |workspace, window, cx| {
+    items.extend(scripts::all(cx).into_iter().map(|name| {
+        Item::new(scripts::title(&name), move |workspace, window, cx| {
             workspace.run_script(&name, window, cx);
         })
         .detail("Script")

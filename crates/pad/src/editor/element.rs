@@ -10,7 +10,7 @@ use gpui::{
     pattern_slash, point, px, relative, size,
 };
 use pad_core::{
-    Bias, Row, Selection, Selections, Text,
+    Row, Selection, Selections, Text,
     document::{Document, LineStatus},
     editor::Scroll,
     marks::Mark,
@@ -38,7 +38,7 @@ const LONG_ROW: usize = 6_000;
 pub struct Part {
     /// Document offsets.
     pub range: Range<usize>,
-    /// Distance from the start of the line.
+    /// Distance from [`Frame::origin_x`].
     pub x: Pixels,
     line: ShapedLine,
 }
@@ -46,6 +46,8 @@ pub struct Part {
 pub struct FrameRow {
     pub row: Row,
     pub y: Pixels,
+    /// Where the row starts, from [`Frame::origin_x`] like all the others.
+    start: Pixels,
     pub parts: Vec<Part>,
     /// The same parts in the colours that they have on the selection, if any
     /// of the row is selected.
@@ -55,7 +57,7 @@ pub struct FrameRow {
 }
 
 impl FrameRow {
-    /// How far from the start of the line an offset is.
+    /// How far from [`Frame::origin_x`] an offset is.
     pub fn x_of(&self, offset: usize) -> Pixels {
         let index = self
             .parts
@@ -66,11 +68,11 @@ impl FrameRow {
                 let within = offset.clamp(part.range.start, part.range.end) - part.range.start;
                 part.x + part.line.x_for_index(within)
             }
-            None => px(self.row.indent),
+            None => self.start,
         }
     }
 
-    /// The offset nearest to a distance from the start of the line.
+    /// The offset nearest to a distance from [`Frame::origin_x`].
     fn offset_at(&self, x: Pixels) -> usize {
         let index = self
             .parts
@@ -97,8 +99,12 @@ pub struct Frame {
     /// Where text can be seen: right of the gutter and left of the map.
     pub text_bounds: Bounds<Pixels>,
     pub map_bounds: Option<Bounds<Pixels>>,
-    /// Where lines start, which is out of sight when scrolled sideways.
+    /// Where what is scrolled to in a line is. Everything is measured from
+    /// there: the start of the line can be millions of points away, and then
+    /// the distance from it is not exact any more.
     pub origin_x: Pixels,
+    /// How far along lines that is.
+    pub scrolled: f64,
     pub line_height: Pixels,
     pub gutter: Pixels,
     pub rows: Vec<FrameRow>,
@@ -106,7 +112,7 @@ pub struct Frame {
     pub top: f64,
     pub row_count: usize,
     pub last_position: f64,
-    pub widest_scroll: f32,
+    pub widest_scroll: f64,
     /// Where else the selected text is.
     same_text: Vec<Range<usize>>,
     top_padding: Pixels,
@@ -125,6 +131,16 @@ impl Frame {
     pub fn y_of(&self, row: f64) -> Pixels {
         let rows = (row - self.top) as f32;
         self.bounds.top() + self.top_padding + self.line_height * rows
+    }
+
+    /// Where a distance from the start of a line is.
+    pub fn x_at(&self, distance: f64) -> Pixels {
+        self.origin_x + px((distance - self.scrolled) as f32)
+    }
+
+    /// The other way round.
+    pub fn distance_at(&self, x: Pixels) -> f64 {
+        self.scrolled + f64::from(f32::from(x - self.origin_x))
     }
 
     pub fn offset_at(&self, point: Point<Pixels>) -> Option<usize> {
@@ -277,7 +293,7 @@ impl EditorView {
             px(0.0)
         } else if self.show_line_numbers(cx) {
             let digits = line_count.to_string().len().max(3) as f32;
-            px((24.0 + digits * number_scale() * cell + NUMBER_GAP)
+            px((24.0 + digits * number_scale() * cell as f32 + NUMBER_GAP)
                 .ceil()
                 .max(64.0))
         } else {
@@ -336,51 +352,60 @@ impl EditorView {
             });
         }
 
-        let scroll_x = self.position.x;
-        let mut laid_out = Vec::with_capacity(rows.len());
+        let display = self.editor.display();
+        let ends: Vec<f64> = rows
+            .iter()
+            .map(|row| display.x_in_row(&text, row, row.range.end))
+            .collect();
+        let is_wrapped = display.is_wrapped();
+        let width = f64::from(f32::from(text_width));
+        // Room for the caret, and some air after text that is wider than the page.
+        let caret = 2.0;
+        let room = if is_field { caret } else { cell * 6.0 };
+        let reach = |widest: f64| match widest + caret <= width {
+            fits if fits || is_wrapped => 0.0,
+            _ => widest + room - width,
+        };
         let mut widest = self.longest_width(&text, cx);
-        for row in rows {
+        widest = ends.iter().copied().fold(widest, f64::max);
+        self.position.x = self.position.x.clamp(0.0, reach(widest));
+        if self.position != before && !is_field {
+            cx.emit(ViewEvent::Scrolled);
+        }
+        let scrolled = (self.position.x * scale).round() / scale;
+
+        let mut laid_out = Vec::with_capacity(rows.len());
+        for (row, end) in rows.into_iter().zip(ends) {
             let y = bounds.top() + top_padding + line_height * ((row.index as f64 - top) as f32);
             let (parts, selected) = if row.filler {
                 (Vec::new(), Vec::new())
             } else {
-                let seen = scroll_x - 200.0..scroll_x + f32::from(text_width) + 200.0;
                 let is_selected = selected_in(self.selections(), &row.range).next().is_some();
                 buffer.update(cx, |buffer, _| {
                     let mut shape = |looks: (&[Look], Hsla)| {
-                        self.shape(&mut buffer.document, &row, seen.clone(), looks, window)
+                        let seen = (scrolled, width, end);
+                        self.shape(&mut buffer.document, &row, seen, looks, window)
                     };
                     let parts = shape(skin.looks(false));
                     let selected = is_selected.then(|| shape(skin.looks(true)));
                     (parts, selected.unwrap_or_default())
                 })
             };
+            let start = px((row.indent - scrolled) as f32);
             let end = parts
                 .last()
-                .map_or(px(row.indent), |part| part.x + part.line.width());
-            widest = widest.max(f32::from(end));
+                .map_or(start, |part| part.x + part.line.width());
+            widest = widest.max(scrolled + f64::from(f32::from(end)));
             laid_out.push(FrameRow {
                 row,
                 y,
+                start,
                 parts,
                 selected,
                 end,
             });
         }
         let same_text = self.same_text_in(&text, &laid_out, cx);
-        // Room for the caret, and some air after text that is wider than the page.
-        let caret = 2.0;
-        let fits = widest + caret <= f32::from(text_width);
-        let widest_scroll = if self.editor.display().is_wrapped() || fits {
-            0.0
-        } else {
-            let room = if is_field { caret } else { cell * 6.0 };
-            widest + room - f32::from(text_width)
-        };
-        self.position.x = self.position.x.clamp(0.0, widest_scroll);
-        if self.position != before && !is_field {
-            cx.emit(ViewEvent::Scrolled);
-        }
 
         let map_bounds = has_map.then(|| {
             Bounds::from_corners(
@@ -392,15 +417,16 @@ impl EditorView {
             bounds,
             text_bounds,
             map_bounds,
-            origin_x: text_bounds.left() + text_left
-                - px((self.position.x * scale as f32).round() / scale as f32),
+            origin_x: text_bounds.left() + text_left,
+            scrolled,
             line_height,
             gutter,
             rows: laid_out,
             top,
             row_count,
             last_position,
-            widest_scroll,
+            // What was drawn can be a little wider than it was measured.
+            widest_scroll: reach(widest),
             same_text,
             top_padding,
             font_size: measure.size,
@@ -410,7 +436,7 @@ impl EditorView {
     }
 
     /// Scrolls as far as the last command asked for.
-    fn follow_caret(&mut self, text: &Text, rows_high: f64, text_width: Pixels, cell: f32) {
+    fn follow_caret(&mut self, text: &Text, rows_high: f64, text_width: Pixels, cell: f64) {
         let follow = std::mem::take(&mut self.follow);
         if follow == Scroll::None {
             return;
@@ -431,7 +457,7 @@ impl EditorView {
         }
         if !display.is_wrapped() {
             let x = display.x_of(text, head);
-            let width = f32::from(text_width);
+            let width = f64::from(f32::from(text_width));
             let margin = if self.is_field() { 0.0 } else { cell * 4.0 };
             if x < self.position.x + margin {
                 self.position.x = (x - margin).max(0.0);
@@ -441,12 +467,13 @@ impl EditorView {
         }
     }
 
-    /// Shapes the text of a row, in parts between tabs.
+    /// Shapes the text of a row, in parts between tabs. What can be seen starts
+    /// at `scrolled` and is `width` wide, and the row ends at `end`.
     fn shape(
         &self,
         document: &mut Document,
         row: &Row,
-        seen: Range<f32>,
+        (scrolled, width, end): (f64, f64, f64),
         (looks, on_pen): (&[Look], Hsla),
         window: &Window,
     ) -> Vec<Part> {
@@ -465,7 +492,7 @@ impl EditorView {
         } else {
             highlighter.tokens(text, row.line)
         };
-        let shape = |range: Range<usize>, content: &str, x: f32| -> Part {
+        let shape = |range: Range<usize>, content: &str, x: f64| -> Part {
             let colors = (looks, on_pen);
             let runs = runs(&range, line_start, &tokens, &marks, &measure.font, colors);
             let line = window.text_system().shape_line(
@@ -476,70 +503,33 @@ impl EditorView {
             );
             Part {
                 range,
-                x: px(x),
+                x: px((x - scrolled) as f32),
                 line,
             }
         };
 
         let display = self.editor.display();
         let mut parts = Vec::new();
-        let mut x = row.indent;
         if row.range.len() > LONG_ROW {
-            return self.shape_long(text, row, seen, &shape);
+            let seen = scrolled - 200.0..scrolled + width + 200.0;
+            for stretch in display.stretches(text, row, seen) {
+                let content = text.slice(stretch.range.clone());
+                parts.push(shape(stretch.range, &content, stretch.x));
+            }
+            // An empty part at the very end, for whatever comes after the text.
+            parts.push(shape(row.range.end..row.range.end, "", end));
+            return parts;
         }
+        let mut x = row.indent;
         let content = text.slice(row.range.clone());
         for piece in display.pieces(&content) {
             let range = row.range.start + piece.range.start..row.range.start + piece.range.end;
             let part = shape(range, &content[piece.range.clone()], x);
-            x += f32::from(part.line.width());
+            x += f64::from(f32::from(part.line.width()));
             parts.push(part);
             if let Some(stop) = piece.stop {
                 x = display.after_stop(stop, x);
             }
-        }
-        parts
-    }
-
-    /// The same for a row that is so long that shaping all of it would take
-    /// noticeable time. Cut into stretches, of which only those in view are
-    /// shaped.
-    fn shape_long(
-        &self,
-        text: &Text,
-        row: &Row,
-        seen: Range<f32>,
-        shape: &dyn Fn(Range<usize>, &str, f32) -> Part,
-    ) -> Vec<Part> {
-        let display = self.editor.display();
-        let mut parts = Vec::new();
-        let mut x = row.indent;
-        let mut at = row.range.start;
-        while at < row.range.end {
-            let end = text
-                .clip((at + 512).min(row.range.end), Bias::Left)
-                .max(at + 1);
-            let end = text.clip(end, Bias::Right);
-            let content = text.slice(at..end);
-            let next = display.advance(x, &content);
-            if next >= seen.start && x <= seen.end {
-                for piece in display.pieces(&content) {
-                    let range = at + piece.range.start..at + piece.range.end;
-                    let part = shape(range, &content[piece.range.clone()], x);
-                    x += f32::from(part.line.width());
-                    parts.push(part);
-                    if let Some(stop) = piece.stop {
-                        x = display.after_stop(stop, x);
-                    }
-                }
-            } else if x > seen.end {
-                // One empty part at the very end, so that the caret can be put
-                // there.
-                let width = display.x_of(text, row.range.end);
-                parts.push(shape(row.range.end..row.range.end, "", width));
-                break;
-            }
-            x = next;
-            at = end;
         }
         parts
     }
@@ -728,8 +718,8 @@ impl EditorView {
     fn paint_guides(&self, frame: &Frame, text: &Text, skin: &Skin, window: &mut Window, cx: &App) {
         let settings = cx.settings();
         let cell = self.cell();
-        let vertical = |x: f32, from: Pixels, to: Pixels| {
-            let x = (frame.origin_x + px(x)).round();
+        let vertical = |x: f64, from: Pixels, to: Pixels| {
+            let x = frame.x_at(x).round();
             Bounds::from_corners(point(x, from), point(x + px(1.0), to))
         };
         // What a project wants takes the place of what is set here.
@@ -740,7 +730,7 @@ impl EditorView {
         };
         for &column in rulers {
             let bounds = vertical(
-                column as f32 * cell,
+                column as f64 * cell,
                 frame.bounds.top(),
                 frame.bounds.bottom(),
             );
@@ -788,7 +778,7 @@ impl EditorView {
             });
             let mut column = step;
             while column < columns {
-                let bounds = vertical(column as f32 * cell, row.y, row.y + frame.line_height);
+                let bounds = vertical(column as f64 * cell, row.y, row.y + frame.line_height);
                 window.paint_quad(fill(bounds, skin.line));
                 column += step;
             }
@@ -834,7 +824,7 @@ impl EditorView {
     /// How much wider a selection is where it goes on into the next line. The
     /// sign for the line ending fits in.
     fn line_ending(&self) -> Pixels {
-        px(self.cell())
+        px(self.cell() as f32)
     }
 
     /// Selections lie on top of the text and repeat what is under them in
@@ -1184,9 +1174,9 @@ impl EditorView {
         }
         let width = f32::from(frame.text_bounds.size.width);
         let track = width - 20.0;
-        let share = width / (width + frame.widest_scroll);
-        let length = (track * share).max(32.0).min(track);
-        let offset = self.position.x / frame.widest_scroll * (track - length);
+        let share = f64::from(width) / (f64::from(width) + frame.widest_scroll);
+        let length = (track * share as f32).max(32.0).min(track);
+        let offset = (self.position.x / frame.widest_scroll) as f32 * (track - length);
         Some(Bounds::new(
             point(
                 frame.text_bounds.left() + px(4.0 + offset),
@@ -1271,7 +1261,7 @@ fn areas(frame: &Frame, range: &Range<usize>, ending: Pixels) -> Vec<Bounds<Pixe
             continue;
         }
         let left = if range.start <= own.start && !row.row.is_first {
-            px(row.row.indent)
+            row.start
         } else {
             row.x_of(range.start.max(own.start))
         };

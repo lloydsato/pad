@@ -9,7 +9,7 @@ use std::{
 
 use gpui::{
     App, AppContext, AsyncWindowContext, BorrowAppContext, Context, Entity, PathPromptOptions,
-    PromptLevel, WeakEntity, Window, WindowHandle, WindowId,
+    PromptLevel, Subscription, Task, WeakEntity, Window, WindowHandle, WindowId,
 };
 use pad_core::{
     Encoding, Text,
@@ -26,7 +26,7 @@ use crate::{
     compare::CompareView,
     editor::Run,
     macros::{self, Part},
-    question,
+    question, scripts,
     state::{self, AppState, State},
 };
 
@@ -1413,41 +1413,93 @@ impl Workspace {
         let Some(view) = self.active_view(cx) else {
             return;
         };
-        let input = {
+        let (input, revision) = {
             let view = view.read(cx);
-            let text = view.text(cx);
-            let path = view.buffer.read(cx).path.clone();
-            macros::ScriptInput::new(&text, view.selections(), path)
+            let buffer = view.buffer.read(cx);
+            let text = buffer.document.text();
+            let input = scripts::Input::new(text, view.selections(), buffer.path.clone());
+            (input, buffer.document.revision())
         };
-        let revision = view.read(cx).buffer.read(cx).document.revision();
-        let (folder, name) = (macros::scripts_folder(cx), name.to_owned());
-        let title = name.clone();
-        let work = cx.background_spawn(async move { macros::run_script(&folder, &name, &input) });
-        self.say(format!("Running {title}…"), false, cx);
+        let (running, work) = scripts::Running::start(name.to_owned(), input, cx);
+        let (id, title) = (running.id(), running.title.clone());
+        self.scripts.push(AtWork {
+            running,
+            is_shown: false,
+            // Nobody is left who could use what it writes.
+            _closed: cx.observe_release(&view, move |this, _, cx| {
+                this.scripts.retain(|script| script.running.id() != id);
+                cx.notify();
+            }),
+            _patience: cx.spawn(async move |this, cx| {
+                // Most are done before anybody could read that they run.
+                let patience = Duration::from_millis(400);
+                cx.background_executor().timer(patience).await;
+                let _ = this.update(cx, |this, cx| {
+                    for script in &mut this.scripts {
+                        script.is_shown |= script.running.id() == id;
+                    }
+                    cx.notify();
+                });
+            }),
+        });
+        let view = view.downgrade();
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
+                let before = this.scripts.len();
+                this.scripts.retain(|script| script.running.id() != id);
+                let was_stopped = this.scripts.len() == before;
+                let Some(view) = view.upgrade().filter(|_| !was_stopped) else {
+                    return;
+                };
+                cx.notify();
                 let edits = match result {
                     Ok(edits) => edits,
                     Err(message) => return this.say(message, true, cx),
                 };
-                let is_same = view.read(cx).buffer.read(cx).document.revision() == revision;
-                if !is_same {
+                if view.read(cx).buffer.read(cx).document.revision() != revision {
                     let message = "The text changed while the script ran, so nothing was replaced";
                     return this.say(message, true, cx);
                 }
-                let has_edits = !edits.is_empty();
-                view.update(cx, |view, cx| view.edit(edits, window, cx));
-                let message = if has_edits {
-                    format!("{title} is done")
+                let message = if edits.is_empty() {
+                    format!("{title} changed nothing")
                 } else {
-                    format!("{title} is done and changed nothing")
+                    format!("{title} is done")
                 };
+                view.update(cx, |view, cx| view.edit(edits, window, cx));
                 this.say(message, false, cx);
             });
         })
         .detach();
     }
+
+    /// Stops one script, with everything it started.
+    pub fn stop_script(&mut self, id: usize, cx: &mut Context<Self>) {
+        let at = self.scripts.iter().position(|it| it.running.id() == id);
+        if let Some(at) = at {
+            let script = self.scripts.remove(at);
+            self.say(format!("{} was stopped", script.running.title), false, cx);
+        }
+    }
+
+    pub fn stop_scripts(&mut self, cx: &mut Context<Self>) {
+        let message = match self.scripts.as_slice() {
+            [] => "No script is running".to_owned(),
+            [script] => format!("{} was stopped", script.running.title),
+            scripts => format!("{} scripts were stopped", scripts.len()),
+        };
+        self.scripts.clear();
+        self.say(message, false, cx);
+    }
+}
+
+/// A script that is running, until it is done or nobody wants it any more.
+pub struct AtWork {
+    pub running: scripts::Running,
+    /// It takes long enough to say so.
+    pub is_shown: bool,
+    _closed: Subscription,
+    _patience: Task<()>,
 }
 
 /// Some characters do not exist in the encoding of the file.
@@ -1662,6 +1714,9 @@ fn settle_saves(cx: &mut App) {
 /// the app ends and not before: a window that is busy with a click or a
 /// shortcut cannot say what is open in it.
 pub fn prepare_to_quit(cx: &mut App) {
+    for window in open_windows(cx) {
+        let _ = window.update(cx, |workspace, _, _| workspace.scripts.clear());
+    }
     state::wait_for_writing(cx);
     for buffer in all_buffers(cx) {
         buffer.update(cx, |buffer, cx| buffer.back_up_now(cx));

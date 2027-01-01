@@ -720,41 +720,57 @@ fn word_style(grammar: &Grammar, cursor: &mut Cursor, start: usize, end: usize) 
 }
 
 /// Counts the brackets a line leaves open and the ones it closes for earlier
-/// lines.
-pub(super) fn bracket_balance(line: &str, tokens: &[Token]) -> (u16, u16) {
-    let (mut closes, mut opens) = (0u16, 0u16);
-    for (_, byte) in brackets(line, tokens) {
-        if matches!(byte, b'(' | b'[' | b'{') {
-            opens = opens.saturating_add(1);
-        } else if opens > 0 {
-            opens -= 1;
-        } else {
-            closes = closes.saturating_add(1);
+/// lines. What comes after the part that was lexed counts as code.
+pub(super) fn bracket_balance<'a>(
+    line: &str,
+    tokens: &[Token],
+    rest: impl Iterator<Item = &'a str>,
+) -> (u16, u16) {
+    const STEPS: [i8; 256] = {
+        let mut steps = [0; 256];
+        let brackets = *b"([{)]}";
+        let mut index = 0;
+        while index < brackets.len() {
+            steps[brackets[index] as usize] = if index < 3 { 1 } else { -1 };
+            index += 1;
+        }
+        steps
+    };
+    let (mut depth, mut lowest) = (0isize, 0isize);
+    for (_, byte) in brackets(line, tokens, 0) {
+        depth += isize::from(STEPS[usize::from(byte)]);
+        lowest = lowest.min(depth);
+    }
+    for part in rest {
+        for byte in part.as_bytes() {
+            depth += isize::from(STEPS[usize::from(*byte)]);
+            lowest = lowest.min(depth);
         }
     }
-    (closes, opens)
+    let count = |number: isize| u16::try_from(number).unwrap_or(u16::MAX);
+    (count(-lowest), count(depth - lowest))
 }
 
-/// The brackets on a line that are code rather than text.
+pub(super) fn is_bracket(byte: u8) -> bool {
+    matches!(byte, b'(' | b')' | b'[' | b']' | b'{' | b'}')
+}
+
+/// The brackets in a part of a line that are code rather than text. The part
+/// starts at a column.
 pub(super) fn brackets<'a>(
-    line: &'a str,
+    part: &'a str,
     tokens: &'a [Token],
-) -> impl Iterator<Item = (usize, u8)> + 'a {
-    let mut next = 0;
-    line.as_bytes()
+    column: usize,
+) -> impl DoubleEndedIterator<Item = (usize, u8)> + 'a {
+    let is_code = move |at: usize| {
+        let next = tokens.partition_point(|token| token.end as usize <= at);
+        let token = tokens.get(next);
+        token.is_none_or(|token| token.start as usize > at || token.style.is_code())
+    };
+    part.as_bytes()
         .iter()
         .enumerate()
-        .filter(|(_, byte)| matches!(byte, b'(' | b')' | b'[' | b']' | b'{' | b'}'))
-        .filter(move |(at, _)| {
-            while tokens
-                .get(next)
-                .is_some_and(|token| token.end as usize <= *at)
-            {
-                next += 1;
-            }
-            tokens
-                .get(next)
-                .is_none_or(|token| token.start as usize > *at || token.style.is_code())
-        })
-        .map(|(at, byte)| (at, *byte))
+        .filter(|(_, byte)| is_bracket(**byte))
+        .map(move |(at, byte)| (column + at, *byte))
+        .filter(move |(at, _)| is_code(*at))
 }
