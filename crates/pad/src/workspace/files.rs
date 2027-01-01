@@ -891,13 +891,14 @@ impl Workspace {
 
     pub(super) fn check_files(&mut self, cx: &mut Context<Self>) {
         let checks_all = cx.settings().check_for_changes;
-        let own = cx.state().settings_path.clone();
+        let own = std::fs::canonicalize(&cx.state().settings_path).ok();
         for tab in &self.tabs {
             let Some(buffer) = tab.buffer() else {
                 continue;
             };
             // The settings are written by Pad itself.
-            if checks_all || buffer.read(cx).path.as_ref() == Some(&own) {
+            let path = &buffer.read(cx).path;
+            if checks_all || (path.is_some() && *path == own) {
                 buffer.update(cx, |buffer, cx| buffer.check_disk(cx));
             }
         }

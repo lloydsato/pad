@@ -70,6 +70,8 @@ pub struct FindBar {
     marked: Option<u8>,
     problem: Option<SharedString>,
     searching: Option<Task<()>>,
+    /// The matches are not known yet.
+    is_busy: bool,
     cancel: Arc<AtomicBool>,
     /// What was selected before typing began. Matches are looked for from
     /// there.
@@ -84,7 +86,7 @@ impl EventEmitter<FindEvent> for FindBar {}
 impl FindBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let find = EditorView::field("Find", true, window, cx);
-        let replace = EditorView::field("Replace with", true, window, cx);
+        let replace = EditorView::field("Replace", true, window, cx);
         let subscriptions = vec![
             cx.subscribe(&find, |this, _, event, cx| match event {
                 ViewEvent::Edited => {
@@ -118,6 +120,7 @@ impl FindBar {
             marked: None,
             problem: None,
             searching: None,
+            is_busy: false,
             cancel: Arc::default(),
             origin: None,
             width: 1000.0,
@@ -185,6 +188,7 @@ impl FindBar {
         self.is_open = false;
         self.filters = false;
         self.searching = None;
+        self.is_busy = false;
         self.cancel.store(true, Ordering::Relaxed);
         self.matches = Arc::new([]);
         if let Some(target) = &self.target {
@@ -232,6 +236,7 @@ impl FindBar {
     fn search(&mut self, jump: bool, delay: Duration, cx: &mut Context<Self>) {
         self.cancel.store(true, Ordering::Relaxed);
         self.searching = None;
+        self.is_busy = false;
         let Some(target) = self.target.clone() else {
             return;
         };
@@ -253,6 +258,7 @@ impl FindBar {
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
         let options = self.filters.then_some(self.filter);
+        self.is_busy = true;
         self.searching = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
@@ -296,6 +302,7 @@ impl FindBar {
                     // Edited meanwhile: another search is on its way.
                     return;
                 }
+                this.is_busy = false;
                 match result {
                     Ok((matches, is_partial, shown)) => {
                         this.show(matches.into(), is_partial, cx);
@@ -365,7 +372,9 @@ impl FindBar {
     pub fn look_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.find
             .update(cx, |find, cx| find.set_text(text, window, cx));
-        self.is_regex = false;
+        if self.is_regex {
+            self.set_regex(false, cx);
+        }
         self.keep_search(cx);
         if self.is_open {
             self.search(false, Duration::ZERO, cx);
@@ -631,18 +640,22 @@ impl FindBar {
         cx.emit(FindEvent::Menu(lines, position));
     }
 
-    /// "3 of 12", or what is wrong.
-    fn status(&self, cx: &App) -> (String, bool) {
+    /// "3 of 12", in as many words as there is room for, and whether that is bad
+    /// news. What exactly is wrong with a pattern takes more words.
+    fn status(&self, room: f32, window: &Window, cx: &App) -> (String, bool) {
         if let Some(problem) = &self.problem {
-            return (problem.to_string(), true);
+            let text = match problem.as_ref() == pad_core::search::TOO_SLOW {
+                true => "Too slow",
+                false => "Not valid",
+            };
+            return (text.to_owned(), true);
         }
         if self.find.read(cx).text(cx).is_empty() {
             return (String::new(), false);
         }
         let number = self.matches.len();
         if number == 0 {
-            let is_busy = self.searching.is_some();
-            return match is_busy {
+            return match self.is_busy {
                 true => (String::new(), false),
                 false => ("No matches".to_owned(), true),
             };
@@ -653,19 +666,26 @@ impl FindBar {
             (self.matches.get(index) == Some(&range)).then_some(index + 1)
         });
         let many = if self.is_partial { "+" } else { "" };
-        let text = match current {
-            Some(current) => format!("{} of {}{many}", grouped(current), grouped(number)),
-            None => format!("{}{many}", count(number, "match", "matches")),
+        let all = format!("{}{many}", grouped(number));
+        let (text, short) = match current {
+            Some(current) => {
+                let current = grouped(current);
+                (format!("{current} of {all}"), format!("{current}/{all}"))
+            }
+            None => (format!("{}{many}", count(number, "match", "matches")), all),
         };
-        (text, false)
+        let fits = ui::text_width(&text, SIZE, window) <= room;
+        (if fits { text } else { short }, false)
     }
 }
 
 const MARGIN: f32 = 18.0;
 const GAP: f32 = 6.0;
 const BUTTON: f32 = 30.0;
-/// The least room for how many matches there are.
-const STATUS: f32 = 76.0;
+const SIZE: f32 = 13.0;
+/// What there should be room for beside the field, whatever the font.
+const USUAL: &str = "8,888 matches";
+const STATUS_MARGIN: f32 = 4.0;
 const PEN: f32 = 22.0;
 const PEN_GAP: f32 = 7.0;
 
@@ -675,6 +695,8 @@ const PEN_GAP: f32 = 7.0;
 #[derive(Debug, PartialEq)]
 struct Layout {
     field: f32,
+    /// For how many matches there are.
+    status: f32,
     /// The field is above everything else, for lack of room beside it.
     is_stacked: bool,
     shows_find_all: bool,
@@ -686,16 +708,17 @@ impl Layout {
     const LEAST: f32 = 190.0;
     /// The margins, of which the button at the end takes a little.
     const AROUND: f32 = 2.0 * MARGIN - 8.0;
-    /// Everything that is always there: the status and seven buttons.
-    const ALWAYS: f32 = Self::AROUND + STATUS + 7.0 * (BUTTON + GAP) + 2.0 * GAP;
+    /// What is always there apart from the status: seven buttons.
+    const ALWAYS: f32 = Self::AROUND + 7.0 * (BUTTON + GAP) + 2.0 * GAP;
     const FIND_ALL: f32 = 80.0 + GAP;
     const PENS: f32 = 17.0 + 5.0 * (PEN + PEN_GAP) + GAP;
 
-    fn for_width(width: f32) -> Self {
-        let rest = width - Self::ALWAYS;
+    fn for_width(width: f32, status: f32) -> Self {
+        let rest = width - Self::ALWAYS - status;
         if rest < Self::LEAST {
             return Self {
                 field: width - Self::AROUND - BUTTON - GAP,
+                status,
                 is_stacked: true,
                 shows_find_all: false,
                 shows_pens: false,
@@ -706,6 +729,7 @@ impl Layout {
         let shows_pens = rest - Self::PENS >= 250.0;
         let rest = rest - if shows_pens { Self::PENS } else { 0.0 };
         Self {
+            status,
             field: rest.min(Self::MOST).floor(),
             is_stacked: false,
             shows_find_all,
@@ -717,13 +741,14 @@ impl Layout {
 impl Render for FindBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
-        let (status, is_problem) = self.status(cx);
         let has_matches = !self.matches.is_empty();
         let has_scope = self
             .target
             .as_ref()
             .is_some_and(|target| target.read(cx).scope().is_some());
-        let layout = Layout::for_width(self.width);
+        let room = ui::text_width(USUAL, SIZE, window);
+        let layout = Layout::for_width(self.width, room + 2.0 * STATUS_MARGIN);
+        let (status, is_problem) = self.status(room, window, cx);
         let toggles = div()
             .flex()
             .flex_none()
@@ -828,10 +853,17 @@ impl Render for FindBar {
         let status = div()
             .id("find-status")
             .role(Role::Status)
-            .flex_initial()
-            .min_w(px(STATUS))
-            .px(px(4.0))
-            .truncate()
+            .flex_none()
+            .w(px(layout.status))
+            .px(px(STATUS_MARGIN))
+            .whitespace_nowrap()
+            .named(match &self.problem {
+                Some(problem) => problem.clone(),
+                None => status.clone().into(),
+            })
+            .when_some(self.problem.clone(), |this, problem| {
+                this.tooltip(ui::tooltip(problem, None))
+            })
             .text_color(if is_problem {
                 skin.on_removed
             } else {
@@ -895,7 +927,8 @@ impl Render for FindBar {
             vec![
                 row(GAP).child(find).child(close),
                 row(GAP)
-                    .child(status.ml(px(-4.0)).flex_1())
+                    .child(status.ml(px(-STATUS_MARGIN)))
+                    .child(div().flex_1())
                     .children(controls),
             ]
         } else {
@@ -939,7 +972,7 @@ impl Render for FindBar {
             .px(px(MARGIN))
             .border_b_1()
             .border_color(skin.line)
-            .text_size(px(13.0))
+            .text_size(px(SIZE))
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|_, Run(command): &Run, _, cx| {
                 if *command == Command::Cancel {
@@ -962,22 +995,27 @@ mod tests {
         let mut last = 0.0;
         for width in 340..1600 {
             let width = width as f32;
-            let layout = Layout::for_width(width);
+            let layout = Layout::for_width(width, 106.0);
             let (all, pens) = (layout.shows_find_all, layout.shows_pens);
             let used = match layout.is_stacked {
                 true => Layout::AROUND + BUTTON + GAP,
-                false => Layout::ALWAYS,
+                false => Layout::ALWAYS + layout.status,
             };
             let used = used
                 + layout.field
                 + if all { Layout::FIND_ALL } else { 0.0 }
                 + if pens { Layout::PENS } else { 0.0 };
             assert!(used <= width, "{width}: {layout:?}");
-            assert!(layout.field >= Layout::LEAST && layout.field <= 500.0);
+            assert!(layout.field >= Layout::LEAST);
+            assert!(layout.is_stacked || layout.field <= Layout::MOST);
             // The pens go before the other button does.
             assert!(all || !pens);
             last = layout.field;
         }
         assert_eq!(last, Layout::MOST);
+        // The second row, in the smallest window there can be.
+        let layout = Layout::for_width(404.0, 106.0);
+        let buttons = 6.0 * (BUTTON + GAP) + 2.0 * GAP;
+        assert!(layout.is_stacked && 2.0 * MARGIN + layout.status + buttons <= 404.0);
     }
 }

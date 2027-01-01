@@ -596,6 +596,40 @@ fn buttons_leave_the_keyboard_to_the_text(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_find_bar_says_what_it_found(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("prose.md");
+    bench.run(A::Find);
+    let status = |bench: &mut Bench, what: &str, says: &str| {
+        bench.keys("ctrl-a cmd-a");
+        bench.type_in(what);
+        bench.wait(500);
+        let found = bench.place_of(says, bench.window.into());
+        let all: Vec<String> = crate::ui::names::all();
+        assert!(
+            found.is_some(),
+            "looking for {what:?} does not say {says:?} but one of {all:?}"
+        );
+    };
+    status(&mut bench, "words", "1 of 2");
+    bench.keys("enter");
+    status(&mut bench, "qqq", "No matches");
+    status(&mut bench, "(", "No matches");
+    bench.press("Regular Expression");
+    // Taken as it is typed, in place of what was selected. Enter has moved on,
+    // and the search goes on from there.
+    status(&mut bench, "[a-c]", "4 of 5");
+    status(
+        &mut bench,
+        "[c-a]",
+        "Invalid character class range, the start must be <= the end",
+    );
+    // The text goes on being what it was.
+    bench.keys("escape");
+    assert_eq!(bench.text(), PROSE);
+}
+
+#[gpui::test]
 fn the_sidebar_by_keyboard(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     let folder = bench.files.path().to_owned();
@@ -657,7 +691,8 @@ fn a_comparison_goes_with_its_document(cx: &mut TestAppContext) {
 #[gpui::test(iterations = 10)]
 fn saving_does_not_undo_what_others_did(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
-    let path = bench.files.path().join("main.rs");
+    // Versions go by the real place of a file, and folders can be links.
+    let path = fs::canonicalize(bench.files.path().join("main.rs")).unwrap();
     let on_disk = || fs::read_to_string(&path).unwrap();
     bench.cx.update(|cx| {
         update_settings(cx, |settings| settings.check_for_changes = false);
@@ -1080,17 +1115,23 @@ fn check_restart(mut bench: Bench) {
     bench.decline();
     check_files(&mut bench);
     let comes_back = bench.cx.update(|cx| cx.settings().restore_windows);
-    let unsaved = |cx: &mut App| {
+    let unsaved = |cx: &mut App| -> Vec<(String, String)> {
         let all = cx.state().buffers.iter().filter_map(|it| it.upgrade());
         let all = all.filter(|buffer| buffer.read(cx).needs_saving());
-        all.map(|buffer| buffer.read(cx).document.text().to_string())
-            .collect()
+        all.map(|buffer| {
+            let buffer = buffer.read(cx);
+            (
+                buffer.name().to_string(),
+                buffer.document.text().to_string(),
+            )
+        })
+        .collect()
     };
-    let unsaved: Vec<String> = bench.cx.update(unsaved);
+    let unsaved = bench.cx.update(unsaved);
     let mut lost: Vec<_> = everything_open(&bench.cx).into_iter().flatten().collect();
     if !comes_back {
         // Then it is what is in no file yet, all in one window.
-        lost.retain(|(_, text)| unsaved.contains(text));
+        lost.retain(|page| unsaved.contains(page));
         lost.sort();
         lost.dedup();
     }

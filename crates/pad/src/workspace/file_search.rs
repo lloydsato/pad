@@ -63,7 +63,7 @@ impl FileSearch {
         cx: &mut Context<Self>,
     ) -> Self {
         let find = EditorView::field("Find", true, window, cx);
-        let replace = EditorView::field("Replace with", true, window, cx);
+        let replace = EditorView::field("Replace", true, window, cx);
         let files = EditorView::field("All files, or *.txt", true, window, cx);
         let subscriptions = [&find, &replace, &files]
             .map(|field| cx.observe(field, |_, _, cx| cx.notify()))

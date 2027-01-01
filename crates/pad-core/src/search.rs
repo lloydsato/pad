@@ -244,7 +244,8 @@ impl Finder {
     }
 }
 
-const TOO_SLOW: &str = "This pattern takes too long here. Try making it more specific";
+/// Said when a pattern would keep the search busy for ages.
+pub const TOO_SLOW: &str = "This pattern takes too long here. Try making it more specific";
 
 /// Where to look next. An empty match, such as `^` or `x*` gives, must not be
 /// found at the same place forever, nor right at the end of the match before.

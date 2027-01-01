@@ -306,6 +306,12 @@ impl EditorView {
         let settings = cx.settings();
         let mut options = settings.options();
         options.line_length = self.line_length(cx);
+        if self.is_field() {
+            // What is typed there is meant as it is, and only what is selected
+            // is copied or cut.
+            options.auto_close = false;
+            options.copy_whole_line = false;
+        }
         let pastes = matches!(
             command,
             Command::Paste | Command::PastePlain | Command::CopyAppend
