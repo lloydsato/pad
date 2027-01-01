@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collects the licences of everything that is built into Pad.
 
-    packaging/licenses.py aarch64-apple-darwin [more targets] > THIRD-PARTY-LICENSES.txt
+    packaging/licenses.py Licenses.txt aarch64-apple-darwin [more targets]
 
 Each text comes once, with the names of all libraries that it is for. Ends with
 an error if there is a library whose licence does not go with the GPL 3.
@@ -75,22 +75,31 @@ def is_fine(expression):
     return eval(" ".join(code), {"__builtins__": {}}, {"True": True, "False": False})
 
 
+def read(file):
+    content = file.read_bytes()
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        return content.decode("cp1252")
+
+
 def texts(package):
     folder = Path(package["manifest_path"]).parent
     files = [file for file in folder.iterdir() if A_LICENSE.match(file.name)]
     # Some keep them all in a folder.
     for inner in [file for file in files if file.is_dir()]:
         files += inner.iterdir()
-    texts = (file.read_text(errors="replace").strip() for file in sorted(files) if file.is_file())
+    texts = (read(file).strip() for file in sorted(files) if file.is_file())
     return [text for text in texts if len(text) > 40]
 
 
 def main():
-    packages = {}
-    for target in sys.argv[1:]:
-        packages.update(libraries(target))
-    if not packages:
+    if len(sys.argv) < 3:
         sys.exit(__doc__)
+    output, *targets = sys.argv[1:]
+    packages = {}
+    for target in targets:
+        packages.update(libraries(target))
     by_text, without, wrong = defaultdict(list), [], []
     for package in sorted(packages.values(), key=lambda it: (it["name"], it["version"])):
         name = f"{package['name']} {package['version']}"
@@ -107,7 +116,8 @@ def main():
         sys.exit("These licences do not go with the GPL 3:\n" + "\n".join(wrong))
 
     line = "=" * 80
-    say = lambda *parts: print(*parts, sep="\n")
+    lines = []
+    say = lambda *parts: lines.extend(parts)
     say(
         "Pad contains the work of many others. Thank you!",
         "",
@@ -119,7 +129,7 @@ def main():
         ("The font JetBrains Mono", ASSETS / "fonts" / "OFL.txt"),
         ("The icons of Lucide", ASSETS / "icons" / "LICENSE"),
     ):
-        say("", line, name, line, "", file.read_text().strip())
+        say("", line, name, line, "", read(file).strip())
     for entries in sorted(by_text.values(), key=lambda entries: (-len(entries), entries[0][0])):
         names = ", ".join(dict.fromkeys(name for name, _ in entries))
         say("", line, textwrap.fill(names, 80), line, "", entries[0][1])
@@ -137,7 +147,9 @@ def main():
             authors = [re.sub(r"\s*<[^>]*>", "", author) for author in package["authors"]]
             say(f"Copyright (c) {', '.join(authors) or 'the authors of ' + package['name']}")
             say(f"    {name}, {package['license']}, {package['repository']}")
-        say("", text) if text else None
+        if text:
+            say("", text)
+    Path(output).write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

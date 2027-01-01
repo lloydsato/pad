@@ -45,7 +45,7 @@ plutil -lint "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
 cp packaging/icon/pad.icns "$app/Contents/Resources/pad.icns"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
-python3 packaging/licenses.py "${targets[@]}" >"$app/Contents/Resources/Licenses.txt"
+python3 packaging/licenses.py "$app/Contents/Resources/Licenses.txt" "${targets[@]}"
 # Changing them would break the signature of the app.
 chmod 444 "$app/Contents/Resources/"*.txt
 

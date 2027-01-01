@@ -410,6 +410,7 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use pad_core::Selection;
 
     #[cfg(unix)]

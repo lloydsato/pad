@@ -286,30 +286,6 @@ mod mac {
         }
     }
 
-    #[cfg(test)]
-    mod tests {
-        use super::*;
-
-        #[test]
-        fn shortcuts_for_every_app() {
-            // On an American keyboard, as the machines for tests have it.
-            if typed_by(12, 0) != "q" || typed_by(18, SHIFT) != "!" {
-                return;
-            }
-            assert_eq!(key_of("ctrl-alt-n"), Some((45, CONTROL | OPTION)));
-            assert_eq!(key_of("cmd-shift-space"), Some((49, COMMAND | SHIFT)));
-            assert_eq!(key_of("ctrl-!"), Some((18, CONTROL | SHIFT)));
-            assert_eq!(key_of("f5"), Some((96, 0)));
-            assert_eq!(key_of("shift-f12"), Some((111, SHIFT)));
-            // Nobody could type any more.
-            assert_eq!(key_of("n"), None);
-            assert_eq!(key_of("shift-n"), None);
-            assert_eq!(key_of("cmd-k cmd-n"), None);
-            assert_eq!(key_of("cmd-ß"), None);
-            assert_eq!(key_of("f0"), None);
-        }
-    }
-
     // ----- the menu bar ------------------------------------------------------------
 
     fn menu_bar() -> Option<(
@@ -358,6 +334,30 @@ mod mac {
             (submenu.title().to_string() == "Help").then_some(submenu)
         });
         app.setHelpMenu(help.as_deref());
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn shortcuts_for_every_app() {
+            // On an American keyboard, as the machines for tests have it.
+            if typed_by(12, 0) != "q" || typed_by(18, SHIFT) != "!" {
+                return;
+            }
+            assert_eq!(key_of("ctrl-alt-n"), Some((45, CONTROL | OPTION)));
+            assert_eq!(key_of("cmd-shift-space"), Some((49, COMMAND | SHIFT)));
+            assert_eq!(key_of("ctrl-!"), Some((18, CONTROL | SHIFT)));
+            assert_eq!(key_of("f5"), Some((96, 0)));
+            assert_eq!(key_of("shift-f12"), Some((111, SHIFT)));
+            // Nobody could type any more.
+            assert_eq!(key_of("n"), None);
+            assert_eq!(key_of("shift-n"), None);
+            assert_eq!(key_of("cmd-k cmd-n"), None);
+            assert_eq!(key_of("cmd-ß"), None);
+            assert_eq!(key_of("f0"), None);
+        }
     }
 }
 

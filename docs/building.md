@@ -18,7 +18,7 @@ cargo run --release -p pad -- --foreground
 - **Linux**: a C compiler, and the headers of the window system. On Debian and Ubuntu:
 
   ```bash
-  sudo apt install build-essential clang cmake pkg-config libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+  sudo apt install build-essential clang cmake pkg-config libfontconfig-dev libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
   ```
 
   To run, it needs a driver for Vulkan, such as `mesa-vulkan-drivers`.

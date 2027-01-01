@@ -22,7 +22,7 @@ if (Test-Path $folder) { Remove-Item -Recurse $folder }
 New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item "$output\$target\release\pad.exe" $folder
 Copy-Item LICENSE "$folder\LICENSE.txt"
-python packaging\licenses.py $target | Out-File -Encoding utf8 "$folder\Licenses.txt"
+python packaging\licenses.py "$folder\Licenses.txt" $target
 Compress-Archive -Force -Path $folder -DestinationPath "dist\Pad-$version-windows-$Machine.zip"
 
 $places = "${env:ProgramFiles}\Inno Setup*", "${env:ProgramFiles(x86)}\Inno Setup*"
