@@ -8,9 +8,11 @@ mod find_bar;
 mod restore;
 mod results;
 mod sidebar;
+#[cfg(test)]
+mod tests;
 mod tree;
 
-use std::{ops::Range, path::PathBuf, time::Duration};
+use std::{ops::Range, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
     Anchor, App, AppContext, BorrowAppContext, Context, Entity, FocusHandle, Focusable, Pixels,
@@ -23,7 +25,7 @@ use pad_core::{
     settings::{Invisibles, LineNumbers, Wrap},
 };
 
-pub use files::{GoTo, open_windows, prepare_to_quit, quit, schedule_session_save};
+pub use files::{GoTo, open_windows, prepare_to_quit, schedule_session_save};
 pub use restore::{
     Wish, act_in_front, open_files, open_from_outside, open_new_window, open_text, restore,
 };
@@ -59,6 +61,7 @@ pub struct Tab {
     pub is_preview: bool,
     /// Keeps showing the end of a file that others write to.
     pub follows: bool,
+    _share: Option<Rc<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -105,6 +108,8 @@ pub struct Workspace {
     sidebar: Entity<Sidebar>,
     sidebar_open: bool,
     sidebar_width: f32,
+    /// How wide it is at the moment, if there is room for it.
+    sidebar_shown: Option<f32>,
     find: Entity<FindBar>,
     find_open: bool,
     results: Entity<Results>,
@@ -119,10 +124,10 @@ pub struct Workspace {
     /// What was closed last, newest at the end.
     closed: Vec<files::ClosedTab>,
     tab_scroll: ScrollHandle,
+    /// How much room there was for tabs when they were drawn last.
+    tab_room: f32,
     focus: FocusHandle,
     page_bounds: Option<gpui::Bounds<Pixels>>,
-    /// Where the window is on the screen.
-    pub place: gpui::Bounds<Pixels>,
     /// Nothing is in it yet because what was open last time is being read.
     is_loading: bool,
     /// How many files are being read right now.
@@ -170,6 +175,7 @@ impl Workspace {
             cx.subscribe_in(&find, window, Self::find_event),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
+                    remember_position(window, cx);
                     this.check_files(cx);
                 }
                 cx.notify();
@@ -177,11 +183,12 @@ impl Workspace {
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
             }),
-            cx.observe_window_bounds(window, |this, window, cx| {
-                this.place = window.bounds();
+            cx.observe_window_bounds(window, |_, window, cx| {
+                remember_position(window, cx);
                 schedule_session_save(cx);
             }),
         ];
+        remember_position(window, cx);
         Self {
             tabs: Vec::new(),
             next_tab: 1,
@@ -196,6 +203,7 @@ impl Workspace {
             sidebar,
             sidebar_open: true,
             sidebar_width: 248.0,
+            sidebar_shown: None,
             find,
             find_open: false,
             results,
@@ -209,9 +217,9 @@ impl Workspace {
             forward: Vec::new(),
             closed: Vec::new(),
             tab_scroll: ScrollHandle::new(),
+            tab_room: 0.0,
             focus: cx.focus_handle(),
             page_bounds: None,
-            place: window.bounds(),
             is_loading: true,
             opening: 0,
             is_looking: false,
@@ -275,13 +283,29 @@ impl Workspace {
                         BufferEvent::BackupFailed(message) => {
                             this.say(message.clone(), true, cx);
                         }
-                        BufferEvent::Changed | BufferEvent::Saved => {}
+                        BufferEvent::Changed | BufferEvent::Saved | BufferEvent::Closed => {}
                     }
                     this.update_title(window, cx);
                     schedule_session_save(cx);
                 }),
             ],
-            Content::Compare(view) => vec![cx.observe(view, |_, _, cx| cx.notify())],
+            Content::Compare(view) => {
+                let mut subscriptions = vec![cx.observe(view, |_, _, cx| cx.notify())];
+                for side in view.read(cx).sides().clone() {
+                    let buffer = side.read(cx).buffer.clone();
+                    subscriptions.push(cx.subscribe_in(
+                        &buffer,
+                        window,
+                        move |this, _, event, window, cx| {
+                            // There is nothing to compare any more.
+                            if matches!(event, BufferEvent::Closed) {
+                                this.remove_tab(id, window, cx);
+                            }
+                        },
+                    ));
+                }
+                subscriptions
+            }
         };
         let index = self
             .active_tab()
@@ -289,6 +313,10 @@ impl Workspace {
             .map_or(self.tabs.len(), |index| index + 1)
             // Pinned tabs stay together at the start.
             .max(self.tabs.iter().filter(|tab| tab.is_pinned).count());
+        let share = match &content {
+            Content::Page(buffer) => Some(buffer.read(cx).share()),
+            Content::Compare(_) => None,
+        };
         self.tabs.insert(
             index,
             Tab {
@@ -297,6 +325,7 @@ impl Workspace {
                 is_pinned: false,
                 is_preview: false,
                 follows: false,
+                _share: share,
                 _subscriptions: subscriptions,
             },
         );
@@ -386,13 +415,19 @@ impl Workspace {
         self.activate(id, window, cx);
     }
 
+    /// Scrolls the strip until the active tab can be seen.
+    fn reveal_tab(&self) {
+        let active = self.active_tab().map(|tab| tab.id);
+        if let Some(index) = self.tabs.iter().position(|tab| Some(tab.id) == active) {
+            self.tab_scroll.scroll_to_item(index);
+        }
+    }
+
     /// Shows a tab on the active side.
     pub fn activate(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.show_in_pane(self.active_pane, id, window, cx);
         self.focus_text(window, cx);
-        if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
-            self.tab_scroll.scroll_to_item(index);
-        }
+        self.reveal_tab();
         self.aim_find(cx);
         self.update_title(window, cx);
         schedule_session_save(cx);
@@ -505,7 +540,10 @@ impl Workspace {
         let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
             return;
         };
-        self.tabs.remove(index);
+        let removed = self.tabs.remove(index).buffer().cloned();
+        if let Some(buffer) = removed {
+            buffer.update(cx, Buffer::close_unless_shown);
+        }
         let neighbour = self
             .tabs
             .get(index)
@@ -931,14 +969,18 @@ impl Workspace {
             A::OtherSide => {
                 if self.panes.len() > 1 {
                     self.active_pane = 1 - self.active_pane;
+                    self.reveal_tab();
                     self.focus_text(window, cx);
                     self.update_title(window, cx);
                 }
             }
 
             A::ToggleSidebar => {
-                self.sidebar_open = !self.sidebar_open;
-                if !self.sidebar_open {
+                // It may be open without having room.
+                self.sidebar_open = self.room_for_sidebar(window).is_none();
+                if self.sidebar_open {
+                    self.make_room_for_sidebar(window);
+                } else {
                     self.focus_text(window, cx);
                 }
                 schedule_session_save(cx);
@@ -1186,6 +1228,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.sidebar_open = true;
+        self.make_room_for_sidebar(window);
         let text = self
             .active_view(cx)
             .and_then(|view| view.read(cx).selected_text(cx));
@@ -1298,6 +1341,13 @@ fn link_at_caret(view: &Entity<EditorView>, cx: &App) -> Option<String> {
         .iter()
         .any(|scheme| word.len() > scheme.len() && word.starts_with(scheme));
     is_link.then(|| word.to_owned())
+}
+
+/// Remembers where the window in front is, so that the next one can go beside
+/// it.
+fn remember_position(window: &Window, cx: &mut App) {
+    let place = window.bounds();
+    cx.update_global(|state: &mut State, _| state.place = Some(place));
 }
 
 /// Recently opened files and folders, for the menu.

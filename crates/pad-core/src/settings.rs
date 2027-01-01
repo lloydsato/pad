@@ -92,7 +92,7 @@ pub struct Settings {
     pub continue_lists: bool,
     pub copy_whole_line: bool,
     pub suggest_words: bool,
-    pub highlight_same_words: bool,
+    pub highlight_same_text: bool,
 
     /// Keeps a version of a file each time it is saved.
     pub keep_versions: bool,
@@ -179,7 +179,7 @@ impl Default for Settings {
             continue_lists: true,
             copy_whole_line: true,
             suggest_words: true,
-            highlight_same_words: true,
+            highlight_same_text: true,
             keep_versions: true,
             trim_trailing_blanks: false,
             final_newline: false,

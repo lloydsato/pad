@@ -146,7 +146,6 @@ impl EditorView {
                 for applied in list {
                     let changes = &applied.changes;
                     follow(&mut self.matches, changes);
-                    follow(&mut self.same_words, changes);
                     if let Some(scope) = &mut self.scope {
                         *scope = scope.mapped(changes);
                     }
@@ -166,7 +165,6 @@ impl EditorView {
             }
             None => {
                 self.matches = Arc::new([]);
-                self.same_words = Arc::new([]);
                 self.scope = None;
                 self.stops = None;
                 self.differences = None;

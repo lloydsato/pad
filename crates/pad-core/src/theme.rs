@@ -6,6 +6,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::{marks::PENS, syntax::Style};
 
+/// The contrast that the accessibility guidelines (WCAG 2.2, level AA) ask for
+/// between text and what is behind it.
+pub const READABLE: f32 = 4.5;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Color {
     pub red: u8,
@@ -37,10 +41,19 @@ impl Color {
         0.2126 * linear(self.red) + 0.7152 * linear(self.green) + 0.0722 * linear(self.blue)
     }
 
-    /// The contrast with another colour, from 1 to 21. Text needs 4.5.
+    /// The contrast with another colour, from 1 to 21.
     pub fn contrast(self, other: Self) -> f32 {
         let (a, b) = (self.luminance(), other.luminance());
         (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    /// This colour, moved towards `ink` as far as it takes to be read on a
+    /// background.
+    pub fn readable_on(self, background: Self, ink: Self) -> Self {
+        (0..10)
+            .map(|step| self.mixed(ink, step as f32 / 10.0))
+            .find(|color| color.contrast(background) >= READABLE)
+            .unwrap_or(ink)
     }
 
     /// This colour with some of another mixed in.
@@ -204,7 +217,11 @@ colors! {
     /// Ruled lines across the page.
     rule,
     current_line,
+    /// Behind selected text. Strong: colours that could not be read on it are
+    /// adjusted while they are selected.
     selection,
+    /// Behind the other places where the selected text is. Light.
+    same_text,
     hover,
     /// The inside of text fields.
     field,
@@ -426,32 +443,73 @@ mod tests {
             ];
             for (name, surface) in surfaces {
                 check(format!("ink on {name}"), c.ink, surface, 7.0);
-                check(format!("soft ink on {name}"), c.ink_soft, surface, 4.5);
-                check(format!("faint ink on {name}"), c.ink_faint, surface, 4.5);
-                check(format!("accent on {name}"), c.accent, surface, 4.5);
+                check(format!("soft ink on {name}"), c.ink_soft, surface, READABLE);
+                check(
+                    format!("faint ink on {name}"),
+                    c.ink_faint,
+                    surface,
+                    READABLE,
+                );
+                check(format!("accent on {name}"), c.accent, surface, READABLE);
             }
-            check("text on accent".into(), c.on_accent, c.accent, 4.5);
-            check("added".into(), c.on_added, c.added, 4.5);
-            check("removed".into(), c.on_removed, c.removed, 4.5);
+            check("text on accent".into(), c.on_accent, c.accent, READABLE);
+            check("ink on selection".into(), c.ink, c.selection, READABLE);
+            // Enough to see what is selected, and less for what is only the
+            // same.
+            check("selection".into(), c.selection, c.sheet, 1.6);
+            check("same text".into(), c.same_text, c.sheet, 1.15);
+            check(
+                "selection beside same text".into(),
+                c.selection,
+                c.same_text,
+                1.35,
+            );
+            check("added".into(), c.on_added, c.added, READABLE);
+            check("removed".into(), c.on_removed, c.removed, READABLE);
             check("unsaved bar".into(), c.unsaved, c.sheet, 2.3);
             check("saved bar".into(), c.saved, c.sheet, 3.0);
             for (index, pen) in c.pens.iter().enumerate() {
-                check(format!("pen {}", index + 1), c.on_pen, *pen, 4.5);
+                check(format!("pen {}", index + 1), c.on_pen, *pen, READABLE);
             }
             for &style in Style::ALL {
                 let color = theme.look(style).color.unwrap_or(c.ink);
                 for (name, surface) in [
                     ("sheet", c.sheet),
                     ("current line", c.current_line),
-                    ("selection", c.selection),
+                    ("same text", c.same_text),
                     ("added", c.added),
                     ("removed", c.removed),
                 ] {
-                    check(format!("{} on {name}", style.name()), color, surface, 4.5);
+                    check(
+                        format!("{} on {name}", style.name()),
+                        color,
+                        surface,
+                        READABLE,
+                    );
                 }
+                let selected = color.readable_on(c.selection, c.ink);
+                check(
+                    format!("selected {}", style.name()),
+                    selected,
+                    c.selection,
+                    READABLE,
+                );
             }
         }
         assert!(problems.is_empty(), "\n{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn colours_change_only_as_far_as_needed() {
+        let (white, black) = (Color::rgb(0xFFFFFF), Color::rgb(0));
+        let blue = Color::rgb(0x1F4FD8);
+        assert_eq!(blue.readable_on(white, black), blue);
+        let background = Color::rgb(0x8FCEFF);
+        let darker = blue.readable_on(background, black);
+        assert!(darker != blue && darker != black);
+        assert!(darker.contrast(background) >= READABLE);
+        // Still blue.
+        assert!(darker.blue > darker.red && darker.blue > darker.green);
     }
 
     #[test]

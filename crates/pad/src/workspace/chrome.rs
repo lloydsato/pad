@@ -3,8 +3,8 @@
 use gpui::{
     Anchor, App, AppContext, Bounds, Context, CursorStyle, Div, Entity, ExternalPaths, FontWeight,
     Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role,
-    SharedString, Stateful, Window, WindowControlArea, canvas, div, point, prelude::*, px,
-    relative,
+    ScrollHandle, SharedString, Stateful, Window, WindowControlArea, canvas, div, fill, point,
+    prelude::*, px, relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -26,8 +26,13 @@ const TAB: f32 = 36.0;
 /// Between the page and the edge of the window.
 const GAP: f32 = 8.0;
 const RADIUS: f32 = 10.0;
+/// The least width of the sidebar and of the page.
+const SIDEBAR: f32 = 180.0;
+const PAGE: f32 = 340.0;
 /// How far a tab curves out at its foot.
 const FOOT: f32 = 9.0;
+/// Where the strip of tabs fades out if there are more.
+const FADE: f32 = 16.0;
 const IS_MAC: bool = cfg!(target_os = "macos");
 
 /// A tab while it is being dragged.
@@ -69,11 +74,28 @@ impl Render for Edge {
 }
 
 impl Workspace {
+    /// How wide the sidebar can be now, if it is open at all. In a narrow window
+    /// it gives way to the page, until there is nothing left of it.
+    pub(super) fn room_for_sidebar(&self, window: &Window) -> Option<f32> {
+        let room = f32::from(frame::size(window).width) - PAGE - GAP;
+        let is_enough = self.sidebar_open && room >= SIDEBAR;
+        is_enough.then(|| self.sidebar_width.min(room))
+    }
+
+    /// Makes a window wider if it is too narrow for the sidebar.
+    pub(super) fn make_room_for_sidebar(&self, window: &mut Window) {
+        if self.sidebar_open && self.room_for_sidebar(window).is_none() {
+            let (outer, inner) = (window.viewport_size(), frame::size(window));
+            let width = px(SIDEBAR + PAGE + GAP) + outer.width - inner.width;
+            window.resize(gpui::size(width, outer.height));
+        }
+    }
+
     /// Whether the first tab is the active one and right above the corner of the
     /// page, so that both have to be drawn as one shape.
     fn first_tab_is_flush(&self) -> bool {
         let active = self.active_tab().map(|tab| tab.id);
-        self.sidebar_open
+        self.sidebar_shown.is_some()
             && self.tabs.first().is_some_and(|tab| Some(tab.id) == active)
             && self.tab_scroll.offset().x >= px(-0.5)
     }
@@ -88,12 +110,12 @@ impl Workspace {
             .items_center()
             .h(px(TAB))
             .pl(px(if has_lights { 78.0 } else { 14.0 }))
-            .when(self.sidebar_open, |this| {
-                this.w(px(self.sidebar_width))
-                    .justify_between()
-                    .pr(px(10.0))
+            .when_some(self.sidebar_shown, |this, width| {
+                this.w(px(width)).justify_between().pr(px(10.0))
             })
-            .when(!self.sidebar_open, |this| this.gap(px(4.0)).pr(px(4.0)))
+            .when(self.sidebar_shown.is_none(), |this| {
+                this.gap(px(4.0)).pr(px(4.0))
+            })
             .child(if IS_MAC {
                 div().into_any_element()
             } else {
@@ -176,18 +198,38 @@ impl Workspace {
         let active = self.active_tab().map(|tab| tab.id);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let is_active = Some(tab.id) == active;
-            let is_flush = index == 0 && self.sidebar_open;
-            self.tab_button(tab, is_active, is_flush, skin, cx)
-                .into_any_element()
+            let is_flush = index == 0 && self.sidebar_shown.is_some();
+            // Reaches over its neighbours, so that scrolling to a tab shows its
+            // feet as well, clear of where the strip fades out.
+            div()
+                .flex_none()
+                .px(px(FADE))
+                .mx(px(-FADE))
+                .child(self.tab_button(tab, is_active, is_flush, skin, cx))
         });
         let tabs: Vec<_> = tabs.collect();
+        // Painted once everything has its place, so that it is never outdated.
+        let (scroll, desk) = (self.tab_scroll.clone(), skin.desk);
+        let fades = canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| paint_fades(bounds, &scroll, desk, window),
+        );
+        let strip = |tabs: Stateful<Div>| {
+            div()
+                .relative()
+                .flex()
+                .flex_initial()
+                .min_w_0()
+                .child(tabs)
+                .child(fades.absolute().inset_0().size_full())
+        };
         div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_end()
             .h(px(TITLE_BAR))
-            .child(
+            .child(strip(
                 div()
                     .id("tabs")
                     .role(Role::TabList)
@@ -198,12 +240,12 @@ impl Workspace {
                     .gap(px(2.0))
                     .h(px(TITLE_BAR))
                     .items_end()
-                    .when(!self.sidebar_open, |this| this.pl(px(FOOT)))
+                    .when(self.sidebar_shown.is_none(), |this| this.pl(px(FOOT)))
                     .pr(px(FOOT))
                     .overflow_x_scroll()
                     .track_scroll(&self.tab_scroll)
                     .children(tabs),
-            )
+            ))
             .child(
                 div()
                     .flex()
@@ -413,8 +455,12 @@ impl Workspace {
 
     // ----- the page ----------------------------------------------------------------------
 
-    fn page(&self, cx: &mut Context<Self>) -> Div {
+    fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let skin = cx.skin();
+        let left = self.sidebar_shown.unwrap_or(GAP);
+        let size = frame::size(window);
+        let width = f32::from(size.width) - left - GAP;
+        self.find.update(cx, |find, _| find.width = width);
         let flush = self.first_tab_is_flush();
         let rounding = Rounding {
             top_left: if flush { 0.0 } else { RADIUS },
@@ -424,7 +470,7 @@ impl Workspace {
         let content = if self.tabs.is_empty() {
             self.welcome(&skin, cx).into_any_element()
         } else {
-            self.panes(cx).into_any_element()
+            self.panes(width, window, cx).into_any_element()
         };
         div()
             .relative()
@@ -449,19 +495,28 @@ impl Workspace {
             .when(self.find_open, |this| this.child(self.find.clone()))
             .child(div().flex().flex_1().min_h_0().w_full().child(content))
             .when(self.results_open, |this| {
-                this.child(self.results_panel(&skin, cx))
+                // Some of the text stays visible in a low window.
+                let most = f32::from(size.height) - TITLE_BAR - 28.0 - 140.0;
+                let height = self.results_height.min(most.max(96.0));
+                this.child(self.results_panel(height, &skin, cx))
             })
             .child(ui::corner_covers(rounding, skin.desk))
     }
 
-    fn panes(&self, cx: &mut Context<Self>) -> Div {
+    fn panes(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let skin = cx.skin();
         let is_split = self.panes.len() > 1;
-        let first = self.pane(0, cx);
+        let (left, right) = if is_split && !self.split_down {
+            let left = width * self.split;
+            (left, width - left)
+        } else {
+            (width, width)
+        };
+        let first = self.pane(0, left, window, cx);
         if !is_split {
             return first.size_full();
         }
-        let second = self.pane(1, cx);
+        let second = self.pane(1, right, window, cx);
         let share = relative(self.split);
         let (first, second) = if self.split_down {
             (
@@ -557,7 +612,7 @@ impl Workspace {
                 let width = f32::from(position.x - frame::inset(window).x);
                 // Dragging it almost shut closes it.
                 self.sidebar_open = width > 110.0;
-                self.sidebar_width = width.clamp(180.0, 520.0);
+                self.sidebar_width = width.clamp(SIDEBAR, 520.0);
             }
             Edge::Split => {
                 if let Some(page) = self.page_bounds {
@@ -581,7 +636,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn pane(&self, index: usize, cx: &mut Context<Self>) -> Div {
+    fn pane(&self, index: usize, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
         let pane = &self.panes[index];
         let base = div().flex().flex_col().min_w_0().overflow_hidden();
         let Some(tab) = pane.tab.and_then(|id| self.tab(id)) else {
@@ -595,7 +650,7 @@ impl Workspace {
                 };
                 let skin = cx.skin();
                 base.when(!self.find_open, |this| {
-                    this.child(self.breadcrumbs(buffer, &view, &skin, cx))
+                    this.child(self.breadcrumbs(buffer, &view, width, &skin, window, cx))
                 })
                 .children(self.notice(buffer, &skin, cx))
                 .child(div().flex_1().min_h_0().w_full().child(view.clone()))
@@ -615,10 +670,15 @@ impl Workspace {
         &self,
         buffer: &Entity<Buffer>,
         view: &Entity<EditorView>,
+        width: f32,
         skin: &Skin,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let (parts, symbols) = {
+        const SPACE: f32 = 5.0;
+        const SIGN: f32 = 11.0;
+        const MARGIN: f32 = 18.0;
+        let (mut folders, name, symbols) = {
             let buffer = buffer.read(cx);
             let mut parts: Vec<String> = match &buffer.path {
                 Some(path) => self
@@ -635,51 +695,54 @@ impl Workspace {
                     }),
                 None => vec!["Notes".to_owned(), buffer.name().to_string()],
             };
-            // The last few say the most.
-            if parts.len() > 5 {
-                let rest = parts.split_off(parts.len() - 4);
-                parts = vec!["…".to_owned()];
-                parts.extend(rest);
-            }
+            let name = parts.pop().unwrap_or_default();
             let text = buffer.document.text();
             let line = text.line_of(view.read(cx).selections().primary().head.min(text.len()));
-            (parts, enclosing_symbols(&buffer.symbols, line))
+            (parts, name, enclosing_symbols(&buffer.symbols, line))
         };
-        let last = parts.len() - 1;
+        // Folders give way first, from the left. What is left after that gets
+        // shorter, the name of the file last of all.
+        let space = |text: &str| ui::text_width(text, 12.0, window) + SIGN + 2.0 * SPACE;
+        let fixed: f32 = symbols.iter().map(|name| space(name)).sum();
+        let widths: Vec<f32> = folders.iter().map(|name| space(name)).collect();
+        let room = width - 2.0 * MARGIN - fixed - space(&name);
+        let dropped = folders_to_drop(&widths, space("…"), room);
+        if dropped > 0 {
+            folders.splice(..dropped, ["…".to_owned()]);
+        }
         let separator = || {
             div()
                 .flex_none()
                 .text_color(skin.ink_faint)
-                .child(Icon::ChevronRight.sized(11.0))
+                .child(Icon::ChevronRight.sized(SIGN))
         };
         let mut items = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap(px(5.0))
+            .gap(px(SPACE))
             .overflow_hidden();
-        for (index, part) in parts.into_iter().enumerate() {
-            if index > 0 {
-                items = items.child(separator());
-            }
-            let is_name = index == last;
-            items = items.child(
-                div()
-                    .id(("crumb", index))
-                    .flex_none()
-                    .when(is_name && symbols.is_empty(), |this| {
-                        this.text_color(skin.ink)
-                    })
-                    .child(part),
-            );
+        for folder in folders {
+            items = items
+                .child(div().flex_none().child(folder))
+                .child(separator());
         }
+        items = items.child(
+            div()
+                .min_w_0()
+                .truncate()
+                .when(symbols.is_empty(), |this| this.text_color(skin.ink))
+                .child(name),
+        );
         for (index, name) in symbols.iter().enumerate() {
             let is_last = index + 1 == symbols.len();
             items = items.child(separator()).child(
                 div()
                     .id(("symbol", index))
-                    .flex_none()
+                    .min_w_0()
+                    .flex_shrink(1000.0)
+                    .truncate()
                     .when(is_last, |this| this.text_color(skin.ink))
                     .hover(|style| style.text_color(skin.accent))
                     .on_click(|_, window, cx| {
@@ -694,7 +757,7 @@ impl Workspace {
             .items_center()
             .w_full()
             .h(px(30.0))
-            .px(px(18.0))
+            .px(px(MARGIN))
             .border_b_1()
             .border_color(skin.line)
             .text_size(px(12.0))
@@ -800,13 +863,13 @@ impl Workspace {
         None
     }
 
-    fn results_panel(&self, skin: &Skin, cx: &mut Context<Self>) -> Div {
+    fn results_panel(&self, height: f32, skin: &Skin, cx: &mut Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
             .flex_none()
             .w_full()
-            .h(px(self.results_height))
+            .h(px(height))
             .child(self.divider(Edge::Results, false, skin, cx))
             .child(
                 div()
@@ -1146,6 +1209,20 @@ fn selection_summary(selections: &pad_core::Selections, text: &pad_core::Text) -
     parts
 }
 
+/// How many folders to leave out at the start of a path so that the rest and a
+/// sign in their place fit.
+fn folders_to_drop(widths: &[f32], sign: f32, room: f32) -> usize {
+    // The last few say the most, however much room there is.
+    let most = if widths.len() > 4 { 3 } else { widths.len() };
+    let fits = |dropped: &usize| {
+        let sign = if *dropped > 0 { sign } else { 0.0 };
+        sign + widths[*dropped..].iter().sum::<f32>() <= room
+    };
+    (widths.len() - most..widths.len())
+        .find(fits)
+        .unwrap_or(widths.len())
+}
+
 fn parts_of(path: &std::path::Path) -> impl Iterator<Item = String> + '_ {
     path.components()
         .filter(|part| !matches!(part, std::path::Component::RootDir))
@@ -1172,6 +1249,25 @@ fn enclosing_symbols(symbols: &[pad_core::syntax::Symbol], line: usize) -> Vec<S
 
 /// The shape of the active tab: round at the top, and curving out at the foot
 /// so that it grows out of the page.
+/// Lets the strip of tabs fade out on the sides where there are more.
+fn paint_fades(strip: Bounds<Pixels>, scroll: &ScrollHandle, desk: Hsla, window: &mut Window) {
+    let scrolled = -scroll.offset().x;
+    // The foot of a tab at the edge stays as it is.
+    let size = gpui::size(px(FADE), strip.size.height - px(5.0));
+    let mut fade = |left: Pixels, from: Hsla, to: Hsla| {
+        let stop = gpui::linear_color_stop;
+        let gradient = gpui::linear_gradient(90.0, stop(from, 0.0), stop(to, 1.0));
+        window.paint_quad(fill(Bounds::new(point(left, strip.top()), size), gradient));
+    };
+    let clear = desk.opacity(0.0);
+    if scrolled > px(1.0) {
+        fade(strip.left(), desk, clear);
+    }
+    if scrolled < scroll.max_offset().x - px(1.0) {
+        fade(strip.right() - px(FADE), clear, desk);
+    }
+}
+
 fn paint_tab(bounds: Bounds<Pixels>, left_foot: bool, color: Hsla, window: &mut Window) {
     let (radius, foot) = (px(RADIUS), px(FOOT));
     // Curves that look like quarter circles.
@@ -1254,6 +1350,12 @@ fn window_buttons(window: &Window, cx: &App) -> Div {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
+        self.sidebar_shown = self.room_for_sidebar(window);
+        let room = f32::from(frame::size(window).width) - self.sidebar_shown.unwrap_or(0.0);
+        if room != self.tab_room {
+            self.tab_room = room;
+            self.reveal_tab();
+        }
         let root = div()
             .id("window")
             .key_context("Workspace")
@@ -1270,7 +1372,7 @@ impl Render for Workspace {
             .size_full()
             .bg(skin.desk)
             .text_color(skin.ink)
-            .font_family(".SystemUIFont")
+            .font_family(ui::FONT)
             .text_size(px(13.0))
             .child(self.title_bar(window, cx))
             .child(
@@ -1279,13 +1381,13 @@ impl Render for Workspace {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .when(self.sidebar_open, |this| {
+                    .when_some(self.sidebar_shown, |this, width| {
                         this.child(
                             div()
                                 .flex()
                                 .flex_none()
                                 .h_full()
-                                .w(px(self.sidebar_width - 1.0))
+                                .w(px(width - 1.0))
                                 .child(self.sidebar.clone()),
                         )
                         .child(self.divider(
@@ -1295,15 +1397,34 @@ impl Render for Workspace {
                             cx,
                         ))
                     })
-                    .when(!self.sidebar_open, |this| {
+                    .when(self.sidebar_shown.is_none(), |this| {
                         this.child(div().flex_none().w(px(GAP)).h_full())
                     })
-                    .child(self.page(cx))
+                    .child(self.page(window, cx))
                     .child(div().flex_none().w(px(GAP)).h_full()),
             )
             .child(self.status_bar(&skin, cx))
             .children(self.palette.as_ref().map(|(palette, _)| palette.clone()))
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()));
         frame::framed(root, window, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_make_room_for_what_matters_more() {
+        let widths = [50.0, 60.0, 70.0];
+        assert_eq!(folders_to_drop(&widths, 20.0, 180.0), 0);
+        assert_eq!(folders_to_drop(&widths, 20.0, 179.0), 1);
+        assert_eq!(folders_to_drop(&widths, 20.0, 149.0), 2);
+        assert_eq!(folders_to_drop(&widths, 20.0, 89.0), 3);
+        assert_eq!(folders_to_drop(&widths, 20.0, -10.0), 3);
+        assert_eq!(folders_to_drop(&[], 20.0, 100.0), 0);
+        // Long paths are cut in any case.
+        assert_eq!(folders_to_drop(&[1.0; 4], 20.0, 1000.0), 0);
+        assert_eq!(folders_to_drop(&[1.0; 9], 20.0, 1000.0), 6);
     }
 }

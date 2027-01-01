@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, BoxShadow, Context, Div, ElementId, Entity, Hsla,
-    IntoElement, KeyDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window,
-    canvas, div, point, prelude::*, px,
+    IntoElement, KeyDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, TextRun,
+    Window, canvas, div, font, point, prelude::*, px,
 };
 
 use crate::{
@@ -15,6 +15,27 @@ use crate::{
     skin::{ActiveSkin, Skin},
     state::AppState,
 };
+
+/// The font of the system, for everything but the text itself.
+pub const FONT: &str = ".SystemUIFont";
+
+/// How wide a line of [`FONT`] is.
+pub fn text_width(text: &str, size: f32, window: &Window) -> f32 {
+    // The name of a file can have a line break in it.
+    let text = SharedString::from(text.replace(['\n', '\r'], " "));
+    let run = TextRun {
+        len: text.len(),
+        font: font(FONT),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    let line = window
+        .text_system()
+        .shape_line(text, px(size), &[run], None);
+    f32::from(line.width()).ceil()
+}
 
 // ----- shortcuts ---------------------------------------------------------------
 

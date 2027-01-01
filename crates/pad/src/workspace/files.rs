@@ -662,7 +662,7 @@ impl Workspace {
             self.remove_tab(id, window, cx);
             return;
         };
-        let is_elsewhere = is_shown_elsewhere(&buffer, cx.entity_id(), cx);
+        let is_elsewhere = buffer.read(cx).is_shown_twice();
         let needs_saving = buffer.read(cx).needs_saving();
         if !needs_saving || is_elsewhere || !cx.settings().confirm_close {
             self.forget_tab(id, window, cx);
@@ -707,9 +707,8 @@ impl Workspace {
     }
 
     /// Closes a tab for good, but remembers it in case that was a mistake.
-    fn forget_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn forget_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(buffer) = self.tab(id).and_then(|tab| tab.buffer()) {
-            let is_elsewhere = is_shown_elsewhere(buffer, cx.entity_id(), cx);
             let state = buffer.read(cx);
             let closed = match &state.path {
                 Some(path) => Some(ClosedTab::File(path.clone())),
@@ -719,10 +718,6 @@ impl Workspace {
                     text: state.document.text().clone(),
                 }),
             };
-            if !is_elsewhere {
-                let buffer = buffer.clone();
-                buffer.update(cx, |buffer, cx| buffer.discard_backup(cx));
-            }
             self.closed.extend(closed);
             if self.closed.len() > 30 {
                 self.closed.remove(0);
@@ -748,9 +743,7 @@ impl Workspace {
             .iter()
             .filter(|tab| ids.contains(&tab.id))
             .filter_map(|tab| tab.buffer().cloned())
-            .filter(|buffer| {
-                buffer.read(cx).needs_saving() && !is_shown_elsewhere(buffer, cx.entity_id(), cx)
-            })
+            .filter(|buffer| buffer.read(cx).needs_saving() && !buffer.read(cx).is_shown_twice())
             .collect();
         if unsaved.is_empty() || !cx.settings().confirm_close {
             for id in ids {
@@ -817,15 +810,18 @@ impl Workspace {
         }
         let needs_asking = self.tabs.iter().any(|tab| {
             tab.buffer().is_some_and(|buffer| {
-                buffer.read(cx).needs_saving() && !is_shown_elsewhere(buffer, cx.entity_id(), cx)
+                buffer.read(cx).needs_saving() && !buffer.read(cx).is_shown_twice()
             })
         });
-        if !needs_asking || !cx.settings().confirm_close {
-            return true;
+        if needs_asking && cx.settings().confirm_close {
+            self.close_tabs(|_| true, window, cx);
+            self.closes_when_empty(window, cx);
+            return false;
         }
-        self.close_tabs(|_| true, window, cx);
-        self.closes_when_empty(window, cx);
-        false
+        while let Some(tab) = self.tabs.last() {
+            self.forget_tab(tab.id, window, cx);
+        }
+        true
     }
 
     fn closes_when_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -996,8 +992,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let language = buffer.read(cx).document.language().clone();
-        let old = Buffer::of_text(old, language, title, cx);
-        old.update(cx, |old, _| old.document.read_only = true);
+        let old = Buffer::copy(old, language, title, cx);
         self.compare(old, buffer, window, cx);
     }
 
@@ -1126,13 +1121,19 @@ impl Workspace {
             let loaded = cx
                 .background_spawn(async move { storage::load(&reading, None) })
                 .await;
-            let _ = this.update_in(cx, |this, window, cx| match loaded {
-                Ok(loaded) => {
-                    let other = open_buffer(&path, cx)
-                        .unwrap_or_else(|| Buffer::loaded(path.clone(), loaded, cx));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(other) = open_buffer(&path, cx) {
                     this.compare(other, buffer, window, cx);
+                    return;
                 }
-                Err(error) => this.say(storage::explain(&error), true, cx),
+                match loaded {
+                    Ok(loaded) => {
+                        let name = path.file_name().unwrap_or(path.as_os_str());
+                        let name = name.to_string_lossy();
+                        this.compare_text(loaded.text, &name, buffer, window, cx);
+                    }
+                    Err(error) => this.say(storage::explain(&error), true, cx),
+                }
             });
         })
         .detach();
@@ -1412,10 +1413,13 @@ async fn ask_about_encoding(
     }
 }
 
-/// Every document there is, in all windows.
+/// Every document that is open, in all windows.
 fn all_buffers(cx: &App) -> Vec<Entity<Buffer>> {
     let buffers = cx.state().buffers.iter();
-    buffers.filter_map(|buffer| buffer.upgrade()).collect()
+    buffers
+        .filter_map(|buffer| buffer.upgrade())
+        .filter(|buffer| !buffer.read(cx).is_closed())
+        .collect()
 }
 
 /// The document for a file, if it is open anywhere.
@@ -1423,20 +1427,6 @@ pub fn open_buffer(path: &Path, cx: &App) -> Option<Entity<Buffer>> {
     all_buffers(cx)
         .into_iter()
         .find(|buffer| buffer.read(cx).path.as_deref() == Some(path))
-}
-
-/// Whether another window shows a document as well.
-fn is_shown_elsewhere(buffer: &Entity<Buffer>, here: gpui::EntityId, cx: &App) -> bool {
-    open_windows(cx).iter().any(|window| {
-        window.entity(cx).is_ok_and(|other| {
-            other.entity_id() != here
-                && other
-                    .read(cx)
-                    .tabs
-                    .iter()
-                    .any(|tab| tab.buffer() == Some(buffer))
-        })
-    })
 }
 
 pub fn open_windows(cx: &App) -> Vec<WindowHandle<Workspace>> {
@@ -1531,12 +1521,9 @@ fn save_session(known: Option<(WindowId, WindowState)>, at_once: bool, cx: &mut 
     }
 }
 
-/// Saves everything that is needed to carry on next time, then leaves.
-pub fn quit(cx: &mut App) {
-    prepare_to_quit(cx);
-    cx.quit();
-}
-
+/// Saves everything that is needed to carry on next time. To be called when
+/// the app ends and not before: a window that is busy with a click or a
+/// shortcut cannot say what is open in it.
 pub fn prepare_to_quit(cx: &mut App) {
     for buffer in all_buffers(cx) {
         buffer.update(cx, |buffer, cx| buffer.back_up_now(cx));

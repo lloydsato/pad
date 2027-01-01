@@ -7,6 +7,7 @@ mod input;
 mod map;
 mod mouse;
 mod region;
+mod same_text;
 
 use std::{
     ops::Range,
@@ -108,9 +109,8 @@ pub struct EditorView {
     filter: Option<Arc<[Range<usize>]>>,
     /// Matches of the current search, sorted.
     matches: Arc<[Range<usize>]>,
-    /// Other places with the word that is selected.
-    same_words: Arc<[Range<usize>]>,
-    same_words_task: Option<Task<()>>,
+    /// What to look for to show where else the selected text is.
+    same_text: Option<same_text::SameText>,
     /// Brackets around the caret.
     brackets: Option<[usize; 2]>,
     /// The revision of the text that everything above was made for.
@@ -193,8 +193,7 @@ impl EditorView {
             wrap: None,
             filter: None,
             matches: Arc::new([]),
-            same_words: Arc::new([]),
-            same_words_task: None,
+            same_text: None,
             brackets: None,
             seen,
             scope: None,
@@ -374,7 +373,6 @@ impl EditorView {
             self.check_stops();
             window.notify_text_selection_changed(&self.focus);
             self.wake_caret(window, cx);
-            self.find_same_words(cx);
             self.find_brackets(cx);
             cx.emit(ViewEvent::Selected);
         }
@@ -626,63 +624,6 @@ impl EditorView {
     pub fn set_matches(&mut self, matches: Arc<[Range<usize>]>, cx: &mut Context<Self>) {
         self.matches = matches;
         cx.notify();
-    }
-
-    /// Highlights the other places where the selected word is.
-    fn find_same_words(&mut self, cx: &mut Context<Self>) {
-        if self.is_field() {
-            return;
-        }
-        let word = self
-            .selected_text(cx)
-            .filter(|_| self.selections().is_single() && cx.settings().highlight_same_words)
-            .filter(|word| {
-                let selection = self.selections().primary();
-                let text = self.buffer.read(cx).document.text();
-                let is_word = |c: char| c.is_alphanumeric() || c == '_';
-                word.chars().all(is_word)
-                    && word.chars().count() > 1
-                    && !text.char_before(selection.start()).is_some_and(is_word)
-                    && !text.char_at(selection.end()).is_some_and(is_word)
-            });
-        let Some(word) = word else {
-            self.same_words_task = None;
-            if !self.same_words.is_empty() {
-                self.same_words = Arc::new([]);
-            }
-            return;
-        };
-        let text = self.text(cx);
-        let revision = self.buffer.read(cx).document.revision();
-        let work = cx.background_spawn(async move {
-            let mut query = pad_core::search::Query::text(&word);
-            query.match_case = true;
-            query.whole_word = true;
-            let finder = pad_core::search::Finder::new(&query).ok()?;
-            let content = text.to_string();
-            finder
-                .find_all(&content, 0..content.len(), 50_000, &|| false)
-                .ok()
-        });
-        self.same_words_task = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(80))
-                .await;
-            let found = work.await;
-            let _ = this.update(cx, |this, cx| {
-                if this.buffer.read(cx).document.revision() != revision {
-                    return;
-                }
-                let found = found.map(|found| found.matches).unwrap_or_default();
-                // The selected one itself is no news.
-                this.same_words = if found.len() > 1 {
-                    found.into()
-                } else {
-                    Arc::new([])
-                };
-                cx.notify();
-            });
-        }));
     }
 
     fn find_brackets(&mut self, cx: &mut Context<Self>) {

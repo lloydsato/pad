@@ -245,7 +245,7 @@ fn path_of(url: &str) -> Option<PathBuf> {
 fn act(Do(command): &Do, cx: &mut App) {
     use AppCommand as A;
     match command {
-        A::Quit => workspace::quit(cx),
+        A::Quit => cx.quit(),
         A::NewWindow => workspace::open_new_window(Vec::new(), cx),
         A::Settings => preferences::open(preferences::Section::General, cx),
         A::Shortcuts => preferences::open(preferences::Section::Shortcuts, cx),

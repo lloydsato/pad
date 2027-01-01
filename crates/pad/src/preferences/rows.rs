@@ -593,10 +593,10 @@ impl Preferences {
             )
             .words("autocomplete completion"),
             switch(
-                "Highlight the same words",
-                "Marks the other places where the selected word appears",
-                |s| s.highlight_same_words,
-                |s, on| s.highlight_same_words = on,
+                "Highlight the same text",
+                "Marks the other places where the selected text appears",
+                |s| s.highlight_same_text,
+                |s, on| s.highlight_same_text = on,
                 cx,
             )
             .words("occurrences"),

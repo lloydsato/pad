@@ -42,7 +42,7 @@ pub enum Section {
 }
 
 impl Section {
-    const ALL: [Self; 9] = [
+    pub const ALL: [Self; 9] = [
         Self::General,
         Self::Appearance,
         Self::Editor,
@@ -669,7 +669,7 @@ impl Render for Preferences {
             .flex()
             .bg(skin.desk)
             .text_color(skin.ink)
-            .font_family(".SystemUIFont")
+            .font_family(ui::FONT)
             .text_size(px(13.5))
             .child(
                 div()

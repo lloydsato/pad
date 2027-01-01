@@ -522,6 +522,15 @@ impl FindBar {
         cx.emit(FindEvent::FocusText);
     }
 
+    /// Shows every match in the panel below.
+    fn list(&mut self, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        self.keep_search(cx);
+        if !query.find.is_empty() {
+            cx.emit(FindEvent::List(query));
+        }
+    }
+
     fn open_menu(&mut self, event: &ClickEvent, cx: &mut Context<Self>) {
         let this = cx.entity();
         let line = |title: &str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
@@ -574,6 +583,7 @@ impl FindBar {
             })
         });
         let lines = vec![
+            line("List All Matches", |this, _, cx| this.list(cx)),
             line("Select All Matches", Self::select_all),
             line("Bookmark Matching Lines", |this, window, cx| {
                 let query = this.query(cx);
@@ -651,6 +661,59 @@ impl FindBar {
     }
 }
 
+const MARGIN: f32 = 18.0;
+const GAP: f32 = 6.0;
+const BUTTON: f32 = 30.0;
+/// The least room for how many matches there are.
+const STATUS: f32 = 76.0;
+const PEN: f32 = 22.0;
+const PEN_GAP: f32 = 7.0;
+
+/// What there is room for. The fields are as wide as possible, and do not
+/// depend on what the bar has to say at the moment, so that nothing jumps about
+/// while typing.
+#[derive(Debug, PartialEq)]
+struct Layout {
+    field: f32,
+    /// The field is above everything else, for lack of room beside it.
+    is_stacked: bool,
+    shows_find_all: bool,
+    shows_pens: bool,
+}
+
+impl Layout {
+    const MOST: f32 = 430.0;
+    const LEAST: f32 = 190.0;
+    /// The margins, of which the button at the end takes a little.
+    const AROUND: f32 = 2.0 * MARGIN - 8.0;
+    /// Everything that is always there: the status and seven buttons.
+    const ALWAYS: f32 = Self::AROUND + STATUS + 7.0 * (BUTTON + GAP) + 2.0 * GAP;
+    const FIND_ALL: f32 = 80.0 + GAP;
+    const PENS: f32 = 17.0 + 5.0 * (PEN + PEN_GAP) + GAP;
+
+    fn for_width(width: f32) -> Self {
+        let rest = width - Self::ALWAYS;
+        if rest < Self::LEAST {
+            return Self {
+                field: width - Self::AROUND - BUTTON - GAP,
+                is_stacked: true,
+                shows_find_all: false,
+                shows_pens: false,
+            };
+        }
+        let shows_find_all = rest - Self::FIND_ALL >= Self::LEAST;
+        let rest = rest - if shows_find_all { Self::FIND_ALL } else { 0.0 };
+        let shows_pens = rest - Self::PENS >= 250.0;
+        let rest = rest - if shows_pens { Self::PENS } else { 0.0 };
+        Self {
+            field: rest.min(Self::MOST).floor(),
+            is_stacked: false,
+            shows_find_all,
+            shows_pens,
+        }
+    }
+}
+
 impl Render for FindBar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
@@ -660,8 +723,7 @@ impl Render for FindBar {
             .target
             .as_ref()
             .is_some_and(|target| target.read(cx).scope().is_some());
-        let shows_pens = self.width >= 800.0;
-        let shows_find_all = self.width >= 620.0;
+        let layout = Layout::for_width(self.width);
         let toggles = div()
             .flex()
             .flex_none()
@@ -709,25 +771,24 @@ impl Render for FindBar {
             let icon = div().text_color(skin.ink_faint).child(icon.sized(15.0));
             let before = Some(icon.into_any_element());
             ui::field_box(view, label, before, after, window, cx)
-                .flex_1()
-                .min_w(px(170.0))
-                .max_w(px(430.0))
+                .flex_none()
+                .w(px(layout.field))
         };
         let icon = |id: &'static str, icon: Icon, label: &'static str, is_on: bool| {
-            ui::icon_button(id, icon, label, 34.0, is_on, cx)
-                .rounded(px(9.0))
+            ui::icon_button(id, icon, label, BUTTON, is_on, cx)
+                .rounded(px(8.0))
                 .when(is_on, |this| this.bg(skin.hover).text_color(skin.accent))
         };
         let pens = div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(9.0))
+            .gap(px(PEN_GAP))
             .child(
                 div()
                     .text_color(skin.ink_soft)
-                    .mr(px(-1.0))
-                    .child(Icon::Highlighter.sized(17.0)),
+                    .mr(px(1.0))
+                    .child(Icon::Highlighter.sized(16.0)),
             )
             .children(PEN_NAMES.iter().enumerate().map(|(pen, name)| {
                 let is_on = self.marked == Some(pen as u8);
@@ -739,8 +800,8 @@ impl Render for FindBar {
                     .aria_label(label.clone())
                     .aria_toggled(is_on.into())
                     .tab_index(0)
-                    .size(px(24.0))
-                    .rounded(px(12.0))
+                    .size(px(PEN))
+                    .rounded(px(PEN / 2.0))
                     .bg(skin.pens[pen])
                     .border_1()
                     .border_color(skin.ink.opacity(0.18))
@@ -769,99 +830,95 @@ impl Render for FindBar {
                         this.mark(pen as u8, window, cx);
                     }))
             }));
-        let first = div()
-            .flex()
-            .w_full()
-            .items_center()
-            .gap(px(6.0))
-            .child(field(
-                &self.find,
-                "Find",
-                Icon::Search,
-                Some(toggles.into_any_element()),
-            ))
-            .child(
-                div()
-                    .id("find-status")
-                    .role(Role::Status)
-                    .flex_none()
-                    .min_w(px(82.0))
-                    .max_w(px(240.0))
-                    .px(px(4.0))
-                    .truncate()
-                    .text_color(if is_problem {
-                        skin.on_removed
-                    } else {
-                        skin.ink_soft
-                    })
-                    .child(status),
-            )
-            .child(
-                icon("find-up", Icon::ArrowUp, "Previous Match", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))),
-            )
-            .child(
-                icon("find-down", Icon::ArrowDown, "Next Match", false)
-                    .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))),
-            )
-            .when(shows_find_all, |this| {
-                this.child(
-                    ui::button("find-all", "Find All", false, cx).on_click(cx.listener(
-                        |this, _, _, cx| {
-                            let query = this.query(cx);
-                            this.keep_search(cx);
-                            if !query.find.is_empty() {
-                                cx.emit(FindEvent::List(query));
-                            }
-                        },
-                    )),
-                )
+        let status = div()
+            .id("find-status")
+            .role(Role::Status)
+            .flex_initial()
+            .min_w(px(STATUS))
+            .px(px(4.0))
+            .truncate()
+            .text_color(if is_problem {
+                skin.on_removed
+            } else {
+                skin.ink_soft
             })
-            .child(
-                icon(
-                    "find-filter",
-                    Icon::Filter,
-                    "Show Only Matching Lines",
-                    self.filters,
-                )
-                .aria_toggled(self.filters.into())
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
+            .child(status);
+        let controls = vec![
+            icon("find-up", Icon::ArrowUp, "Previous Match", false)
+                .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx)))
+                .into_any_element(),
+            icon("find-down", Icon::ArrowDown, "Next Match", false)
+                .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx)))
+                .into_any_element(),
+            if layout.shows_find_all {
+                ui::button("find-all", "Find All", false, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.list(cx)))
+                    .into_any_element()
+            } else {
+                gpui::Empty.into_any_element()
+            },
+            icon(
+                "find-filter",
+                Icon::Filter,
+                "Show Only Matching Lines",
+                self.filters,
             )
-            .child(
-                icon(
-                    "find-scope",
-                    Icon::Selection,
-                    "Only in the Selection",
-                    has_scope,
-                )
-                .aria_toggled(has_scope.into())
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_scope(cx))),
+            .aria_toggled(self.filters.into())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx)))
+            .into_any_element(),
+            icon(
+                "find-scope",
+                Icon::Selection,
+                "Only in the Selection",
+                has_scope,
             )
+            .aria_toggled(has_scope.into())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_scope(cx)))
+            .into_any_element(),
+            icon("find-replace", Icon::Replace, "Replace", self.shows_replace)
+                .aria_toggled(self.shows_replace.into())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.shows_replace = !this.shows_replace;
+                    cx.notify();
+                }))
+                .into_any_element(),
+            icon("find-more", Icon::More, "More", false)
+                .on_click(cx.listener(|this, event, _, cx| this.open_menu(event, cx)))
+                .into_any_element(),
+        ];
+        let close = icon("find-close", Icon::Close, "Close", false)
+            .mr(px(-8.0))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close)));
+        let row = |gap: f32| div().flex().w_full().items_center().gap(px(gap));
+        let find = field(
+            &self.find,
+            "Find",
+            Icon::Search,
+            Some(toggles.into_any_element()),
+        );
+        let rows = if layout.is_stacked {
+            vec![
+                row(GAP).child(find).child(close),
+                row(GAP)
+                    .child(status.ml(px(-4.0)).flex_1())
+                    .children(controls),
+            ]
+        } else {
+            vec![
+                row(GAP)
+                    .child(find)
+                    .child(status)
+                    .children(controls)
+                    .child(div().flex_1())
+                    .when(layout.shows_pens, |this| this.child(pens))
+                    .child(close),
+            ]
+        };
+        let replace = row(8.0)
             .child(
-                icon("find-replace", Icon::Replace, "Replace", self.shows_replace)
-                    .aria_toggled(self.shows_replace.into())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shows_replace = !this.shows_replace;
-                        cx.notify();
-                    })),
+                field(&self.replace, "Replace with", Icon::Replace, None)
+                    .when(layout.is_stacked, |this| this.flex_1().min_w_0()),
             )
-            .child(
-                icon("find-more", Icon::More, "More", false)
-                    .on_click(cx.listener(|this, event, _, cx| this.open_menu(event, cx))),
-            )
-            .child(div().flex_1())
-            .when(shows_pens, |this| this.child(pens))
-            .child(
-                icon("find-close", Icon::Close, "Close", false)
-                    .mr(px(-8.0))
-                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close))),
-            );
-        let second = div()
-            .flex()
-            .w_full()
-            .items_center()
-            .gap(px(8.0))
-            .child(field(&self.replace, "Replace with", Icon::Replace, None))
             .child(
                 ui::button("replace-one", "Replace", false, cx)
                     .ml(px(2.0))
@@ -884,7 +941,7 @@ impl Render for FindBar {
             .gap(px(9.0))
             .pt(px(12.0))
             .pb(px(11.0))
-            .px(px(18.0))
+            .px(px(MARGIN))
             .border_b_1()
             .border_color(skin.line)
             .text_size(px(13.0))
@@ -896,7 +953,36 @@ impl Render for FindBar {
                     cx.propagate();
                 }
             }))
-            .child(first)
-            .when(self.shows_replace, |this| this.child(second))
+            .children(rows)
+            .when(self.shows_replace, |this| this.child(replace))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_fits_however_narrow_it_is() {
+        let mut last = 0.0;
+        for width in 340..1600 {
+            let width = width as f32;
+            let layout = Layout::for_width(width);
+            let (all, pens) = (layout.shows_find_all, layout.shows_pens);
+            let used = match layout.is_stacked {
+                true => Layout::AROUND + BUTTON + GAP,
+                false => Layout::ALWAYS,
+            };
+            let used = used
+                + layout.field
+                + if all { Layout::FIND_ALL } else { 0.0 }
+                + if pens { Layout::PENS } else { 0.0 };
+            assert!(used <= width, "{width}: {layout:?}");
+            assert!(layout.field >= Layout::LEAST && layout.field <= 500.0);
+            // The pens go before the other button does.
+            assert!(all || !pens);
+            last = layout.field;
+        }
+        assert_eq!(last, Layout::MOST);
     }
 }

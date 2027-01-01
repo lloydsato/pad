@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui::{App, BorrowAppContext, EntityId, Global, WeakEntity, WindowAppearance};
+use gpui::{App, BorrowAppContext, Bounds, EntityId, Global, Pixels, WeakEntity, WindowAppearance};
 use pad_core::{
     session::{Session, Store},
     settings::{Appearance, Settings},
@@ -46,6 +46,9 @@ pub struct State {
     /// Makes text larger or smaller everywhere, on top of the font size that is
     /// set.
     pub zoom: f32,
+    /// Where the window in front is. Asking the window itself does not work
+    /// while it is busy, and a new window is mostly opened from another one.
+    pub place: Option<Bounds<Pixels>>,
     started: Instant,
     next_id: u64,
 }
@@ -98,6 +101,7 @@ impl State {
             buffers: Vec::new(),
             waiting: Vec::new(),
             zoom: 1.0,
+            place: None,
             started: Instant::now(),
             next_id: highest.max(strays).unwrap_or(0) + 1,
         }

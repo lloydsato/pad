@@ -46,6 +46,22 @@ pub fn inset(window: &Window) -> Point<Pixels> {
     }
 }
 
+/// The size of what is inside of the frame.
+pub fn size(window: &Window) -> Size<Pixels> {
+    let size = window.viewport_size();
+    let margins = match tiling(window) {
+        Some(tiling) if !window.is_maximized() && !window.is_fullscreen() => {
+            let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(MARGIN) };
+            gpui::size(
+                margin(tiling.left) + margin(tiling.right),
+                margin(tiling.top) + margin(tiling.bottom),
+            )
+        }
+        _ => gpui::size(px(0.0), px(0.0)),
+    };
+    gpui::size(size.width - margins.width, size.height - margins.height)
+}
+
 /// Puts the contents of a window into its frame. They have to paint their own
 /// background.
 pub fn framed(

@@ -13,7 +13,8 @@ ink-faint = "#605F51"
 margin = "#E2857F"
 rule = "#CFDDE2"
 current-line = "#FFF0A8"
-selection = "#DCE6F4"
+selection = "#9DC4F2"
+same-text = "#EBE1EE"
 hover = "#E8DA92"
 
 [syntax]

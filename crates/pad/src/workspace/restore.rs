@@ -15,7 +15,7 @@ use pad_core::{
 
 use super::{Content, GoTo, Pane, Workspace, files, schedule_session_save, sidebar::Section};
 use crate::{
-    buffer::{Buffer, Conflict},
+    buffer::Buffer,
     commands::{AppCommand, Do},
     editor::EditorView,
     frame,
@@ -247,17 +247,7 @@ fn bring_back(kept: Kept, cx: &mut App) -> Option<Entity<Buffer>> {
         (Some(path), Some(loaded)) => Buffer::loaded(path.clone(), loaded, cx),
         (Some(path), None) => {
             // The file is gone, but what was written in it is not.
-            let text = backup.clone()?;
-            let first_line = text.line(0).into_owned();
-            let language = crate::buffer::language_for(path, &first_line, cx);
-            let buffer = Buffer::of_text(text, language, "", cx);
-            buffer.update(cx, |buffer, _| {
-                buffer.path = Some(path.clone());
-                buffer.title = None;
-                buffer.document.mark_unsaved(None);
-                buffer.conflict = Some(Conflict::Deleted);
-            });
-            buffer
+            Buffer::of_lost_file(path.clone(), backup.clone()?, cx)
         }
         (None, _) => {
             // An empty note has no backup, and is as good as new.
@@ -384,10 +374,11 @@ pub(super) fn until_closed(buffer: &Entity<Buffer>, waiting: Option<Rc<Done>>, c
 pub fn open_from_outside(wishes: Vec<Wish>, cx: &mut App) {
     let goes_apart = !cx.settings().open_in_tabs && !wishes.is_empty();
     // A window that has nothing but an untouched note in it may as well be used.
-    let is_free = |window: WindowHandle<Workspace>| {
-        window.read(cx).is_ok_and(|window| window.is_untouched(cx))
-    };
-    if goes_apart && !front_window(cx).is_some_and(is_free) {
+    let is_free = front_window(cx).is_some_and(|window| {
+        let is_untouched = window.update(cx, |workspace, _, cx| workspace.is_untouched(cx));
+        is_untouched.unwrap_or(false)
+    });
+    if goes_apart && !is_free {
         open_new_window(wishes, cx);
     } else {
         open_files(wishes, cx);
@@ -431,10 +422,8 @@ fn place(state: Option<&WindowState>, cx: &App) -> WindowBounds {
     let usual = || {
         let bounds = Bounds::centered(None, size(px(USUAL_SIZE.0), px(USUAL_SIZE.1)), cx);
         // A little to the side of the window in front, not exactly on it.
-        let front = front_window(cx)
-            .and_then(|window| window.read(cx).ok())
-            .map(|workspace| workspace.place);
-        match front {
+        let has_others = !files::open_windows(cx).is_empty();
+        match cx.state().place.filter(|_| has_others) {
             Some(front) => Bounds::new(front.origin + point(px(24.0), px(24.0)), front.size),
             None => bounds,
         }

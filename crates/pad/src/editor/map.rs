@@ -16,6 +16,8 @@ const LEFT: f32 = 8.0;
 const CHARACTER: f32 = 1.1;
 /// Characters after this many do not fit.
 const LONGEST: usize = 64;
+/// There is no room to tell more places of one kind apart.
+const MOST_MARKS: usize = 2000;
 
 /// The strokes that words are drawn as.
 type Strokes = Rc<[(Bounds<Pixels>, Hsla)]>;
@@ -106,7 +108,9 @@ impl EditorView {
             window.paint_quad(fill(bar, *color));
         }
 
-        // Changes, bookmarks and matches, for the whole document.
+        // Changes, bookmarks, matches and the selected text, for the whole
+        // document.
+        let same_text = self.same_text_lines(cx);
         let buffer = self.buffer.read(cx);
         let document = &buffer.document;
         let text = document.text();
@@ -138,7 +142,12 @@ impl EditorView {
                 );
             }
         }
-        let step = (self.matches.len() / 2000).max(1);
+        let step = (same_text.len() / MOST_MARKS).max(1);
+        for lines in same_text.iter().step_by(step) {
+            let row = display.row_of_line(lines.start);
+            mark(row, lines.len(), 9.0, 5.0, skin.accent.opacity(0.55));
+        }
+        let step = (self.matches.len() / MOST_MARKS).max(1);
         for found in self.matches.iter().step_by(step) {
             let row = display.row_of_line(text.line_of(found.start.min(text.len())));
             mark(row, 1, 9.0, 5.0, skin.unsaved);

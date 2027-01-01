@@ -10,7 +10,7 @@ use gpui::{
     pattern_slash, point, px, relative, size,
 };
 use pad_core::{
-    Bias, Row, Text,
+    Bias, Row, Selection, Selections, Text,
     document::{Document, LineStatus},
     editor::Scroll,
     marks::Mark,
@@ -22,7 +22,7 @@ use pad_core::{
 use super::{EditorView, Kind, Tint, ViewEvent, map, region};
 use crate::{
     assets::Icon,
-    skin::{ActiveSkin, Skin},
+    skin::{ActiveSkin, Look, Skin},
     state::AppState,
 };
 
@@ -47,6 +47,9 @@ pub struct FrameRow {
     pub row: Row,
     pub y: Pixels,
     pub parts: Vec<Part>,
+    /// The same parts in the colours that they have on the selection, if any
+    /// of the row is selected.
+    selected: Vec<Part>,
     /// Where the text ends.
     pub end: Pixels,
 }
@@ -104,6 +107,8 @@ pub struct Frame {
     pub row_count: usize,
     pub last_position: f64,
     pub widest_scroll: f32,
+    /// Where else the selected text is.
+    same_text: Vec<Range<usize>>,
     top_padding: Pixels,
     font_size: Pixels,
 }
@@ -335,20 +340,33 @@ impl EditorView {
         let mut widest = self.longest_width(&text, cx);
         for row in rows {
             let y = bounds.top() + top_padding + line_height * ((row.index as f64 - top) as f32);
-            let parts = if row.filler {
-                Vec::new()
+            let (parts, selected) = if row.filler {
+                (Vec::new(), Vec::new())
             } else {
                 let seen = scroll_x - 200.0..scroll_x + f32::from(text_width) + 200.0;
+                let is_selected = selected_in(self.selections(), &row.range).next().is_some();
                 buffer.update(cx, |buffer, _| {
-                    self.shape(&mut buffer.document, &row, seen, &skin, window)
+                    let mut shape = |looks: (&[Look], Hsla)| {
+                        self.shape(&mut buffer.document, &row, seen.clone(), looks, window)
+                    };
+                    let parts = shape(skin.looks(false));
+                    let selected = is_selected.then(|| shape(skin.looks(true)));
+                    (parts, selected.unwrap_or_default())
                 })
             };
             let end = parts
                 .last()
                 .map_or(px(row.indent), |part| part.x + part.line.width());
             widest = widest.max(f32::from(end));
-            laid_out.push(FrameRow { row, y, parts, end });
+            laid_out.push(FrameRow {
+                row,
+                y,
+                parts,
+                selected,
+                end,
+            });
         }
+        let same_text = self.same_text_in(&text, &laid_out, cx);
         let widest_scroll = if self.editor.display().is_wrapped() {
             0.0
         } else {
@@ -379,6 +397,7 @@ impl EditorView {
             row_count,
             last_position,
             widest_scroll,
+            same_text,
             top_padding,
             font_size: measure.size,
         });
@@ -424,7 +443,7 @@ impl EditorView {
         document: &mut Document,
         row: &Row,
         seen: Range<f32>,
-        skin: &Skin,
+        (looks, on_pen): (&[Look], Hsla),
         window: &Window,
     ) -> Vec<Part> {
         let Some(measure) = &self.measure else {
@@ -443,7 +462,8 @@ impl EditorView {
             highlighter.tokens(text, row.line)
         };
         let shape = |range: Range<usize>, content: &str, x: f32| -> Part {
-            let runs = runs(&range, line_start, &tokens, &marks, &measure.font, skin);
+            let colors = (looks, on_pen);
+            let runs = runs(&range, line_start, &tokens, &marks, &measure.font, colors);
             let line = window.text_system().shape_line(
                 SharedString::from(content.to_owned()),
                 measure.size,
@@ -537,7 +557,7 @@ impl EditorView {
             |window| {
                 self.paint_backgrounds(frame, &skin, window, cx);
                 self.paint_text(frame, &skin, window, cx);
-                self.paint_carets(frame, &skin, window, cx);
+                self.paint_carets(frame, &skin, window);
             },
         );
         self.paint_gutter(frame, &skin, window, cx);
@@ -581,7 +601,7 @@ impl EditorView {
                 }
                 self.paint_backgrounds(frame, skin, window, cx);
                 self.paint_text(frame, skin, window, cx);
-                self.paint_carets(frame, skin, window, cx);
+                self.paint_carets(frame, skin, window);
             },
         );
     }
@@ -643,7 +663,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         let on_screen = frame.range();
-        let cell = px(self.cell());
         let buffer = self.buffer.read(cx);
         let document = &buffer.document;
         let text = document.text();
@@ -654,7 +673,7 @@ impl EditorView {
         if let Some(scope) = &self.scope {
             let color = skin.accent.opacity(0.1);
             for selection in scope.iter().filter(|selection| !selection.is_empty()) {
-                for area in areas(frame, &selection.range(), cell * 0.6) {
+                for area in areas(frame, &selection.range(), self.line_ending()) {
                     window.paint_quad(fill(area, color));
                 }
             }
@@ -669,13 +688,12 @@ impl EditorView {
                 paint_range(frame, range, window, |bounds| fill(bounds, color));
             }
         }
+        for range in &frame.same_text {
+            paint_range(frame, range, window, |bounds| fill(bounds, skin.same_text));
+        }
         for mark in document.marks().in_range(on_screen.clone()) {
             let pen = skin.pens[usize::from(mark.pen)];
             paint_range(frame, &mark.range, window, |bounds| fill(bounds, pen));
-        }
-        for range in overlapping(&self.same_words, &on_screen) {
-            let color = skin.ink_faint.opacity(0.2);
-            paint_range(frame, range, window, |bounds| fill(bounds, color));
         }
         for spots in self.stops.iter().flat_map(|stops| stops.others()) {
             let color = skin.accent.opacity(0.45);
@@ -684,40 +702,6 @@ impl EditorView {
             });
         }
 
-        let is_active = self.focus.is_focused(window) && window.is_window_active();
-        let color = if is_active {
-            skin.selection
-        } else {
-            skin.sheet.blend(skin.selection.opacity(0.55))
-        };
-        for selection in self.all_carets() {
-            let range = selection.range();
-            if range.is_empty() || range.end < on_screen.start || range.start > on_screen.end {
-                continue;
-            }
-            let areas = areas(frame, &range, cell * 0.6);
-            if let [area] = areas.as_slice() {
-                window.paint_quad(fill(*area, color).corner_radii(px(3.0)));
-                continue;
-            }
-            for shape in region::outline(&areas, px(4.0)) {
-                window.paint_path(shape, color);
-            }
-        }
-        // A frame around each match leaves the pens and the colours of the text
-        // as they are. The one that was gone to stands out.
-        let current = self.selections().primary().range();
-        for range in overlapping(&self.matches, &on_screen) {
-            let is_current = *range == current;
-            let (color, width) = if is_current {
-                (skin.accent, px(2.0))
-            } else {
-                (skin.ink.opacity(0.5), px(1.0))
-            };
-            paint_range(frame, range, window, |bounds| {
-                outline(bounds.dilate(px(1.0)), color, Default::default()).border_widths(width)
-            });
-        }
         for &offset in self.brackets.iter().flatten() {
             if let Some(row) = frame.row_of(offset) {
                 let left = frame.origin_x + row.x_of(offset);
@@ -809,12 +793,23 @@ impl EditorView {
 
     fn paint_text(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) {
         for row in &frame.rows {
-            for part in &row.parts {
-                let origin = point(frame.origin_x + part.x, row.y);
-                let _ =
-                    part.line
-                        .paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
-            }
+            paint_parts(frame, row, &row.parts, window, cx);
+        }
+        self.paint_selections(frame, skin, window, cx);
+        // A frame around each match leaves the pens and the colours of the text
+        // as they are. The one that was gone to stands out.
+        let current = self.selections().primary().range();
+        for range in overlapping(&self.matches, &frame.range()) {
+            let (color, width) = if *range == current {
+                (skin.accent, px(2.0))
+            } else {
+                (skin.ink.opacity(0.5), px(1.0))
+            };
+            paint_range(frame, range, window, |bounds| {
+                outline(bounds.dilate(px(1.0)), color, Default::default()).border_widths(width)
+            });
+        }
+        for row in &frame.rows {
             if row.row.folded > 0 && row.row.is_last {
                 self.paint_fold(frame, row, skin, window, cx);
             }
@@ -828,6 +823,47 @@ impl EditorView {
                     size(area.size.width, px(1.5)),
                 );
                 window.paint_quad(fill(line, skin.accent));
+            }
+        }
+    }
+
+    /// How much wider a selection is where it goes on into the next line. The
+    /// sign for the line ending fits in.
+    fn line_ending(&self) -> Pixels {
+        px(self.cell())
+    }
+
+    /// Selections lie on top of the text and repeat what is under them in
+    /// colours that can be read there. Shaping selected text apart from the
+    /// rest instead would move letters and break ligatures at its ends.
+    fn paint_selections(
+        &self,
+        frame: &Frame,
+        skin: &Skin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let color = if self.focus.is_focused(window) && window.is_window_active() {
+            skin.selection
+        } else {
+            skin.sheet.blend(skin.selection.opacity(0.55))
+        };
+        for selection in selected_in(self.selections(), &frame.range()) {
+            let areas = areas(frame, &selection.range(), self.line_ending());
+            if let [area] = areas.as_slice() {
+                window.paint_quad(fill(*area, color).corner_radii(px(3.0)));
+            } else {
+                for shape in region::outline(&areas, px(4.0)) {
+                    window.paint_path(shape, color);
+                }
+            }
+            for bounds in areas {
+                let row = frame.rows.iter().find(|row| row.y == bounds.top());
+                if let Some(row) = row {
+                    window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                        paint_parts(frame, row, &row.selected, window, cx);
+                    });
+                }
             }
         }
     }
@@ -918,7 +954,8 @@ impl EditorView {
                     _ => "¬",
                 };
                 let line = self.shape_sign(sign, frame.font_size * 0.9, color, window);
-                let origin = point(frame.origin_x + row.end + px(2.0), row.y);
+                let margin = (self.line_ending() - line.width()) / 2.0;
+                let origin = point(frame.origin_x + row.end + margin, row.y);
                 let _ = line.paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
             }
         }
@@ -942,7 +979,7 @@ impl EditorView {
             .shape_line(SharedString::from(sign.to_owned()), size, &[run], None)
     }
 
-    fn paint_carets(&self, frame: &Frame, skin: &Skin, window: &mut Window, _: &mut Context<Self>) {
+    fn paint_carets(&self, frame: &Frame, skin: &Skin, window: &mut Window) {
         let caret = |place: Bounds<Pixels>| {
             let x = place.left().round();
             Bounds::new(
@@ -1190,6 +1227,29 @@ fn overlapping<'a>(
         .take_while(move |range| range.start < end)
 }
 
+/// The selections that reach into a range. Carets do not count.
+fn selected_in<'a>(
+    selections: &'a Selections,
+    range: &Range<usize>,
+) -> impl Iterator<Item = &'a Selection> + use<'a> {
+    let list = selections.as_slice();
+    let first = list.partition_point(|selection| selection.end() < range.start);
+    let end = range.end;
+    list[first..]
+        .iter()
+        .take_while(move |selection| selection.start() <= end)
+        .filter(|selection| !selection.is_empty())
+}
+
+fn paint_parts(frame: &Frame, row: &FrameRow, parts: &[Part], window: &mut Window, cx: &mut App) {
+    for part in parts {
+        let origin = point(frame.origin_x + part.x, row.y);
+        let _ = part
+            .line
+            .paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
+    }
+}
+
 /// The rectangles that a range covers, row by row. Line endings that are part
 /// of it show as some extra width.
 fn areas(frame: &Frame, range: &Range<usize>, ending: Pixels) -> Vec<Bounds<Pixels>> {
@@ -1279,15 +1339,15 @@ fn runs(
     tokens: &[Token],
     marks: &[Mark],
     font: &gpui::Font,
-    skin: &Skin,
+    (looks, on_pen): (&[Look], Hsla),
 ) -> Vec<TextRun> {
     let mut runs: Vec<TextRun> = Vec::new();
     let mut push = |length: usize, style: TextStyle, is_marked: bool| {
         if length == 0 {
             return;
         }
-        let look = skin.look(style);
-        let color = if is_marked { skin.on_pen } else { look.color };
+        let look = looks[style as usize];
+        let color = if is_marked { on_pen } else { look.color };
         let mut font = font.clone();
         if look.bold {
             font.weight = FontWeight::BOLD;

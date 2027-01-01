@@ -1,7 +1,7 @@
 //! An open document: its text, its file, and the work that goes on in the
 //! background for it.
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, SharedString, Task};
 use pad_core::{
@@ -29,6 +29,8 @@ pub enum BufferEvent {
     /// Its name, file, state or language changed.
     Changed,
     Saved,
+    /// No tab shows it any more.
+    Closed,
     /// Unsaved text could not be kept safe.
     BackupFailed(SharedString),
 }
@@ -43,6 +45,7 @@ enum Backup {
 }
 
 pub struct Buffer {
+    /// Zero for what is no document of its own.
     pub id: u64,
     pub document: Document,
     pub path: Option<PathBuf>,
@@ -59,6 +62,11 @@ pub struct Buffer {
     pub selections: Selections,
     /// The longest line, by its length in bytes, as of a moment ago.
     pub longest_line: usize,
+    /// Every tab that shows it, in any window, has a share of this.
+    shares: Rc<()>,
+    /// Something may still hold on to it after its last tab is gone. Nothing
+    /// that happens to it then matters to anyone.
+    is_closed: bool,
     /// What the project it belongs to asks for.
     wishes: Wishes,
     saving: bool,
@@ -97,6 +105,8 @@ impl Buffer {
             symbols: Arc::new([]),
             selections: Selections::default(),
             longest_line: 0,
+            shares: Rc::new(()),
+            is_closed: false,
             wishes: Wishes::default(),
             saving: false,
             lexing: None,
@@ -138,13 +148,32 @@ impl Buffer {
         cx.new(|_| Self::bare(0, document))
     }
 
-    /// Text that belongs to no file and no note, such as an older version.
-    pub fn of_text(text: Text, language: Arc<Language>, title: &str, cx: &mut App) -> Entity<Self> {
+    /// Text that is only there to be looked at, such as an older version.
+    /// Nothing else knows about it either, and it cannot be changed.
+    pub fn copy(text: Text, language: Arc<Language>, title: &str, cx: &mut App) -> Entity<Self> {
         let registry = cx.state().registry.clone();
-        let document = Document::new(text, registry, language);
+        let mut document = Document::new(text, registry, language);
+        document.read_only = true;
+        cx.new(|cx| {
+            let mut buffer = Self::bare(0, document);
+            buffer.title = Some(title.to_owned());
+            buffer.keep_lexing(cx);
+            buffer.look_over(Duration::ZERO, cx);
+            buffer
+        })
+    }
+
+    /// What was written in a file that is gone.
+    pub fn of_lost_file(path: PathBuf, text: Text, cx: &mut App) -> Entity<Self> {
+        let first_line = text.line(0).into_owned();
+        let language = language_for(&path, &first_line, cx);
+        let registry = cx.state().registry.clone();
+        let mut document = Document::new(text, registry, language);
+        document.mark_unsaved(None);
         cx.new(|cx| {
             let mut buffer = Self::build(document, cx);
-            buffer.title = Some(title.to_owned());
+            buffer.path = Some(path);
+            buffer.conflict = Some(Conflict::Deleted);
             buffer
         })
     }
@@ -202,6 +231,22 @@ impl Buffer {
         Self::loaded(path, loaded, cx)
     }
 
+    /// To be kept by a tab for as long as it shows this document.
+    pub fn share(&self) -> Rc<()> {
+        self.shares.clone()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.is_closed
+    }
+
+    /// Whether there is more than one tab that shows it. They are in different
+    /// windows then.
+    pub fn is_shown_twice(&self) -> bool {
+        // One share belongs to the document itself.
+        Rc::strong_count(&self.shares) > 2
+    }
+
     /// Where the project wants lines to end, if it says so.
     pub fn line_length(&self) -> Option<usize> {
         self.wishes.line_length
@@ -213,6 +258,7 @@ impl Buffer {
                 Some(name) => name.to_string_lossy().into_owned().into(),
                 None => path.to_string_lossy().into_owned().into(),
             },
+            None if self.id == 0 => self.title.clone().unwrap_or_default().into(),
             None => match self.first_words() {
                 Some(words) => words.into(),
                 None => self.title.clone().unwrap_or_default().into(),
@@ -371,7 +417,7 @@ impl Buffer {
         } else {
             Backup::None
         };
-        if self.id == 0 || self.backup == wanted {
+        if self.id == 0 || self.is_closed || self.backup == wanted {
             return None;
         }
         self.backup = wanted;
@@ -413,8 +459,14 @@ impl Buffer {
         }
     }
 
-    /// Removes the backup of a document whose changes are not wanted any more.
-    pub fn discard_backup(&mut self, cx: &mut Context<Self>) {
+    /// To be called when a tab has let go of it. Without any tab it is closed
+    /// for good, and the backup of what was not saved goes too.
+    pub fn close_unless_shown(&mut self, cx: &mut Context<Self>) {
+        if self.is_closed || Rc::strong_count(&self.shares) > 1 {
+            return;
+        }
+        self.is_closed = true;
+        cx.emit(BufferEvent::Closed);
         self.backing_up = None;
         self.backup = Backup::None;
         let store = cx.state().store.clone();
@@ -551,6 +603,9 @@ impl Buffer {
             self.conflict = None;
         } else if self.document.is_modified() {
             self.conflict = Some(Conflict::Changed);
+            // Undoing everything would not lead to what is in the file now.
+            self.document.mark_unsaved(Some(loaded.text));
+            self.back_up_soon(cx);
         } else {
             self.take_from_disk(loaded, cx);
         }

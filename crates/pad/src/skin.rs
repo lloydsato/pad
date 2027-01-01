@@ -36,9 +36,11 @@ pub struct Skin {
     pub rule: Hsla,
     pub current_line: Hsla,
     pub selection: Hsla,
+    pub same_text: Hsla,
     pub hover: Hsla,
     pub field: Hsla,
     pub pens: [Hsla; PENS as usize],
+    /// Text marked with a pen.
     pub on_pen: Hsla,
     pub added: Hsla,
     pub on_added: Hsla,
@@ -49,6 +51,8 @@ pub struct Skin {
     /// What menus and dialogs float above.
     pub shadow: Hsla,
     looks: Rc<[Look]>,
+    selected_looks: Rc<[Look]>,
+    selected_on_pen: Hsla,
 }
 
 pub fn hsla(color: Color) -> Hsla {
@@ -67,18 +71,21 @@ impl Skin {
     pub fn new(theme: &Theme, is_ruled: bool) -> Self {
         let c = &theme.colors;
         let ink = hsla(c.ink);
-        let looks = Style::ALL
-            .iter()
-            .map(|&style| {
-                let look = theme.look(style);
-                Look {
-                    color: look.color.map_or(ink, hsla),
-                    bold: look.bold,
-                    italic: look.italic,
-                    underline: look.underline,
-                }
-            })
-            .collect();
+        let looks = |adjust: &dyn Fn(Color) -> Color| {
+            Style::ALL
+                .iter()
+                .map(|&style| {
+                    let look = theme.look(style);
+                    Look {
+                        color: hsla(adjust(look.color.unwrap_or(c.ink))),
+                        bold: look.bold,
+                        italic: look.italic,
+                        underline: look.underline,
+                    }
+                })
+                .collect()
+        };
+        let selected = |color: Color| color.readable_on(c.selection, c.ink);
         Self {
             name: theme.name.clone().into(),
             is_dark: theme.is_dark,
@@ -96,6 +103,7 @@ impl Skin {
             rule: hsla(c.rule),
             current_line: hsla(c.current_line),
             selection: hsla(c.selection),
+            same_text: hsla(c.same_text),
             hover: hsla(c.hover),
             field: hsla(c.field),
             pens: c.pens.map(hsla),
@@ -112,12 +120,24 @@ impl Skin {
                 l: 0.05,
                 a: if theme.is_dark { 0.6 } else { 0.26 },
             },
-            looks,
+            looks: looks(&|color| color),
+            selected_looks: looks(&selected),
+            selected_on_pen: hsla(selected(c.on_pen)),
         }
     }
 
     pub fn look(&self, style: Style) -> Look {
         self.looks[style as usize]
+    }
+
+    /// The looks and the colour of marked text, for text that is selected or
+    /// not. They only differ where a colour could not be read on the selection.
+    pub fn looks(&self, is_selected: bool) -> (&[Look], Hsla) {
+        if is_selected {
+            (&self.selected_looks, self.selected_on_pen)
+        } else {
+            (&self.looks, self.on_pen)
+        }
     }
 }
 
