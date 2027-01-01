@@ -4,8 +4,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui::{
     Anchor, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Pixels, Point, Render, Role, SharedString, Subscription, Task, Window, anchored, deferred, div,
-    point, prelude::*, px,
+    Pixels, Point, Render, Role, ScrollHandle, SharedString, Subscription, Task, Window, anchored,
+    deferred, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -117,6 +117,7 @@ pub struct Menu {
     pointer: Point<Pixels>,
     /// Goes to another line when the pointer stays on it.
     turning: Option<(usize, Task<()>)>,
+    scroll: ScrollHandle,
     is_submenu: bool,
     _blur: Subscription,
 }
@@ -170,6 +171,7 @@ impl Menu {
             focus,
             previous,
             chosen: None,
+            scroll: ScrollHandle::new(),
             submenu: None,
             pointer: window.mouse_position(),
             turning: None,
@@ -199,6 +201,7 @@ impl Menu {
             })
             .find(|&index| self.is_choosable(index));
         self.chosen = next;
+        self.show_chosen();
         self.submenu = None;
         cx.notify();
     }
@@ -291,6 +294,13 @@ impl Menu {
         cx.notify();
     }
 
+    /// In a small window a menu has to be scrolled.
+    fn show_chosen(&self) {
+        if let Some(index) = self.chosen {
+            self.scroll.scroll_to_item(index);
+        }
+    }
+
     fn point_away(&mut self, index: usize, cx: &mut Context<Self>) {
         self.turning.take_if(|(line, _)| *line == index);
         if self.chosen == Some(index) && self.submenu.is_none() {
@@ -346,6 +356,7 @@ impl Menu {
                 });
                 if found.is_some() {
                     self.chosen = found;
+                    self.show_chosen();
                     self.submenu = None;
                     cx.notify();
                 }
@@ -364,6 +375,16 @@ impl Menu {
             .iter()
             .any(|line| matches!(line, Line::Item(item) if item.is_checked));
         let lines = self.lines.clone();
+        let room = frame::size(window);
+        let (gap, padding) = (px(8.0), px(5.0));
+        let highest = px(620.0).min(room.height - gap * 2.0);
+        let content = div()
+            .id("lines")
+            .w_full()
+            .max_h(highest - padding * 2.0)
+            .px(padding)
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll);
         div()
             .id("menu")
             .role(Role::Menu)
@@ -375,48 +396,46 @@ impl Menu {
                 this.pointer = event.position;
             }))
             .min_w(px(200.0))
-            .max_w(px(420.0))
-            .max_h(px(620.0))
-            .overflow_y_scroll()
-            .p(px(5.0))
+            .max_w(px(420.0).min(room.width - gap * 2.0))
+            .py(padding)
             .rounded(px(10.0))
             .bg(skin.sheet)
             .text_color(skin.ink)
             .text_size(px(13.0))
             .shadow(ui::floating(&skin))
-            .children(lines.into_iter().enumerate().map(|(index, line)| {
-                let is_chosen = self.chosen == Some(index)
-                    || self
-                        .submenu
-                        .as_ref()
-                        .is_some_and(|(open, ..)| *open == index);
-                let row = |title: SharedString, is_disabled: bool| {
-                    div()
-                        .id(index)
-                        .role(Role::MenuItem)
-                        .named(title.clone())
-                        .flex()
-                        .items_center()
-                        .gap(px(8.0))
-                        .h(px(26.0))
-                        .px(px(9.0))
-                        .rounded(px(6.0))
-                        .when(is_disabled, |this| {
-                            this.text_color(skin.ink_faint).opacity(0.75)
-                        })
-                        .when(is_chosen && !is_disabled, |this| {
-                            this.bg(skin.accent).text_color(skin.on_accent)
-                        })
-                };
-                match line {
-                    Line::Separator => div()
-                        .my(px(5.0))
-                        .mx(px(9.0))
-                        .h(px(1.0))
-                        .bg(skin.line)
-                        .into_any_element(),
-                    Line::Item(item) => {
-                        row(item.title.clone(), item.is_disabled)
+            .child(
+                content.children(lines.into_iter().enumerate().map(|(index, line)| {
+                    let is_chosen = self.chosen == Some(index)
+                        || self
+                            .submenu
+                            .as_ref()
+                            .is_some_and(|(open, ..)| *open == index);
+                    let row = |title: SharedString, is_disabled: bool| {
+                        div()
+                            .id(index)
+                            .role(Role::MenuItem)
+                            .named(title.clone())
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .h(px(26.0))
+                            .px(px(9.0))
+                            .rounded(px(6.0))
+                            .when(is_disabled, |this| {
+                                this.text_color(skin.ink_faint).opacity(0.75)
+                            })
+                            .when(is_chosen && !is_disabled, |this| {
+                                this.bg(skin.accent).text_color(skin.on_accent)
+                            })
+                    };
+                    match line {
+                        Line::Separator => div()
+                            .my(px(5.0))
+                            .mx(px(9.0))
+                            .h(px(1.0))
+                            .bg(skin.line)
+                            .into_any_element(),
+                        Line::Item(item) => row(item.title.clone(), item.is_disabled)
                             .when(has_checks, |this| {
                                 this.child(div().w(px(14.0)).when(item.is_checked, |this| {
                                     this.child(Icon::Check.sized(14.0))
@@ -442,43 +461,42 @@ impl Menu {
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.choose(index, window, cx);
                             }))
-                            .into_any_element()
+                            .into_any_element(),
+                        Line::Submenu { title, lines } => row(title.clone(), lines.is_empty())
+                            .relative()
+                            .when(has_checks, |this| this.child(div().w(px(14.0))))
+                            .child(div().flex_1().truncate().child(title))
+                            .child(Icon::ChevronRight.sized(13.0))
+                            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
+                                match hovered {
+                                    true => this.point_at(index, window, cx),
+                                    false => this.point_away(index, cx),
+                                }
+                            }))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose(index, window, cx);
+                            }))
+                            .children(
+                                self.submenu
+                                    .as_ref()
+                                    .filter(|(open, ..)| *open == index)
+                                    .map(|(_, menu, _)| {
+                                        // Above the lines that come after this one.
+                                        let margin = gap + frame::inset(window).x;
+                                        let menu = anchored()
+                                            .snap_to_window_with_margin(margin)
+                                            .child(menu.clone());
+                                        div()
+                                            .absolute()
+                                            .top(px(-5.0))
+                                            .right(px(-3.0))
+                                            .child(deferred(menu).with_priority(ui::POPUP))
+                                    }),
+                            )
+                            .into_any_element(),
                     }
-                    Line::Submenu { title, lines } => row(title.clone(), lines.is_empty())
-                        .relative()
-                        .when(has_checks, |this| this.child(div().w(px(14.0))))
-                        .child(div().flex_1().truncate().child(title))
-                        .child(Icon::ChevronRight.sized(13.0))
-                        .on_hover(cx.listener(
-                            move |this, hovered: &bool, window, cx| match hovered {
-                                true => this.point_at(index, window, cx),
-                                false => this.point_away(index, cx),
-                            },
-                        ))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.choose(index, window, cx);
-                        }))
-                        .children(
-                            self.submenu
-                                .as_ref()
-                                .filter(|(open, ..)| *open == index)
-                                .map(|(_, menu, _)| {
-                                    // Above the lines that come after this one.
-                                    let menu = anchored()
-                                        .snap_to_window_with_margin(
-                                            px(8.0) + frame::inset(window).x,
-                                        )
-                                        .child(menu.clone());
-                                    div()
-                                        .absolute()
-                                        .top(px(-5.0))
-                                        .right(px(-3.0))
-                                        .child(deferred(menu).with_priority(ui::POPUP))
-                                }),
-                        )
-                        .into_any_element(),
-                }
-            }))
+                })),
+            )
     }
 }
 

@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock, PoisonError, RwLock};
 
 use gpui::{Font, Pixels, TextRun, TextSystem, WindowTextSystem, black};
-use pad_core::display::Metrics;
+use pad_core::{display::Metrics, inspect::sign};
 use rustc_hash::FxHashMap;
 
 pub struct FontMetrics {
@@ -40,6 +40,15 @@ impl FontMetrics {
     }
 
     fn measure(&self, cluster: &str) -> f64 {
+        if let Some(sign) = cluster.chars().next().and_then(sign) {
+            // Whole cells, so that what comes after it stays in line.
+            let width = self.measure_in(sign, sign_size(self.size)) + 6.0;
+            return (width / self.cell).ceil() * self.cell;
+        }
+        self.measure_in(cluster, self.size)
+    }
+
+    fn measure_in(&self, cluster: &str, size: Pixels) -> f64 {
         let run = TextRun {
             len: cluster.len(),
             font: self.font.clone(),
@@ -50,12 +59,17 @@ impl FontMetrics {
         };
         let line = WindowTextSystem::new(self.text_system.clone()).layout_line(
             cluster,
-            self.size,
+            size,
             &[run],
             None,
         );
         f64::from(f32::from(line.width))
     }
+}
+
+/// How large the letters of a sign for an invisible character are.
+pub fn sign_size(size: Pixels) -> Pixels {
+    (size * 0.62).round()
 }
 
 impl Metrics for FontMetrics {

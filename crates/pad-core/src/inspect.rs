@@ -119,6 +119,21 @@ const CONTROLS: [&str; 32] = [
     "unit separator",
 ];
 
+/// What to write in place of a control character: those from 0 on, and those
+/// from 128 on.
+const SIGNS: [[&str; 32]; 2] = [
+    [
+        "NUL", "SOH", "STX", "ETX", "EOT", "ENQ", "ACK", "BEL", "BS", "HT", "LF", "VT", "FF", "CR",
+        "SO", "SI", "DLE", "DC1", "DC2", "DC3", "DC4", "NAK", "SYN", "ETB", "CAN", "EM", "SUB",
+        "ESC", "FS", "GS", "RS", "US",
+    ],
+    [
+        "PAD", "HOP", "BPH", "NBH", "IND", "NEL", "SSA", "ESA", "HTS", "HTJ", "VTS", "PLD", "PLU",
+        "RI", "SS2", "SS3", "DCS", "PU1", "PU2", "STS", "CCH", "MW", "SPA", "EPA", "SOS", "SGC",
+        "SCI", "CSI", "ST", "OSC", "PM", "APC",
+    ],
+];
+
 /// Letters of other alphabets that look exactly like Latin ones, with what they
 /// look like.
 const LOOKALIKES: &[(char, char)] = &[
@@ -222,6 +237,47 @@ fn special(c: char) -> Option<(Concern, &'static str)> {
         .binary_search_by_key(&c, |(known, ..)| *known)
         .ok()
         .map(|index| (SPECIAL[index].1, SPECIAL[index].2))
+}
+
+/// Why a character deserves a second look wherever it is.
+pub fn concern(c: char) -> Option<Concern> {
+    special(c).map(|(concern, _)| concern)
+}
+
+/// The short name to show in place of a character that cannot be seen, or that
+/// would turn around the text after it. Joiners and the like have none: they
+/// are part of the character before them.
+pub fn sign(c: char) -> Option<&'static str> {
+    Some(match c {
+        '\t' | '\n' | '\r' | ' '..='~' => return None,
+        '\0'..='\x1F' => SIGNS[0][c as usize],
+        '\x7F' => "DEL",
+        '\u{80}'..='\u{9F}' => SIGNS[1][c as usize - 0x80],
+        '\u{AD}' => "SHY",
+        '\u{61C}' => "ALM",
+        '\u{180E}' => "MVS",
+        '\u{200B}' => "ZWSP",
+        '\u{200E}' => "LRM",
+        '\u{200F}' => "RLM",
+        '\u{2028}' => "LS",
+        '\u{2029}' => "PS",
+        '\u{202A}' => "LRE",
+        '\u{202B}' => "RLE",
+        '\u{202C}' => "PDF",
+        '\u{202D}' => "LRO",
+        '\u{202E}' => "RLO",
+        '\u{2060}' => "WJ",
+        '\u{2061}' => "FA",
+        '\u{2062}' => "IT",
+        '\u{2063}' => "IS",
+        '\u{2064}' => "IP",
+        '\u{2066}' => "LRI",
+        '\u{2067}' => "RLI",
+        '\u{2068}' => "FSI",
+        '\u{2069}' => "PDI",
+        '\u{FEFF}' => "BOM",
+        _ => return None,
+    })
 }
 
 /// A few words about a character that has no picture.
@@ -362,6 +418,20 @@ mod tests {
             .into_iter()
             .map(|finding| (finding.range.start, finding.concern))
             .collect()
+    }
+
+    /// What has a sign is cut out of the text when it is drawn, so it may not be
+    /// part of anything else, and it has to be worth a second look.
+    #[test]
+    fn signs_stand_alone() {
+        use unicode_segmentation::UnicodeSegmentation;
+        for c in '\0'..=char::MAX {
+            if sign(c).is_some() {
+                let text = format!("a{c}\u{301}{c}é");
+                assert_eq!(text.graphemes(true).count(), 5, "{c:?}");
+                assert!(special(c).is_some(), "{c:?}");
+            }
+        }
     }
 
     #[test]

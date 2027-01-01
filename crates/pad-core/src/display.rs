@@ -14,6 +14,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::{
     change::{Change, ChangeSet, LineSpan},
+    inspect::sign,
     text::{Bias, Text},
 };
 
@@ -33,7 +34,10 @@ pub struct CellMetrics;
 
 impl Metrics for CellMetrics {
     fn width(&self, cluster: &str) -> f64 {
-        cluster.width().min(2) as f64
+        match cluster.chars().next().and_then(sign) {
+            Some(sign) => sign.len() as f64,
+            None => cluster.width().min(2) as f64,
+        }
     }
 
     fn ascii_width(&self) -> Option<f64> {
@@ -82,12 +86,15 @@ pub enum Stop {
     Tab,
     /// The cell with this number, counting from 1, starts there.
     Column(usize),
+    /// A character that cannot be seen. Its [`sign`] takes up some space.
+    Sign(char),
 }
 
 /// Part of a row that can be drawn in one go.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Piece {
-    /// Byte range within the row's text. Does not include tabs.
+    /// Byte range within the row's text. Does not include tabs, nor characters
+    /// with a sign.
     pub range: Range<usize>,
     /// What comes right after it, unless it is the last one.
     pub stop: Option<Stop>,
@@ -739,9 +746,12 @@ impl DisplayMap {
             while let Some(cluster) = cluster_at(&content, index) {
                 index += cluster.len();
                 if walk.step(cluster).1 {
-                    let shown = at + index - if cluster == "\t" { 1 } else { 0 };
+                    let hidden = match cluster.chars().next() {
+                        Some(c) if is_cut_out(c) => cluster.len(),
+                        _ => 0,
+                    };
                     stretches.push(Stretch {
-                        range: start..shown,
+                        range: start..at + index - hidden,
                         x,
                     });
                     (start, x) = (at + index, walk.x);
@@ -875,7 +885,7 @@ impl DisplayMap {
             };
             let after = index + c.len_utf8();
             pieces.push(Piece {
-                range: start..if c == '\t' { index } else { after },
+                range: start..if is_cut_out(c) { index } else { after },
                 stop: Some(stop),
             });
             start = after;
@@ -894,6 +904,9 @@ impl DisplayMap {
             && start > x
         {
             return start;
+        }
+        if let Stop::Sign(c) = stop {
+            return x + self.metrics.width(c.encode_utf8(&mut [0; 4]));
         }
         if matches!(stop, Stop::Column(_)) && self.columns_split_at('\t').is_none() {
             return x;
@@ -1241,7 +1254,7 @@ impl<'a> Walk<'a> {
             Some(c) => self.cells.stop(self.map.columns.as_ref(), c),
             None => None,
         };
-        if cluster == "\t" {
+        if cluster == "\t" || matches!(stop, Some(Stop::Sign(_))) {
             let start = self.x;
             self.x = self.map.after_stop(stop.unwrap_or(Stop::Tab), start);
             return (self.x - start, true);
@@ -1273,8 +1286,16 @@ impl Cells {
                 return Some(Stop::Column(self.passed));
             }
         }
-        (c == '\t').then_some(Stop::Tab)
+        match c {
+            '\t' => Some(Stop::Tab),
+            c => sign(c).map(|_| Stop::Sign(c)),
+        }
     }
+}
+
+/// Whether a character is not drawn as part of the text.
+fn is_cut_out(c: char) -> bool {
+    c == '\t' || sign(c).is_some()
 }
 
 fn is_blank(cluster: &str) -> bool {
@@ -1983,11 +2004,11 @@ mod tests {
                         };
                         for stretch in &stretches {
                             assert_eq!(stretch.x, x_of(stretch.range.start));
-                            assert!(!text.slice(stretch.range.clone()).contains('\t'));
+                            assert!(!text.slice(stretch.range.clone()).contains(is_cut_out));
                         }
                         for &(offset, start, end) in &places {
                             let is_seen = start < seen.end && end > seen.start;
-                            let is_drawn = text.byte(offset).is_some_and(|byte| byte != b'\t');
+                            let is_drawn = text.char_at(offset).is_some_and(|c| !is_cut_out(c));
                             let holds = |it: &Stretch| it.range.contains(&offset);
                             if is_seen && is_drawn && offset < row.range.end {
                                 assert_eq!(stretches.iter().filter(|it| holds(it)).count(), 1);

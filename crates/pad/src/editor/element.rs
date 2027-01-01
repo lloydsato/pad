@@ -13,6 +13,7 @@ use pad_core::{
     Row, Selection, Selections, Text,
     document::{Document, LineStatus},
     editor::Scroll,
+    inspect::{self, Concern},
     marks::Mark,
     settings::LineNumbers,
     syntax::{Style as TextStyle, Token},
@@ -22,6 +23,7 @@ use pad_core::{
 use super::{EditorView, Kind, Tint, ViewEvent, map, region};
 use crate::{
     assets::Icon,
+    metrics::sign_size,
     skin::{ActiveSkin, Look, Skin},
     state::AppState,
 };
@@ -808,6 +810,7 @@ impl EditorView {
                 self.paint_fold(frame, row, skin, window, cx);
             }
         }
+        self.paint_signs(frame, skin, window, cx);
         self.paint_invisibles(frame, skin, window, cx);
         // What an input method is still composing is underlined.
         for range in self.composing.iter().flatten() {
@@ -894,6 +897,78 @@ impl EditorView {
         }
     }
 
+    /// Characters that cannot be seen and are easily overlooked, or that are not
+    /// what they look like. Those are always shown.
+    fn paint_signs(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.buffer.read(cx).document.text().clone();
+        for row in frame.rows.iter().filter(|row| !row.row.filler) {
+            for parts in row.parts.windows(2) {
+                let gap = parts[0].range.end..parts[1].range.start;
+                let hidden = text
+                    .char_at(gap.start)
+                    .filter(|c| c.len_utf8() == gap.len());
+                if let Some((c, sign)) = hidden.and_then(|c| Some((c, inspect::sign(c)?))) {
+                    let left = parts[0].x + parts[0].line.width();
+                    let bounds = Bounds::from_corners(
+                        point(frame.origin_x + left + px(1.0), row.y),
+                        point(
+                            frame.origin_x + parts[1].x - px(1.0),
+                            row.y + frame.line_height,
+                        ),
+                    );
+                    let mut selections = self.selections().iter();
+                    let color = match inspect::concern(c) {
+                        _ if selections.any(|it| it.range().contains(&gap.start)) => skin.ink,
+                        Some(Concern::Direction) => skin.on_removed,
+                        _ => skin.ink_soft,
+                    };
+                    self.paint_sign(bounds, sign, color, frame.font_size, window, cx);
+                }
+            }
+            for part in &row.parts {
+                let content = text.slice(part.range.clone());
+                if content.is_ascii() {
+                    continue;
+                }
+                for finding in inspect::findings(&content, 200) {
+                    let start = part.range.start + finding.range.start;
+                    let (left, right) = (row.x_of(start), row.x_of(start + finding.range.len()));
+                    let (left, right) = (frame.origin_x + left, frame.origin_x + right);
+                    let bottom = row.y + frame.line_height - px(3.0);
+                    match finding.concern {
+                        Concern::Broken => {}
+                        Concern::Lookalike => paint_dots(left, right, bottom, skin.unsaved, window),
+                        // Nothing shows that it is there.
+                        _ if right - left < px(1.0) => {
+                            paint_wedge(point(left, row.y + px(1.0)), skin.unsaved, window);
+                        }
+                        _ => paint_tray(left, right, bottom, skin.ink_faint, window),
+                    }
+                }
+            }
+        }
+    }
+
+    /// A short name in a frame.
+    fn paint_sign(
+        &self,
+        bounds: Bounds<Pixels>,
+        sign: &'static str,
+        color: Hsla,
+        font_size: Pixels,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let line = self.shape_sign(sign, sign_size(font_size), color, window);
+        let height = (font_size * 1.05).round();
+        let frame = Bounds::centered_at(bounds.center(), size(bounds.size.width, height));
+        window.paint_quad(
+            outline(frame, color.opacity(0.55), Default::default()).corner_radii(px(3.0)),
+        );
+        let origin = point(frame.center().x - line.width() / 2.0, frame.top());
+        let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
+    }
+
     fn paint_invisibles(
         &self,
         frame: &Frame,
@@ -930,6 +1005,7 @@ impl EditorView {
                     continue;
                 };
                 if next.range.start == part.range.end + 1
+                    && text.byte(part.range.end) == Some(b'\t')
                     && self.shows_invisible(part.range.end, cx)
                 {
                     let left = frame.origin_x + part.x + part.line.width() + px(2.0);
@@ -1293,6 +1369,41 @@ fn paint_range(
             point(area.right(), area.bottom() - px(1.0)),
         );
         window.paint_quad(quad(bounds).corner_radii(px(3.0)));
+    }
+}
+
+/// A row of dots under something.
+fn paint_dots(left: Pixels, right: Pixels, y: Pixels, color: Hsla, window: &mut Window) {
+    let count = ((right - left) / px(4.0)).floor().max(1.0);
+    let step = (right - left) / count;
+    for index in 0..count as usize {
+        let center = point(left + step * (index as f32 + 0.5), y);
+        let dot = Bounds::centered_at(center, size(px(2.0), px(2.0)));
+        window.paint_quad(fill(dot, color).corner_radii(px(1.0)));
+    }
+}
+
+/// Points at a place between two letters from above.
+fn paint_wedge(top: Point<Pixels>, color: Hsla, window: &mut Window) {
+    let mut path = gpui::PathBuilder::fill();
+    path.move_to(top - point(px(3.0), px(0.0)));
+    path.line_to(top + point(px(3.0), px(0.0)));
+    path.line_to(top + point(px(0.0), px(5.0)));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// A line under a space, with its ends turned up.
+fn paint_tray(left: Pixels, right: Pixels, y: Pixels, color: Hsla, window: &mut Window) {
+    let (left, right) = (left.round(), right.round().max(left.round() + px(3.0)));
+    let (top, y) = ((y - px(4.0)).round(), y.round());
+    let edges = [(left, left + px(1.0)), (right - px(1.0), right)];
+    let ends = edges.map(|(from, to)| Bounds::from_corners(point(from, top), point(to, y)));
+    let line = Bounds::from_corners(point(left, y), point(right, y + px(1.0)));
+    for bounds in ends.into_iter().chain([line]) {
+        window.paint_quad(fill(bounds, color));
     }
 }
 
