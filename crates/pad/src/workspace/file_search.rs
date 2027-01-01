@@ -29,6 +29,7 @@ use crate::{
     assets::Icon,
     buffer::Buffer,
     editor::{EditorView, Run},
+    question,
     skin::ActiveSkin,
     state::{self, AppState, State},
     ui,
@@ -300,23 +301,25 @@ impl FileSearch {
             return;
         }
         let keeps_versions = cx.settings().keep_versions;
-        let answer = window.prompt(
+        let answer = question::ask(
             PromptLevel::Warning,
             &format!(
                 "Replace {} in {}?",
                 count(matches, "match", "matches"),
                 count(sources.len(), "document", "documents")
             ),
-            Some(if keeps_versions {
-                "Files that are not open are saved right away. How they were is kept under Older Versions."
+            if keeps_versions {
+                "Files that are not open are saved right away. How they were is kept under Older \
+                 Versions."
             } else {
                 "Files that are not open are saved right away, and this cannot be undone for them."
-            }),
+            },
             &["Replace All", "Cancel"],
+            window,
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            if answer.await != Ok(0) {
+            if answer.await != Some(0) {
                 return;
             }
             let Ok(work) = this.update(cx, |this, cx| this.replace_in(sources, query, with, cx))

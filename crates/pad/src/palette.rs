@@ -32,7 +32,7 @@ use crate::{
     buffer::Buffer,
     commands,
     editor::{EditorView, Run, ViewEvent},
-    macros,
+    frame, macros,
     menu::Closed,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
@@ -1253,8 +1253,8 @@ pub fn readable_size(bytes: u64) -> String {
 impl Render for Palette {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
-        let height = f32::from(window.viewport_size().height);
-        let width = (f32::from(window.viewport_size().width) - 48.0).min(WIDTH);
+        let height = f32::from(frame::size(window).height);
+        let width = (f32::from(frame::size(window).width) - 48.0).min(WIDTH);
         // As tall as what is in it, up to ten rows or what the window has room
         // for.
         let room = ((height * 0.9 - 200.0) / ROW).floor().clamp(3.0, 10.0);

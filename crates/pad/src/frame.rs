@@ -5,9 +5,10 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, HitboxBehavior,
-    MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Size, Tiling, Window,
-    WindowBackgroundAppearance, WindowControlArea, canvas, div, point, prelude::*, px,
+    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, Div,
+    HitboxBehavior, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Size,
+    Tiling, Window, WindowBackgroundAppearance, WindowControlArea, canvas, div, point, prelude::*,
+    px,
 };
 
 use crate::skin::ActiveSkin;
@@ -90,28 +91,62 @@ pub fn has_own_buttons(window: &Window) -> bool {
 /// How far the contents are from the edge of what the system calls the window.
 pub fn inset(window: &Window) -> Point<Pixels> {
     let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(MARGIN) };
-    match tiling(window) {
-        Some(tiling) if !window.is_maximized() && !window.is_fullscreen() => {
-            point(margin(tiling.left), margin(tiling.top))
-        }
-        _ => point(px(0.0), px(0.0)),
+    match free_edges(window) {
+        Some(tiling) => point(margin(tiling.left), margin(tiling.top)),
+        None => point(px(0.0), px(0.0)),
     }
 }
 
 /// The size of what is inside of the frame.
 pub fn size(window: &Window) -> Size<Pixels> {
     let size = window.viewport_size();
-    let margins = match tiling(window) {
-        Some(tiling) if !window.is_maximized() && !window.is_fullscreen() => {
+    let margins = match free_edges(window) {
+        Some(tiling) => {
             let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(MARGIN) };
             gpui::size(
                 margin(tiling.left) + margin(tiling.right),
                 margin(tiling.top) + margin(tiling.bottom),
             )
         }
-        _ => gpui::size(px(0.0), px(0.0)),
+        None => gpui::size(px(0.0), px(0.0)),
     };
     gpui::size(size.width - margins.width, size.height - margins.height)
+}
+
+/// Where what is inside of the frame ends, at the right and at the bottom.
+pub fn corner(window: &Window) -> Point<Pixels> {
+    let (origin, size) = (inset(window), size(window));
+    point(origin.x + size.width, origin.y + size.height)
+}
+
+/// Lies over everything in the frame, with its corners.
+pub fn cover(window: &Window) -> Div {
+    let (origin, size) = (inset(window), size(window));
+    let cover = div()
+        .absolute()
+        .left(origin.x)
+        .top(origin.y)
+        .w(size.width)
+        .h(size.height);
+    match free_edges(window) {
+        Some(tiling) => rounded(cover, tiling),
+        None => cover,
+    }
+}
+
+/// Which edges of the window touch something, unless it has none to draw.
+fn free_edges(window: &Window) -> Option<Tiling> {
+    tiling(window).filter(|_| !window.is_maximized() && !window.is_fullscreen())
+}
+
+/// Corners are round where neither edge touches anything.
+fn rounded<E: Styled>(element: E, tiling: Tiling) -> E {
+    let radius = |is_square: bool| px(if is_square { 0.0 } else { RADIUS });
+    element
+        .rounded_tl(radius(tiling.top || tiling.left))
+        .rounded_tr(radius(tiling.top || tiling.right))
+        .rounded_bl(radius(tiling.bottom || tiling.left))
+        .rounded_br(radius(tiling.bottom || tiling.right))
 }
 
 /// Puts the contents of a window into its frame. They have to paint their own
@@ -121,24 +156,21 @@ pub fn framed(
     window: &mut Window,
     cx: &App,
 ) -> AnyElement {
-    let tiling = tiling(window);
-    window.set_client_inset(px(if tiling.is_some() { MARGIN } else { 0.0 }));
-    let Some(tiling) = tiling.filter(|_| !window.is_maximized() && !window.is_fullscreen()) else {
+    window.set_client_inset(px(if tiling(window).is_some() {
+        MARGIN
+    } else {
+        0.0
+    }));
+    let Some(tiling) = free_edges(window) else {
         return contents.size_full().into_any_element();
     };
     let skin = cx.skin();
-    let radius = |is_square: bool| px(if is_square { 0.0 } else { RADIUS });
     let border = if skin.is_dark {
         gpui::white().opacity(0.14)
     } else {
         gpui::black().opacity(0.16)
     };
-    let contents = contents
-        .size_full()
-        .rounded_tl(radius(tiling.top || tiling.left))
-        .rounded_tr(radius(tiling.top || tiling.right))
-        .rounded_bl(radius(tiling.bottom || tiling.left))
-        .rounded_br(radius(tiling.bottom || tiling.right))
+    let contents = rounded(contents.size_full(), tiling)
         .shadow(vec![
             BoxShadow {
                 color: gpui::black().opacity(0.28),

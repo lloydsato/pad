@@ -13,6 +13,7 @@ use crate::{
     assets::Icon,
     commands,
     editor::EditorView,
+    frame,
     skin::{ActiveSkin, Skin},
     state::AppState,
 };
@@ -662,7 +663,7 @@ pub fn popup(
     let panel = anchored()
         .position(position)
         .anchor(anchor)
-        .snap_to_window_with_margin(px(8.0))
+        .snap_to_window_with_margin(px(8.0) + frame::inset(window).x)
         .child(panel);
     let whole = window.viewport_size();
     let everything = div()

@@ -19,6 +19,7 @@ use crate::{
     commands::{AppCommand, Do},
     macros, palette,
     picker::{Choice, Opening},
+    question,
     skin::{ActiveSkin, Skin, hsla},
     state::{AppState, update_settings},
     ui::{self, Named},
@@ -723,16 +724,17 @@ impl Preferences {
     }
 
     fn delete_versions(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let answer = window.prompt(
+        let answer = question::ask(
             PromptLevel::Warning,
             "Delete every older version?",
-            Some("Your files themselves stay as they are. This cannot be undone."),
+            "Your files themselves stay as they are. This cannot be undone.",
             &["Delete", "Cancel"],
+            window,
             cx,
         );
         let versions = cx.state().versions.clone();
         cx.spawn(async move |this, cx| {
-            if answer.await != Ok(0) {
+            if answer.await != Some(0) {
                 return;
             }
             let result = cx.background_spawn(async move { versions.clear() }).await;

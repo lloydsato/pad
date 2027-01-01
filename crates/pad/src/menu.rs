@@ -11,6 +11,7 @@ use gpui::{
 use crate::{
     assets::Icon,
     commands::{self, MenuLine, What},
+    frame,
     skin::ActiveSkin,
     state::AppState,
     ui::{self, Named},
@@ -356,7 +357,7 @@ impl Menu {
         }
     }
 
-    fn panel(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn panel(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
         let has_checks = self
             .lines
@@ -464,7 +465,9 @@ impl Menu {
                                 .map(|(_, menu, _)| {
                                     // Above the lines that come after this one.
                                     let menu = anchored()
-                                        .snap_to_window_with_margin(px(8.0))
+                                        .snap_to_window_with_margin(
+                                            px(8.0) + frame::inset(window).x,
+                                        )
                                         .child(menu.clone());
                                     div()
                                         .absolute()
@@ -481,7 +484,7 @@ impl Menu {
 
 impl Render for Menu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let panel = self.panel(cx).into_any_element();
+        let panel = self.panel(window, cx).into_any_element();
         if self.is_submenu {
             return panel;
         }

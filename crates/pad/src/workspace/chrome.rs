@@ -16,7 +16,7 @@ use crate::{
     editor::EditorView,
     frame, macros,
     menu::Line,
-    problems,
+    problems, question,
     skin::{ActiveSkin, Skin},
     state::AppState,
     ui::{self, Named, Rounding},
@@ -1354,7 +1354,7 @@ impl Render for Workspace {
             self.tab_room = room;
             self.reveal_tab();
         }
-        let root = div()
+        let root = question::guard(div())
             .id("window")
             .key_context("Workspace")
             .track_focus(&self.focus)

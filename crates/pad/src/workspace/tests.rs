@@ -14,6 +14,7 @@ use super::{AppCommand as A, *};
 use crate::{
     commands,
     preferences::{Preferences, Section},
+    question,
 };
 
 const CODE: &str = "use std::io;\n\n/// Says hello.\nfn main() {\n\tlet name = \"Zoë 👋🏽\";\n\tif name.is_empty() {\n\t\treturn;\n\t}\n\tprintln!(\"{name} {}\", 1 + 2);\n}\n\nstruct Note {\n    title: String,\n}\n";
@@ -50,6 +51,8 @@ impl Bench {
         let folder = home.path().to_owned();
         cx.update(|cx| {
             crate::start(folder, cx);
+            // The tests answer for the system.
+            cx.reset_prompt_builder();
             restore(Vec::new(), cx);
         });
         cx.run_until_parked();
@@ -170,8 +173,21 @@ impl Bench {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(self.window.into(), keys);
-        self.settle();
+        self.keys_in(self.window.into(), keys);
+    }
+
+    /// Presses keys one after the other, and lets go of each.
+    fn keys_in(&mut self, window: AnyWindowHandle, keys: &str) {
+        for key in keys.split(' ') {
+            self.cx.simulate_keystrokes(window, key);
+            // It may have closed the window.
+            if self.cx.windows().contains(&window) {
+                let keystroke = gpui::Keystroke::parse(key.to_owned().leak()).unwrap();
+                let mut cx = gpui::VisualTestContext::from_window(window, &self.cx);
+                cx.simulate_event(gpui::KeyUpEvent { keystroke });
+            }
+            self.settle();
+        }
     }
 
     fn type_in(&mut self, text: &str) {
@@ -535,6 +551,94 @@ fn a_document_in_two_windows(cx: &mut TestAppContext) {
     assert!(bench.text().starts_with("// changed\n"));
 }
 
+#[gpui::test]
+fn questions_come_before_everything_else(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    bench.edit(Command::Insert("x".into()));
+    let text = bench.text();
+    bench.run(A::CloseTab);
+    assert!(bench.cx.has_pending_prompt());
+    // On a Mac the menu bar can be used while a window asks something.
+    bench.edit(Command::Insert("y".into()));
+    bench.run(A::NewNote);
+    bench.run(A::CloseTab);
+    bench.cx.simulate_prompt_answer("Cancel");
+    bench.settle();
+    assert!(!bench.cx.has_pending_prompt(), "it asked twice");
+    assert_eq!(bench.names(), ["main.rs"]);
+    assert_eq!(bench.text(), text);
+    bench.edit(Command::Insert("y".into()));
+    assert_ne!(bench.text(), text);
+}
+
+#[gpui::test]
+fn one_question_after_the_other(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let ask = |message: &'static str, bench: &mut Bench| {
+        let ask = |_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            let level = gpui::PromptLevel::Info;
+            question::ask(level, message, "", &["Yes", "No"], window, cx)
+        };
+        bench.window.update(&mut bench.cx, ask).unwrap()
+    };
+    let (first, second) = (ask("First?", &mut bench), ask("Second?", &mut bench));
+    bench.settle();
+    for question in ["First?", "Second?"] {
+        let (message, _) = bench.cx.pending_prompt().unwrap();
+        assert_eq!(message, question);
+        bench
+            .cx
+            .simulate_prompt_answer(if question == "First?" { "Yes" } else { "No" });
+        bench.settle();
+    }
+    let executor = bench.cx.foreground_executor().clone();
+    assert_eq!(executor.block_test(first), Some(0));
+    assert_eq!(executor.block_test(second), Some(1));
+    // Nobody waits for the answer to a question that went away.
+    drop(ask("Third?", &mut bench));
+    bench.run(A::NewNote);
+    assert_eq!(bench.names(), ["Note 1"]);
+}
+
+#[gpui::test]
+fn questions_by_keyboard(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.cx.update(question::draw_here);
+    bench.open("main.rs");
+    bench.edit(Command::Insert("x".into()));
+    let is_asking = |bench: &mut Bench| {
+        let look = |_: &mut Workspace, window: &mut Window, _: &mut Context<Workspace>| {
+            window.has_active_prompt()
+        };
+        bench.window.update(&mut bench.cx, look).unwrap()
+    };
+    for keys in [
+        "escape",
+        "tab enter",
+        "left left space",
+        "left left left enter",
+    ] {
+        bench.run(A::CloseTab);
+        assert!(is_asking(&mut bench), "{keys}");
+        bench.keys(keys);
+        assert!(!is_asking(&mut bench), "{keys}");
+        assert_eq!(bench.names(), ["main.rs"], "{keys}");
+        assert!(bench.is_modified(), "{keys}");
+        // The text has the keyboard again.
+        bench.type_in("y");
+        assert!(bench.text().contains('y'));
+        bench.keys("backspace");
+    }
+    // All the way around is the first answer again, which is to save.
+    bench.run(A::CloseTab);
+    bench.keys("shift-tab shift-tab shift-tab enter");
+    bench.wait(500);
+    assert!(bench.names().is_empty());
+    let saved = std::fs::read_to_string(bench.files.path().join("main.rs")).unwrap();
+    assert!(saved.starts_with('x'));
+}
+
 /// How far the tabs are scrolled, and how far they could be.
 fn tabs_scrolled(bench: &mut Bench) -> (f32, f32) {
     let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
@@ -869,19 +973,18 @@ impl Bench {
 
 #[gpui::test]
 fn the_settings_window_shows_everything(cx: &mut TestAppContext) {
-    let bench = Bench::new(cx);
+    let mut bench = Bench::new(cx);
     for section in Section::ALL {
         bench.cx.update(|cx| crate::preferences::open(section, cx));
         bench.settle();
     }
     let settings = bench.settings_window().expect("no settings window");
-    let mut cx = bench.cx.clone();
     for text in ["tab", "line end", "nothing like this", ""] {
-        cx.simulate_keystrokes(settings.into(), "ctrl-a cmd-a backspace");
-        cx.simulate_input(settings.into(), text);
+        bench.keys_in(settings.into(), "ctrl-a cmd-a backspace");
+        bench.cx.simulate_input(settings.into(), text);
     }
     for _ in 0..40 {
-        cx.simulate_keystrokes(settings.into(), "tab space escape");
+        bench.keys_in(settings.into(), "tab space escape");
     }
 }
 
@@ -909,7 +1012,7 @@ fn wander_in_settings(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> u
             5 | 6 => {
                 let key = keys[pick(keys.len())];
                 println!("key {key}");
-                bench.cx.simulate_keystrokes(window, key);
+                bench.keys_in(window, key);
             }
             7 => {
                 let text = TYPED[pick(TYPED.len())];
@@ -1016,7 +1119,7 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
             9 | 10 => {
                 let key = keys[pick(keys.len())];
                 println!("key {key}");
-                bench.cx.simulate_keystrokes(window, key);
+                bench.keys_in(window, key);
             }
             11 | 12 => {
                 let text = TYPED[pick(TYPED.len())];

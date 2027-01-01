@@ -17,6 +17,7 @@ mod palette;
 mod picker;
 mod preferences;
 mod problems;
+mod question;
 mod skin;
 mod state;
 mod ui;
@@ -157,6 +158,7 @@ fn start(folder: PathBuf, cx: &mut App) {
     cx.set_global(State::new(folder));
     state::apply_theme(cx.window_appearance(), cx);
     state::bind_keys(cx);
+    question::prepare(cx);
     cx.on_action(act);
     cx.on_app_quit(|cx| {
         workspace::prepare_to_quit(cx);

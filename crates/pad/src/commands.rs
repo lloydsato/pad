@@ -121,6 +121,26 @@ pub enum AppCommand {
 }
 
 impl AppCommand {
+    /// Whether it has nothing to do with what is in the window in front.
+    pub fn is_for_the_app(&self) -> bool {
+        matches!(
+            self,
+            Self::NewWindow
+                | Self::Quit
+                | Self::Settings
+                | Self::Shortcuts
+                | Self::OpenScripts
+                | Self::About
+                | Self::Website
+                | Self::Minimize
+                | Self::Zoom
+                | Self::FullScreen
+                | Self::Hide
+                | Self::HideOthers
+                | Self::ShowAll
+        )
+    }
+
     /// Whether it makes sense while no window with text is in front.
     pub fn works_without_window(&self) -> bool {
         matches!(

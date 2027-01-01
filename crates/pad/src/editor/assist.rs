@@ -20,6 +20,7 @@ use pad_core::{
 
 use super::{EditorView, ViewEvent};
 use crate::{
+    frame,
     skin::ActiveSkin,
     state::AppState,
     ui::{self, Named},
@@ -600,7 +601,7 @@ impl EditorView {
         let rows = offers.list.len().min(8) as f32;
         let height = rows * ROW + 10.0;
         // Above the line if there is no room below it.
-        let room = f32::from(window.viewport_size().height - place.bottom()) - 12.0;
+        let room = f32::from(frame::corner(window).y - place.bottom()) - 12.0;
         let (anchor, y) = if room < height && f32::from(place.top()) > height {
             (Anchor::BottomLeft, place.top() - px(5.0))
         } else {
@@ -687,7 +688,7 @@ impl EditorView {
                 anchored()
                     .anchor(anchor)
                     .position(point(place.left() - px(14.0), y))
-                    .snap_to_window_with_margin(px(8.0))
+                    .snap_to_window_with_margin(px(8.0) + frame::inset(window).x)
                     .child(popup),
             )
             .with_priority(1)

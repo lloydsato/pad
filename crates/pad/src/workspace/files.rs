@@ -25,7 +25,7 @@ use crate::{
     commands::{AppCommand, Do, What},
     compare::CompareView,
     editor::Run,
-    macros,
+    macros, question,
     state::{self, AppState, State},
 };
 
@@ -551,16 +551,18 @@ impl Workspace {
                 let message = format!("“{}” could not be saved.", name.to_string_lossy());
                 let detail = format!("{error}. Your text is safe here in the meantime.");
                 let answer = this.update_in(cx, |_, window, cx| {
-                    window.prompt(
+                    let answers = ["Save Somewhere Else", "OK"];
+                    question::ask(
                         PromptLevel::Warning,
                         &message,
-                        Some(&detail),
-                        &["Save Somewhere Else", "OK"],
+                        &detail,
+                        &answers,
+                        window,
                         cx,
                     )
                 });
                 let Ok(answer) = answer else { return false };
-                if answer.await != Ok(0) {
+                if answer.await != Some(0) {
                     return false;
                 }
                 let asked =
@@ -705,10 +707,10 @@ impl Workspace {
                 ["Save", "Don’t Save", "Cancel"],
             )
         };
-        let answer = window.prompt(PromptLevel::Info, &message, Some(detail), &answers, cx);
+        let answer = question::ask(PromptLevel::Info, &message, detail, &answers, window, cx);
         cx.spawn_in(window, async move |this, cx| {
             let should_close = match answer.await {
-                Ok(0) => {
+                Some(0) => {
                     let saving = this
                         .update_in(cx, |this, window, cx| this.save_buffer(&buffer, window, cx));
                     match saving {
@@ -716,7 +718,7 @@ impl Workspace {
                         Err(_) => false,
                     }
                 }
-                Ok(1) => true,
+                Some(1) => true,
                 _ => false,
             };
             if should_close {
@@ -782,16 +784,17 @@ impl Workspace {
                 count(number, "document has", "documents have")
             ),
         };
-        let answer = window.prompt(
+        let answer = question::ask(
             PromptLevel::Info,
             &message,
-            Some("They will be lost if you don’t save."),
+            "They will be lost if you don’t save.",
             &["Save All", "Don’t Save", "Cancel"],
+            window,
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
             match answer.await {
-                Ok(0) => {
+                Some(0) => {
                     for buffer in unsaved {
                         let saving = this.update_in(cx, |this, window, cx| {
                             this.save_buffer(&buffer, window, cx)
@@ -802,7 +805,7 @@ impl Workspace {
                         }
                     }
                 }
-                Ok(1) => {}
+                Some(1) => {}
                 _ => return,
             }
             let _ = this.update_in(cx, |this, window, cx| {
@@ -1095,19 +1098,18 @@ impl Workspace {
             convert(&buffer, cx);
             return;
         }
-        let answer = window.prompt(
+        let answer = question::ask(
             PromptLevel::Info,
             &format!("Use {} for “{name}”?", encoding.name()),
-            Some(
-                "Read the file again if it shows the wrong characters. Convert it to keep the \
-                 text as it is here and write it differently.",
-            ),
+            "Read the file again if it shows the wrong characters. Convert it to keep the text \
+             as it is here and write it differently.",
             &["Read Again", "Convert", "Cancel"],
+            window,
             cx,
         );
         cx.spawn(async move |_, cx| match answer.await {
-            Ok(0) => buffer.update(cx, |buffer, cx| buffer.reopen_as(encoding, cx)),
-            Ok(1) => cx.update(|cx| convert(&buffer, cx)),
+            Some(0) => buffer.update(cx, |buffer, cx| buffer.reopen_as(encoding, cx)),
+            Some(1) => cx.update(|cx| convert(&buffer, cx)),
             _ => {}
         })
         .detach();
@@ -1404,17 +1406,18 @@ async fn ask_about_encoding(
         encoding.name()
     );
     let answer = this.update_in(cx, |_, window, cx| {
-        window.prompt(
+        question::ask(
             PromptLevel::Info,
             &message,
-            Some("UTF-8 has every character there is. Nothing was written yet."),
+            "UTF-8 has every character there is. Nothing was written yet.",
             &["Save as UTF-8", "Show Them", "Cancel"],
+            window,
             cx,
         )
     });
     let Ok(answer) = answer else { return false };
     match answer.await {
-        Ok(0) => {
+        Some(0) => {
             let saving = this.update_in(cx, |this, window, cx| {
                 buffer.update(cx, |buffer, _| buffer.document.set_encoding(Encoding::Utf8));
                 this.save_to(buffer, path, window, cx)
@@ -1424,7 +1427,7 @@ async fn ask_about_encoding(
                 Err(_) => false,
             }
         }
-        Ok(1) => {
+        Some(1) => {
             let _ = this.update_in(cx, |this, window, cx| {
                 let text = buffer.read(cx).document.text().clone();
                 let ranges: Vec<Range<usize>> = offsets

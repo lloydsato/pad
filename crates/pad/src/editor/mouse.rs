@@ -9,6 +9,7 @@ use gpui::{
 use pad_core::{Edit, Selection, Selections, command::Command};
 
 use super::{EditorView, Kind, ViewEvent, element::Frame};
+use crate::frame;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -61,7 +62,7 @@ pub fn listen(
             let is_beside = !view.read(cx).is_field()
                 && event.position.x >= bounds.right()
                 && event.position.x < bounds.right() + px(8.0)
-                && event.position.x > window.viewport_size().width - px(10.0)
+                && event.position.x > frame::corner(window).x - px(10.0)
                 && (bounds.top()..bounds.bottom()).contains(&event.position.y);
             if hitbox.is_hovered(window) || is_beside {
                 view.update(cx, |view, cx| view.mouse_down(event, window, cx));
