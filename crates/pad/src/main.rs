@@ -41,6 +41,7 @@ use crate::{
     commands::{AppCommand, Do},
     instance::{Claim, Done, Incoming},
     state::State,
+    system::Asked,
     workspace::{GoTo, Wish},
 };
 
@@ -120,6 +121,19 @@ fn folder() -> PathBuf {
         .join(name)
 }
 
+/// The licenses of everything that Pad is built with. They come with the app,
+/// but are not there when it is run from where it was built.
+fn licenses() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let folder = program.parent()?;
+    let places = [
+        folder.join("../Resources/Licenses.txt"),
+        folder.join("../share/doc/pad/Licenses.txt"),
+        folder.join("Licenses.txt"),
+    ];
+    places.into_iter().find_map(|file| file.canonicalize().ok())
+}
+
 fn is_in_terminal() -> bool {
     io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal()
 }
@@ -127,10 +141,11 @@ fn is_in_terminal() -> bool {
 fn run(folder: PathBuf, claim: Claim, request: Request) {
     let incoming = instance::listen(&folder, &claim);
     let application = gpui_platform::application().with_assets(assets::Assets);
+    let (sender, asked) = mpsc::unbounded();
     // Files that the system hands over, at the start or at any time later.
-    let (sender, opened) = mpsc::unbounded();
+    let (opener, opened) = mpsc::unbounded();
     application.on_open_urls(move |urls| {
-        let _ = sender.unbounded_send(urls);
+        let _ = opener.unbounded_send(urls);
     });
     application.on_reopen(|cx| {
         if workspace::open_windows(cx).is_empty() {
@@ -144,6 +159,8 @@ fn run(folder: PathBuf, claim: Claim, request: Request) {
             Err(error) => eprintln!("Other programs cannot hand over files: {error}"),
         }
         open_what_the_system_sends(opened, cx);
+        answer_other_apps(asked, cx);
+        system::listen(sender);
         workspace::restore(wishes(&request, None), cx);
         if let Some(text) = request.text {
             workspace::open_text(text, None, cx);
@@ -168,6 +185,8 @@ fn start(folder: PathBuf, cx: &mut App) {
     })
     .detach();
     state::watch_settings(cx);
+    // Which key a shortcut is on depends on the keyboard.
+    cx.on_keyboard_layout_change(state::bind_keys).detach();
 }
 
 /// What is to be opened, as the window wants it.
@@ -211,6 +230,34 @@ fn open_what_the_system_sends(mut opened: mpsc::UnboundedReceiver<Vec<String>>, 
             if !wishes.is_empty() {
                 cx.update(|cx| workspace::open_from_outside(wishes, cx));
             }
+        }
+    })
+    .detach();
+}
+
+/// Does what is asked for while another app is in front.
+fn answer_other_apps(mut asked: mpsc::UnboundedReceiver<Asked>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while let Some(asked) = asked.next().await {
+            cx.update(|cx| {
+                match asked {
+                    Asked::Note(text) => workspace::open_text(text, None, cx),
+                    Asked::Open(text) => {
+                        let home = dirs::home_dir().unwrap_or_default();
+                        let targets = cli::files_named_in(&text, &home, |path| path.exists());
+                        if targets.is_empty() {
+                            workspace::open_text(text, None, cx);
+                        } else {
+                            let request = Request {
+                                targets,
+                                ..Request::default()
+                            };
+                            workspace::open_from_outside(wishes(&request, None), cx);
+                        }
+                    }
+                }
+                cx.activate(true);
+            });
         }
     })
     .detach();

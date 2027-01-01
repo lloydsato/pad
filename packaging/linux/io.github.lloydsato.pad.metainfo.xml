@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.lloydsato.pad</id>
+  <name>Pad</name>
+  <summary>Write notes, and edit text and code</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.lloydsato">
+    <name>The Pad contributors</name>
+  </developer>
+  <description>
+    <p>
+      Pad is a fast and friendly text editor that looks like a real writing pad. It opens at once,
+      stays light with very large files, and never loses what you write: notes that have no file
+      yet are there again the next time.
+    </p>
+    <p>What it does for you:</p>
+    <ul>
+      <li>Several cursors at once, and all other places of what is selected are highlighted</li>
+      <li>Find and replace with regular expressions, in one text, in all open ones or in a folder</li>
+      <li>A live filter for the lines of a log, bookmarks and five highlighters</li>
+      <li>Columns of CSV files that line up, and the path of every value in JSON, YAML and XML</li>
+      <li>Older versions of every file, and comparing two texts side by side</li>
+      <li>Macros, snippets, scripts of your own, and a command palette for everything</li>
+      <li>Warnings about invisible characters and ones that only look alike</li>
+      <li>Colours for more than 120 languages, split views, folding and six themes</li>
+    </ul>
+    <p>Pad never connects to the internet, has no accounts and sends nothing to anyone.</p>
+  </description>
+  <launchable type="desktop-id">io.github.lloydsato.pad.desktop</launchable>
+  <url type="homepage">https://github.com/lloydsato/pad</url>
+  <url type="bugtracker">https://github.com/lloydsato/pad/issues</url>
+  <url type="vcs-browser">https://github.com/lloydsato/pad</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#ffe483</color>
+    <color type="primary" scheme_preference="dark">#1a45c4</color>
+  </branding>
+  <provides>
+    <binary>pad</binary>
+  </provides>
+  <requires>
+    <display_length compare="ge">420</display_length>
+  </requires>
+  <supports>
+    <control>keyboard</control>
+    <control>pointing</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2027-01-01"/>
+  </releases>
+</component>

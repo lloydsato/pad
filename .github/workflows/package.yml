@@ -1,0 +1,82 @@
+# Builds what people download. Used by CI, and for a release.
+name: Package
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    name: Pad for macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+      - run: python3 -m venv venv && venv/bin/pip install --quiet dmgbuild==2.0.0
+      - run: PATH="$PWD/venv/bin:$PATH" packaging/macos/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Pad-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  linux:
+    name: Pad for Linux, ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { machine: x86_64, os: ubuntu-latest }
+          - { machine: aarch64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    # What is built with an old C library runs with every newer one.
+    container: ubuntu:22.04
+    steps:
+      - name: Tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            build-essential ca-certificates clang cmake curl git pkg-config python3 \
+            libfreetype-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          curl --proto '=https' -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ubuntu-22.04
+      - run: packaging/linux/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Pad-linux-${{ matrix.machine }}
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  windows:
+    name: Pad for Windows, ${{ matrix.machine }}
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [x86_64, aarch64]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.machine }}
+      - run: choco install innosetup --no-progress -y
+      - run: packaging\windows\build.ps1 -Machine ${{ matrix.machine }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Pad-windows-${{ matrix.machine }}
+          path: |
+            dist/*.zip
+            dist/*.exe
+          if-no-files-found: error

@@ -264,7 +264,7 @@ fn build() -> Vec<Entry> {
         });
     };
     macro_rules! app {
-        ($id:literal, $title:literal, $what:expr, $mac:literal, $other:literal) => {
+        ($id:expr, $title:literal, $what:expr, $mac:literal, $other:literal) => {
             add(group, $id, $title, What::App($what), ANYWHERE, $mac, $other)
         };
     }
@@ -531,6 +531,7 @@ fn build() -> Vec<Entry> {
     app!("open-settings-file", "Open Settings File", A::OpenSettingsFile, "", "");
     app!("website", "Pad on GitHub", A::Website, "", "");
     if cfg!(target_os = "macos") {
+        app!(NOTE_FROM_ANY_APP, "New Note from Any App", A::NewNote, "", "");
         app!("minimize", "Minimize", A::Minimize, "cmd-m", "");
         app!("zoom", "Zoom", A::Zoom, "", "");
         app!("hide", "Hide Pad", A::Hide, "cmd-h", "");
@@ -651,7 +652,7 @@ fn fixed_bindings() -> Vec<(&'static str, Command, Option<&'static str>)> {
 
 /// What a keyboard reports for a key press. Shift with a sign on the key is the
 /// sign above it and nothing else: `cmd-shift-[` arrives as `cmd-{`.
-fn as_typed(stroke: &str) -> Option<Keystroke> {
+pub fn as_typed(stroke: &str) -> Option<Keystroke> {
     const PLAIN: &str = "`1234567890-=[]\\;',./";
     const SHIFTED: &str = "~!@#$%^&*()_+{}|:\"<>?";
     let mut stroke = Keystroke::parse_with_os(stroke, OperatingSystem::Unknown).ok()?;
@@ -768,6 +769,9 @@ pub fn clash(keys: &str, id: &str, settings: &Settings) -> Option<Clash> {
     found
 }
 
+/// Its shortcuts work whatever app is in front.
+const NOTE_FROM_ANY_APP: &str = "note-from-any-app";
+
 /// Binds every shortcut anew. Returns what is wrong with the ones that are set.
 pub fn bind_keys(cx: &mut App) -> Vec<String> {
     let settings = cx.settings();
@@ -821,6 +825,11 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
     }
     cx.clear_key_bindings();
     cx.bind_keys(bindings);
+    #[cfg(target_os = "macos")]
+    for keys in system::listen_for_keys(&keys_of(NOTE_FROM_ANY_APP, &settings)) {
+        let keys = crate::ui::readable_keys(&keys).join(" ");
+        problems.push(format!("“{keys}” cannot be used in every app"));
+    }
     problems
 }
 
@@ -1136,6 +1145,20 @@ mod tests {
                 assert!((0..2).contains(&depth), "{menu}: {id}");
             }
             assert_eq!(depth, 0, "{menu}");
+        }
+    }
+
+    #[test]
+    fn the_documentation_names_real_commands() {
+        let page = include_str!("../../../docs/settings.md").replace("\r\n", "\n");
+        let example = page.split("```toml\n").nth(1).unwrap();
+        let (settings, _) = Settings::parse(example.split("\n```").next().unwrap());
+        assert!(!settings.shortcuts.is_empty());
+        for (id, shortcut) in &settings.shortcuts {
+            assert!(id.contains(':') || find(id).is_some(), "{id}");
+            for keys in shortcut.keys() {
+                assert!(canonical(keys).is_some(), "{keys}");
+            }
         }
     }
 

@@ -1185,11 +1185,22 @@ impl Preferences {
                     ),
             )
             .child(
-                div().pt(px(18.0)).flex().gap(px(8.0)).child(
-                    ui::button("website", "Pad on GitHub", false, cx)
-                        .h(px(32.0))
-                        .on_click(|_, _, cx| cx.open_url(crate::WEBSITE)),
-                ),
+                div()
+                    .pt(px(18.0))
+                    .flex()
+                    .gap(px(8.0))
+                    .child(
+                        ui::button("website", "Pad on GitHub", false, cx)
+                            .h(px(32.0))
+                            .on_click(|_, _, cx| cx.open_url(crate::WEBSITE)),
+                    )
+                    .children(crate::licenses().map(|file| {
+                        ui::button("licenses", "Licenses", false, cx)
+                            .h(px(32.0))
+                            .on_click(move |_, _, cx| {
+                                crate::workspace::open_files(vec![file.clone().into()], cx);
+                            })
+                    })),
             )
             .child(
                 div()

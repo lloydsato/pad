@@ -20,6 +20,7 @@ Options:
   -w, --wait        Wait until the files are closed again, for example as the
                     editor of git: git config --global core.editor \"pad --wait\"
   -n, --new-window  Open the files in a window of their own
+      --note        Start a new note, for example with a shortcut of your desktop
   -f, --foreground  Stay connected to the terminal
   -h, --help        Show this text
   -V, --version     Show the version
@@ -74,6 +75,7 @@ pub fn parse(
             Arg::Short('V' | 'v') | Arg::Long("version") => return Ok(Wanted::Version),
             Arg::Short('w') | Arg::Long("wait") => request.waits = true,
             Arg::Short('n') | Arg::Long("new-window") => request.new_window = true,
+            Arg::Long("note") => request.text = Some(String::new()),
             Arg::Short('f') | Arg::Long("foreground") => foreground = true,
             Arg::Value(value) if value == "-" => reads_input = true,
             Arg::Value(value) => {
@@ -100,6 +102,22 @@ pub fn parse(
 }
 
 /// Takes `file:12:8` apart, unless there is a file that is called just that.
+/// The files that a text from another app names, one in each line. `~` stands
+/// for the home folder.
+pub fn files_named_in(
+    text: &str,
+    home: &std::path::Path,
+    exists: impl Fn(&std::path::Path) -> bool,
+) -> Vec<Target> {
+    let quotes = ['"', '\'', '`', '“', '”', '‘', '’', '<', '>'];
+    let lines = text.lines().map(|line| line.trim().trim_matches(quotes));
+    let named = lines.filter(|line| !line.is_empty()).map(|line| {
+        let line = line.strip_prefix("~/").unwrap_or(line);
+        target(&line.into(), home, &exists)
+    });
+    named.filter(|target| exists(&target.path)).collect()
+}
+
 fn target(
     value: &OsString,
     folder: &std::path::Path,
@@ -157,6 +175,24 @@ mod tests {
                 .collect(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn files_in_a_selection() {
+        let exists = |path: &Path| path.starts_with("/home/ana");
+        let found = |text: &str| -> Vec<_> {
+            let found = files_named_in(text, Path::new("/home/ana"), exists);
+            let found = found.into_iter();
+            let shown = |target: Target| (target.path.display().to_string(), target.place);
+            found.map(shown).collect()
+        };
+        let file = |path: &str| (path.to_owned(), None);
+        assert_eq!(found(" /home/ana/a b.txt\n"), [file("/home/ana/a b.txt")]);
+        assert_eq!(
+            found("“~/x.rs”\n\n/other/y\n/home/ana/z"),
+            [file("/home/ana/x.rs"), file("/home/ana/z")]
+        );
+        assert_eq!(found(""), []);
     }
 
     #[test]

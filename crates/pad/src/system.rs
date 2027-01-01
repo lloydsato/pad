@@ -5,10 +5,312 @@ pub use mac::*;
 #[cfg(not(target_os = "macos"))]
 pub use others::*;
 
+/// What is wanted from Pad while another app is in front.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum Asked {
+    /// A new note with this in it.
+    Note(String),
+    /// The files whose paths are in a text.
+    Open(String),
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
-    use objc2::MainThreadMarker;
-    use objc2_app_kit::{NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu};
+    use std::{
+        cell::RefCell,
+        ffi::{c_ulong, c_void},
+        ptr::null_mut,
+        sync::OnceLock,
+    };
+
+    use futures::channel::mpsc::UnboundedSender;
+    use objc2::{
+        AnyThread, MainThreadMarker, define_class, msg_send,
+        rc::Retained,
+        runtime::{AnyObject, NSObject},
+    };
+    use objc2_app_kit::{
+        NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSPasteboard,
+        NSPasteboardTypeString,
+    };
+
+    use super::Asked;
+
+    static ASKED: OnceLock<UnboundedSender<Asked>> = OnceLock::new();
+
+    fn ask(asked: Asked) {
+        if let Some(sender) = ASKED.get() {
+            let _ = sender.unbounded_send(asked);
+        }
+    }
+
+    // ----- the menu “Services” of other apps ---------------------------------------
+
+    define_class!(
+        // SAFETY: Anything may be made out of NSObject, and nothing is dropped.
+        #[unsafe(super(NSObject))]
+        #[name = "PadServices"]
+        struct Services;
+
+        // The names are those in Info.plist.
+        impl Services {
+            #[unsafe(method(newNote:userData:error:))]
+            fn new_note(&self, board: &NSPasteboard, _: *mut AnyObject, _: *mut *mut AnyObject) {
+                ask(Asked::Note(text_on(board)));
+            }
+
+            #[unsafe(method(openSelection:userData:error:))]
+            fn open_selection(
+                &self,
+                board: &NSPasteboard,
+                _: *mut AnyObject,
+                _: *mut *mut AnyObject,
+            ) {
+                ask(Asked::Open(text_on(board)));
+            }
+        }
+    );
+
+    fn text_on(board: &NSPasteboard) -> String {
+        // SAFETY: It is a constant of the system.
+        let kind = unsafe { NSPasteboardTypeString };
+        let text = board.stringForType(kind);
+        text.map(|text| text.to_string()).unwrap_or_default()
+    }
+
+    /// Hears from now on what other apps want.
+    pub fn listen(sender: UnboundedSender<Asked>) {
+        let Some(main) = MainThreadMarker::new() else {
+            return;
+        };
+        if ASKED.set(sender).is_err() {
+            return;
+        }
+        let services = Services::alloc().set_ivars(());
+        // SAFETY: This is how every NSObject begins.
+        let services: Retained<Services> = unsafe { msg_send![super(services), init] };
+        let app = NSApplication::sharedApplication(main);
+        // SAFETY: It has the methods that Info.plist names.
+        unsafe { app.setServicesProvider(Some(&services)) };
+        // The system does not keep it, so nobody may ever let go of it.
+        std::mem::forget(services);
+    }
+
+    // ----- shortcuts that work in every app ----------------------------------------
+
+    #[repr(C)]
+    struct EventKind {
+        class: u32,
+        kind: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct HotKeyId {
+        signature: u32,
+        id: u32,
+    }
+
+    type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        static kTISPropertyUnicodeKeyLayoutData: *const c_void;
+
+        fn GetApplicationEventTarget() -> *mut c_void;
+        fn InstallEventHandler(
+            target: *mut c_void,
+            handler: Handler,
+            count: c_ulong,
+            kinds: *const EventKind,
+            data: *mut c_void,
+            installed: *mut *mut c_void,
+        ) -> i32;
+        fn RegisterEventHotKey(
+            code: u32,
+            modifiers: u32,
+            id: HotKeyId,
+            target: *mut c_void,
+            options: u32,
+            key: *mut *mut c_void,
+        ) -> i32;
+        fn UnregisterEventHotKey(key: *mut c_void) -> i32;
+
+        fn TISCopyCurrentASCIICapableKeyboardLayoutInputSource() -> *mut c_void;
+        fn TISGetInputSourceProperty(source: *mut c_void, key: *const c_void) -> *const c_void;
+        fn LMGetKbdType() -> u8;
+        fn UCKeyTranslate(
+            layout: *const c_void,
+            code: u16,
+            action: u16,
+            modifiers: u32,
+            keyboard: u32,
+            options: u32,
+            dead_keys: *mut u32,
+            most: c_ulong,
+            length: *mut c_ulong,
+            text: *mut u16,
+        ) -> i32;
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFDataGetBytePtr(data: *const c_void) -> *const u8;
+        fn CFRelease(what: *const c_void);
+    }
+
+    const fn four(letters: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*letters)
+    }
+
+    const COMMAND: u32 = 1 << 8;
+    const SHIFT: u32 = 1 << 9;
+    const OPTION: u32 = 1 << 11;
+    const CONTROL: u32 = 1 << 12;
+
+    thread_local! {
+        /// What is registered, so that it can be taken back.
+        static KEYS: RefCell<Vec<*mut c_void>> = const { RefCell::new(Vec::new()) };
+    }
+
+    extern "C" fn pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
+        ask(Asked::Note(String::new()));
+        0
+    }
+
+    /// Makes these the shortcuts for a new note, whatever app is in front.
+    /// Returns those that are none.
+    pub fn listen_for_keys(keys: &[String]) -> Vec<String> {
+        static HANDLER: OnceLock<()> = OnceLock::new();
+        // SAFETY: These are called the way that Apple describes, on the main
+        // thread, and only what was registered is taken back.
+        KEYS.with_borrow_mut(|registered| unsafe {
+            for key in registered.drain(..) {
+                UnregisterEventHotKey(key);
+            }
+            let target = GetApplicationEventTarget();
+            let mut refused = Vec::new();
+            for (id, keys) in (0..).zip(keys) {
+                HANDLER.get_or_init(|| {
+                    let pressing = EventKind {
+                        class: four(b"keyb"),
+                        kind: 5,
+                    };
+                    InstallEventHandler(target, pressed, 1, &pressing, null_mut(), null_mut());
+                });
+                let signature = four(b"Pad ");
+                let mut key = null_mut();
+                let status = match key_of(keys) {
+                    Some((code, modifiers)) => {
+                        let id = HotKeyId { signature, id };
+                        RegisterEventHotKey(code, modifiers, id, target, 0, &mut key)
+                    }
+                    None => -1,
+                };
+                if status == 0 && !key.is_null() {
+                    registered.push(key);
+                } else {
+                    refused.push(keys.clone());
+                }
+            }
+            refused
+        })
+    }
+
+    /// The key and the modifiers that the system knows a shortcut by. Only one
+    /// key at once is possible, and it has to come with a modifier unless it is
+    /// one of those at the top.
+    fn key_of(keys: &str) -> Option<(u32, u32)> {
+        let stroke = crate::commands::as_typed(keys)?;
+        let held = stroke.modifiers;
+        let mut modifiers = 0;
+        for (is_held, modifier) in [
+            (held.platform, COMMAND),
+            (held.shift, SHIFT),
+            (held.alt, OPTION),
+            (held.control, CONTROL),
+        ] {
+            if is_held {
+                modifiers |= modifier;
+            }
+        }
+        const AT_THE_TOP: [u32; 20] = [
+            122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80,
+            90,
+        ];
+        if let Some(number) = stroke.key.strip_prefix('f')
+            && let Ok(number) = number.parse::<usize>()
+        {
+            return Some((*AT_THE_TOP.get(number.checked_sub(1)?)?, modifiers));
+        }
+        if modifiers & !SHIFT == 0 {
+            return None;
+        }
+        if stroke.key == "space" {
+            return Some((49, modifiers));
+        }
+        let find = |with: u32| (0..=50).find(|code| typed_by(*code, with) == stroke.key);
+        match find(0) {
+            Some(code) => Some((code, modifiers)),
+            None => find(SHIFT).map(|code| (code, modifiers | SHIFT)),
+        }
+    }
+
+    /// What a key types on the keyboard that is in use.
+    fn typed_by(code: u32, modifiers: u32) -> String {
+        // SAFETY: What was copied is released, and the layout is not used after.
+        unsafe {
+            let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource();
+            if source.is_null() {
+                return String::new();
+            }
+            let layout = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData);
+            let (mut text, mut length, mut dead_keys) = ([0u16; 4], 0, 0);
+            if !layout.is_null() {
+                UCKeyTranslate(
+                    CFDataGetBytePtr(layout).cast(),
+                    code as u16,
+                    0,
+                    (modifiers >> 8) & 0xff,
+                    u32::from(LMGetKbdType()),
+                    // What waits for a second key types nothing by itself.
+                    1,
+                    &mut dead_keys,
+                    text.len() as c_ulong,
+                    &mut length,
+                    text.as_mut_ptr(),
+                );
+            }
+            CFRelease(source);
+            String::from_utf16_lossy(&text[..length as usize])
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn shortcuts_for_every_app() {
+            // On an American keyboard, as the machines for tests have it.
+            if typed_by(12, 0) != "q" || typed_by(18, SHIFT) != "!" {
+                return;
+            }
+            assert_eq!(key_of("ctrl-alt-n"), Some((45, CONTROL | OPTION)));
+            assert_eq!(key_of("cmd-shift-space"), Some((49, COMMAND | SHIFT)));
+            assert_eq!(key_of("ctrl-!"), Some((18, CONTROL | SHIFT)));
+            assert_eq!(key_of("f5"), Some((96, 0)));
+            assert_eq!(key_of("shift-f12"), Some((111, SHIFT)));
+            // Nobody could type any more.
+            assert_eq!(key_of("n"), None);
+            assert_eq!(key_of("shift-n"), None);
+            assert_eq!(key_of("cmd-k cmd-n"), None);
+            assert_eq!(key_of("cmd-ß"), None);
+            assert_eq!(key_of("f0"), None);
+        }
+    }
+
+    // ----- the menu bar ------------------------------------------------------------
 
     fn menu_bar() -> Option<(
         objc2::rc::Retained<NSApplication>,
@@ -61,6 +363,12 @@ mod mac {
 
 #[cfg(not(target_os = "macos"))]
 mod others {
+    use futures::channel::mpsc::UnboundedSender;
+
+    use super::Asked;
+
+    pub fn listen(_: UnboundedSender<Asked>) {}
+
     pub fn mark_menu_items(_: &[(&str, bool)]) {}
 
     pub fn finish_menu_bar() {}

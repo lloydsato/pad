@@ -95,6 +95,35 @@ impl Bench {
     }
 }
 
+/// What other apps and shortcuts of the system ask for.
+#[gpui::test]
+fn notes_from_outside(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let ask = |bench: &mut Bench, text: &str| {
+        let text = text.to_owned();
+        bench.cx.update(|cx| open_text(text, None, cx));
+        bench.settle();
+    };
+    let count = |bench: &mut Bench| everything_open(&bench.cx).into_iter().flatten().count();
+    // The empty note that is there is enough, however often it is asked for.
+    ask(&mut bench, "");
+    ask(&mut bench, "");
+    assert_eq!(count(&mut bench), 1);
+    ask(&mut bench, "from elsewhere");
+    assert_eq!(count(&mut bench), 1);
+    assert_eq!(bench.text(), "from elsewhere");
+    // It is ready to write, wherever the keyboard was before.
+    bench.run(A::ShowFiles);
+    ask(&mut bench, "");
+    bench.type_in("quick");
+    assert_eq!(bench.text(), "quick");
+    assert_eq!(count(&mut bench), 2);
+    // One that something was written in and taken out of again is still someone's.
+    bench.keys("backspace backspace backspace backspace backspace");
+    ask(&mut bench, "");
+    assert_eq!(count(&mut bench), 3);
+}
+
 /// The names of the documents that something was found in.
 fn found(bench: &mut Bench) -> Vec<String> {
     let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {

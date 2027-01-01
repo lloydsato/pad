@@ -302,17 +302,23 @@ pub fn open_new_window(wishes: Vec<Wish>, cx: &mut App) {
     open_with(None, wishes, cx);
 }
 
-/// Makes a note of text that comes from another program.
+/// Makes a note of text that comes from another program. Without any it is one
+/// to write on.
 pub fn open_text(text: String, waiting: Option<Rc<Done>>, cx: &mut App) {
-    let note = Buffer::note(cx);
-    note.update(cx, |note, cx| {
-        let end = note.document.text().len();
-        note.change_by(vec![pad_core::Edit::new(0..end, text)], cx);
-    });
-    until_closed(&note, waiting, cx);
+    let note = (!text.is_empty() || waiting.is_some()).then(|| Buffer::note(cx));
+    if let Some(note) = &note {
+        note.update(cx, |note, cx| {
+            let end = note.document.text().len();
+            note.change_by(vec![pad_core::Edit::new(0..end, text)], cx);
+        });
+        until_closed(note, waiting, cx);
+    }
     let show =
         move |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
-            workspace.show_buffer(note, window, cx);
+            match note {
+                Some(note) => workspace.show_buffer(note, window, cx),
+                None => workspace.show_empty_note(window, cx),
+            }
             window.activate_window();
         };
     if let Some(front) = front_window(cx) {

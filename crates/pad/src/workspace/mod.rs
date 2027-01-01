@@ -420,18 +420,32 @@ impl Workspace {
             self.activate(id, window, cx);
             return;
         }
-        let blank = self.active_tab().and_then(|tab| {
-            let other = tab.buffer()?.read(cx);
-            let is_blank = other.is_note()
-                && other.document.text().is_empty()
-                && !other.document.can_undo()
-                && !buffer.read(cx).is_note();
-            is_blank.then_some(tab.id)
-        });
+        let is_empty_note = |buffer: &Buffer| buffer.is_note() && buffer.document.text().is_empty();
+        let blank = self
+            .blank_tab(cx)
+            .filter(|_| !is_empty_note(buffer.read(cx)));
         let id = self.add_tab(Content::Page(buffer), window, cx);
         self.activate(id, window, cx);
         if let Some(blank) = blank {
             self.remove_tab(blank, window, cx);
+        }
+    }
+
+    /// The tab in front, if there is nothing but a note in it that was never
+    /// used.
+    fn blank_tab(&self, cx: &App) -> Option<usize> {
+        let tab = self.active_tab()?;
+        let buffer = tab.buffer()?.read(cx);
+        let document = &buffer.document;
+        let is_blank = buffer.is_note() && document.text().is_empty() && !document.can_undo();
+        is_blank.then_some(tab.id)
+    }
+
+    /// Something to write on, at once.
+    pub fn show_empty_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.blank_tab(cx) {
+            Some(tab) => self.activate(tab, window, cx),
+            None => self.show_buffer(Buffer::note(cx), window, cx),
         }
     }
 
