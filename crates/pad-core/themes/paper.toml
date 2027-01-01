@@ -1,0 +1,44 @@
+name = "Paper"
+dark = false
+
+[colors]
+desk = "#EEEEEC"
+sheet = "#FFFFFF"
+line = "#DDDDDA"
+ink = "#1D1F23"
+ink-soft = "#565A62"
+ink-faint = "#60656E"
+accent = "#1F4FD8"
+on-accent = "#FFFFFF"
+margin = "#EE9292"
+rule = "#DDDDDA"
+current-line = "#F4F6FC"
+selection = "#D3E0FF"
+hover = "#E3E3E0"
+field = "#FFFFFF"
+on-pen = "#1D1F23"
+added = "#DDF5D5"
+on-added = "#1B6B2C"
+removed = "#FFE1DE"
+on-removed = "#A8281C"
+unsaved = "#E08A00"
+saved = "#3C9A50"
+pens = ["#FFE566", "#B7F0A0", "#FFC0DB", "#AEDDFF", "#FFCC99"]
+
+[syntax]
+keyword = "#1F4FD8"
+type = "#7B3FC4"
+function = "#0A6C74"
+string = "#A63D2F"
+number = "#A44500"
+comment = "#3D6C45"
+punctuation = "#565A62"
+preprocessor = "#85590A"
+heading = { color = "#1F4FD8", bold = true }
+strong = { bold = true }
+emphasis = { italic = true }
+link = { color = "#1F4FD8", underline = true }
+inserted = "#1B6B2C"
+deleted = "#A8281C"
+error = "#A8281C"
+warning = "#A44500"

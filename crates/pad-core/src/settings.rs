@@ -1,0 +1,489 @@
+//! What can be set, and the file it is kept in.
+
+use std::{collections::BTreeMap, path::Path};
+
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use toml_edit::{DocumentMut, Item, Table};
+
+use crate::{
+    document::Indent, editor::Options, encoding::Encoding, line_ending::LineEnding, storage::Tidy,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Appearance {
+    /// Follows the system between light and dark.
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LineNumbers {
+    #[default]
+    On,
+    /// Counted from the line the caret is on.
+    Relative,
+    Off,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Invisibles {
+    Always,
+    /// Only in selected text.
+    #[default]
+    Selected,
+    Never,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Wrap {
+    #[default]
+    Off,
+    Window,
+    /// At the column set in `wrap-column`, or the window if that is narrower.
+    Column,
+}
+
+/// Everything, flat, so that the file reads like a list of switches.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct Settings {
+    /// Opens what was open last time, unsaved text included.
+    pub restore_windows: bool,
+    /// Lets other apps and the command line open files as tabs.
+    pub open_in_tabs: bool,
+    pub confirm_close: bool,
+    pub check_for_changes: bool,
+
+    pub appearance: Appearance,
+    pub light_theme: String,
+    pub dark_theme: String,
+    pub font: String,
+    pub font_size: f32,
+    /// As a multiple of the font size.
+    pub line_height: f32,
+    pub ligatures: bool,
+    pub line_numbers: LineNumbers,
+    pub page_margin: bool,
+    pub document_map: bool,
+    pub highlight_current_line: bool,
+    pub indent_guides: bool,
+    pub invisibles: Invisibles,
+    /// Columns to draw a line at.
+    pub rulers: Vec<usize>,
+    pub scroll_past_end: bool,
+    pub blink_caret: bool,
+
+    pub wrap: Wrap,
+    pub wrap_column: usize,
+    pub tab_width: usize,
+    pub indent_with_tabs: bool,
+    /// Uses what a file already does instead of the two settings above.
+    pub detect_indent: bool,
+    pub auto_indent: bool,
+    pub auto_close: bool,
+    pub continue_lists: bool,
+    pub copy_whole_line: bool,
+    pub suggest_words: bool,
+    pub highlight_same_words: bool,
+
+    /// Keeps a version of a file each time it is saved.
+    pub keep_versions: bool,
+    pub trim_trailing_blanks: bool,
+    pub final_newline: bool,
+    pub editor_config: bool,
+    pub encoding: String,
+    pub line_ending: String,
+    pub search_hidden_files: bool,
+    pub search_ignored_files: bool,
+
+    /// Languages for file names, such as `"*.conf" = "nginx"`.
+    pub file_types: BTreeMap<String, String>,
+    /// What is different for one language, by its id.
+    pub languages: BTreeMap<String, LanguageSettings>,
+    /// Shortcuts by command, such as `sort-lines = "cmd-alt-s"`. An empty one
+    /// takes the shortcut away.
+    pub shortcuts: BTreeMap<String, Shortcut>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Shortcut {
+    One(String),
+    Several(Vec<String>),
+}
+
+impl Shortcut {
+    pub fn keys(&self) -> Vec<&str> {
+        match self {
+            Self::One(keys) => vec![keys.as_str()],
+            Self::Several(list) => list.iter().map(String::as_str).collect(),
+        }
+        .into_iter()
+        .filter(|keys| !keys.is_empty())
+        .collect()
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct LanguageSettings {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tab_width: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub indent_with_tabs: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap: Option<Wrap>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trim_trailing_blanks: Option<bool>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            restore_windows: true,
+            open_in_tabs: true,
+            confirm_close: true,
+            check_for_changes: true,
+            appearance: Appearance::System,
+            light_theme: "Paper".into(),
+            dark_theme: "Ink".into(),
+            font: "JetBrains Mono".into(),
+            font_size: 13.5,
+            line_height: 1.63,
+            ligatures: false,
+            line_numbers: LineNumbers::On,
+            page_margin: true,
+            document_map: true,
+            highlight_current_line: true,
+            indent_guides: true,
+            invisibles: Invisibles::Selected,
+            rulers: Vec::new(),
+            scroll_past_end: true,
+            blink_caret: true,
+            wrap: Wrap::Off,
+            wrap_column: 80,
+            tab_width: 4,
+            indent_with_tabs: false,
+            detect_indent: true,
+            auto_indent: true,
+            auto_close: true,
+            continue_lists: true,
+            copy_whole_line: true,
+            suggest_words: true,
+            highlight_same_words: true,
+            keep_versions: true,
+            trim_trailing_blanks: false,
+            final_newline: false,
+            editor_config: true,
+            encoding: "UTF-8".into(),
+            line_ending: if cfg!(windows) { "CRLF" } else { "LF" }.into(),
+            search_hidden_files: false,
+            search_ignored_files: false,
+            file_types: BTreeMap::new(),
+            languages: BTreeMap::new(),
+            shortcuts: BTreeMap::new(),
+        }
+    }
+}
+
+impl Settings {
+    /// Keeps numbers within what makes sense, whatever the file says.
+    fn checked(mut self) -> Self {
+        let finite = |value: f32, default: f32| if value.is_finite() { value } else { default };
+        self.font_size = finite(self.font_size, 13.5).clamp(6.0, 72.0);
+        self.line_height = finite(self.line_height, 1.63).clamp(1.0, 3.0);
+        self.tab_width = self.tab_width.clamp(1, 16);
+        self.wrap_column = self.wrap_column.clamp(20, 1000);
+        self.rulers.retain(|column| (1..=1000).contains(column));
+        self.rulers.truncate(8);
+        self
+    }
+
+    /// Reads settings, skipping what does not make sense and saying so.
+    pub fn parse(source: &str) -> (Self, Vec<String>) {
+        let mut problems = Vec::new();
+        let document: DocumentMut = match source.parse() {
+            Ok(document) => document,
+            Err(error) => {
+                let error: toml_edit::TomlError = error;
+                return (Self::default(), vec![describe(&error, source)]);
+            }
+        };
+        let mut settings = Self::default();
+        let mut known = match toml_edit::ser::to_document(&settings) {
+            Ok(document) => document,
+            Err(_) => return (settings, problems),
+        };
+        for (key, item) in document.iter() {
+            if !known.contains_key(key) {
+                problems.push(format!("There is no setting called “{key}”"));
+                continue;
+            }
+            // One setting at a time, so that a mistake in one keeps the rest.
+            let previous = known.insert(key, item.clone());
+            match from_document::<Self>(known.clone()) {
+                Ok(next) => settings = next,
+                Err(message) => {
+                    problems.push(format!("“{key}” is not right: {message}"));
+                    if let Some(previous) = previous {
+                        known.insert(key, previous);
+                    }
+                }
+            }
+        }
+        (settings.checked(), problems)
+    }
+
+    /// The file with these settings in it. Comments, order and settings that
+    /// did not change are left as they were.
+    pub fn write_over(&self, source: &str) -> String {
+        let mut document: DocumentMut = source.parse().unwrap_or_default();
+        let new = toml_edit::ser::to_document(self).unwrap_or_default();
+        let default = toml_edit::ser::to_document(&Self::default()).unwrap_or_default();
+        let (old, _) = Self::parse(source);
+        let old = toml_edit::ser::to_document(&old).unwrap_or_default();
+        for (key, item) in new.iter() {
+            if plain(old.get(key)) == plain(Some(item)) {
+                continue;
+            }
+            if plain(default.get(key)) == plain(Some(item)) {
+                document.remove(key);
+            } else {
+                set(document.as_table_mut(), key, item);
+            }
+        }
+        document.to_string()
+    }
+
+    pub fn load(path: &Path) -> (Self, Vec<String>) {
+        match std::fs::read_to_string(path) {
+            Ok(source) => Self::parse(&source),
+            Err(_) => (Self::default(), Vec::new()),
+        }
+    }
+
+    pub fn indent_for(&self, language: &crate::syntax::Language) -> Indent {
+        let own = self.languages.get(&language.id);
+        let width = own.and_then(|own| own.tab_width).unwrap_or_else(|| {
+            // What the language is usually written with, unless the setting was
+            // changed on purpose.
+            match language.tab_size {
+                Some(width) if self.tab_width == Self::default().tab_width => width,
+                _ => self.tab_width,
+            }
+        });
+        let tabs = own
+            .and_then(|own| own.indent_with_tabs)
+            .or(language.insert_tabs)
+            .unwrap_or(self.indent_with_tabs);
+        Indent { width, tabs }
+    }
+
+    pub fn wrap_for(&self, language: &crate::syntax::Language) -> Wrap {
+        let own = self.languages.get(&language.id).and_then(|own| own.wrap);
+        own.unwrap_or(self.wrap)
+    }
+
+    pub fn tidy_for(&self, language: &crate::syntax::Language) -> Tidy {
+        let own = self.languages.get(&language.id);
+        Tidy {
+            trim_trailing: own
+                .and_then(|own| own.trim_trailing_blanks)
+                .unwrap_or(self.trim_trailing_blanks),
+            final_newline: self.final_newline,
+        }
+    }
+
+    pub fn options(&self) -> Options {
+        Options {
+            auto_close: self.auto_close,
+            auto_indent: self.auto_indent,
+            continue_lists: self.continue_lists,
+            copy_whole_line: self.copy_whole_line,
+            ..Options::default()
+        }
+    }
+
+    pub fn default_encoding(&self) -> Encoding {
+        self.encoding.parse().unwrap_or(Encoding::Utf8)
+    }
+
+    pub fn default_line_ending(&self) -> LineEnding {
+        [LineEnding::Lf, LineEnding::CrLf, LineEnding::Cr]
+            .into_iter()
+            .find(|ending| ending.name().eq_ignore_ascii_case(&self.line_ending))
+            .unwrap_or_default()
+    }
+}
+
+fn from_document<T: DeserializeOwned>(document: DocumentMut) -> Result<T, String> {
+    toml_edit::de::from_document(document).map_err(|error| {
+        let message = error.message().trim().to_owned();
+        message.lines().next().unwrap_or_default().to_owned()
+    })
+}
+
+fn describe(error: &toml_edit::TomlError, source: &str) -> String {
+    let line = error.span().map(|span| {
+        let upto = source.get(..span.start).unwrap_or(source);
+        upto.matches('\n').count() + 1
+    });
+    match line {
+        Some(line) => format!("Line {line}: {}", error.message()),
+        None => error.message().to_owned(),
+    }
+}
+
+/// An item without its comments and spacing, for comparing.
+fn plain(item: Option<&Item>) -> Option<String> {
+    fn strip(item: &Item) -> String {
+        match item {
+            Item::Table(table) => strip_table(table),
+            Item::Value(toml_edit::Value::InlineTable(table)) => {
+                strip_table(&table.clone().into_table())
+            }
+            Item::Value(toml_edit::Value::Array(list)) => {
+                let list: Vec<String> = list
+                    .iter()
+                    .map(|value| strip(&Item::Value(value.clone())))
+                    .collect();
+                format!("[{}]", list.join(","))
+            }
+            Item::Value(value) => {
+                let mut value = value.clone();
+                value.decor_mut().clear();
+                value.to_string().trim().to_owned()
+            }
+            Item::ArrayOfTables(list) => list.iter().map(strip_table).collect(),
+            Item::None => String::new(),
+        }
+    }
+    fn strip_table(table: &Table) -> String {
+        let mut entries: Vec<String> = table
+            .iter()
+            .map(|(key, item)| format!("{key}={}", strip(item)))
+            .collect();
+        entries.sort();
+        format!("{{{}}}", entries.join(","))
+    }
+    item.map(strip)
+}
+
+/// Puts a value in, keeping the comment beside the old one.
+fn set(table: &mut Table, key: &str, item: &Item) {
+    match item {
+        Item::Value(toml_edit::Value::InlineTable(new)) => {
+            set(table, key, &Item::Table(new.clone().into_table()));
+        }
+        Item::Table(new) => {
+            let entry = table
+                .entry(key)
+                .or_insert_with(|| Item::Table(Table::new()));
+            let Some(old) = entry.as_table_mut() else {
+                *entry = item.clone();
+                return;
+            };
+            let gone: Vec<String> = old
+                .iter()
+                .map(|(key, _)| key.to_owned())
+                .filter(|key| !new.contains_key(key))
+                .collect();
+            for key in gone {
+                old.remove(&key);
+            }
+            for (key, item) in new {
+                if plain(old.get(key)) != plain(Some(item)) {
+                    set(old, key, item);
+                }
+            }
+        }
+        Item::Value(new) => match table.get_mut(key) {
+            Some(Item::Value(old)) => {
+                let decor = old.decor().clone();
+                *old = new.clone();
+                *old.decor_mut() = decor;
+            }
+            _ => {
+                table.insert(key, item.clone());
+            }
+        },
+        _ => {
+            table.insert(key, item.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_keeps_its_comments() {
+        let source = "# My settings\nfont-size = 15 # easier to read\ntab-width = 2\n\n[file-types]\n\"*.conf\" = \"nginx\" # servers\n";
+        let (mut settings, problems) = Settings::parse(source);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!((settings.font_size, settings.tab_width), (15.0, 2));
+        assert_eq!(settings.write_over(source), source);
+
+        settings.font_size = 16.0;
+        settings.tab_width = 4;
+        settings.light_theme = "Steno".into();
+        settings
+            .file_types
+            .insert("Jenkinsfile".into(), "groovy".into());
+        let written = settings.write_over(source);
+        assert!(
+            written.starts_with("# My settings\nfont-size = 16.0 # easier to read\n"),
+            "{written}"
+        );
+        assert!(written.contains("\"*.conf\" = \"nginx\" # servers"));
+        assert!(written.contains("light-theme = \"Steno\""));
+        // Back to what is usual: no need to mention it.
+        assert!(!written.contains("tab-width"));
+        assert_eq!(Settings::parse(&written), (settings, Vec::new()));
+    }
+
+    #[test]
+    fn mistakes_cost_only_the_setting_they_are_in() {
+        let (settings, problems) =
+            Settings::parse("font-size = 'big'\ntab-width = 3\nfoo = 1\nline-height = 90\n");
+        assert_eq!(settings.tab_width, 3);
+        assert_eq!(settings.font_size, 13.5);
+        assert_eq!(settings.line_height, 3.0);
+        assert_eq!(problems.len(), 2);
+        assert!(problems[0].contains("font-size"), "{problems:?}");
+        assert!(problems[1].contains("foo"));
+        let (settings, problems) = Settings::parse("tab-width = 3\nfont = ");
+        assert_eq!(settings, Settings::default());
+        assert!(problems[0].starts_with("Line 2"), "{problems:?}");
+    }
+
+    #[test]
+    fn a_language_can_have_its_own() {
+        let (settings, problems) = Settings::parse(
+            "[languages.go]\ntab-width = 8\nwrap = 'window'\n[shortcuts]\nsort-lines = 'cmd-k s'\nundo = ['cmd-z', '']\n",
+        );
+        assert!(problems.is_empty(), "{problems:?}");
+        let registry = crate::syntax::Registry::builtin();
+        let go = registry.by_name("go").unwrap();
+        assert_eq!(
+            settings.indent_for(&go),
+            Indent {
+                width: 8,
+                tabs: true
+            }
+        );
+        assert_eq!(settings.wrap_for(&go), Wrap::Window);
+        let json = registry.by_name("json").unwrap();
+        assert_eq!(settings.indent_for(&json).width, 2);
+        assert_eq!(settings.shortcuts["undo"].keys(), ["cmd-z"]);
+        let written = settings.write_over("");
+        assert_eq!(Settings::parse(&written).0, settings, "{written}");
+    }
+}

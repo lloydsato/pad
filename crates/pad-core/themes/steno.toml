@@ -1,0 +1,22 @@
+name = "Steno"
+based-on = "Paper"
+ruled = true
+
+[colors]
+desk = "#DCE9D3"
+sheet = "#EEF6E8"
+line = "#C6D8BA"
+ink = "#1E2D1F"
+ink-soft = "#48584A"
+ink-faint = "#536355"
+margin = "#D08E80"
+rule = "#CBDEC0"
+current-line = "#E2F0D8"
+selection = "#CFE0F2"
+hover = "#CFE0C4"
+
+[syntax]
+number = "#A34400"
+comment = "#3C6B44"
+preprocessor = "#845808"
+warning = "#A34400"

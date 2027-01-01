@@ -1,0 +1,37 @@
+name = "Blueprint"
+based-on = "Ink"
+ruled = true
+
+[colors]
+desk = "#0E2C4D"
+sheet = "#14385F"
+line = "#26507F"
+ink = "#EAF2FC"
+ink-soft = "#B4CBE6"
+ink-faint = "#95B2D2"
+accent = "#FFD978"
+on-accent = "#14233A"
+margin = "#5F93CC"
+rule = "#1D466F"
+current-line = "#1A4370"
+selection = "#26558A"
+hover = "#1A4370"
+field = "#1A4370"
+on-added = "#92D99F"
+on-removed = "#FFB7AB"
+
+[syntax]
+keyword = "#95CEFF"
+type = "#D6C2FF"
+function = "#9BE8DE"
+string = "#FFC7A6"
+number = "#FFD978"
+comment = "#A9D3B3"
+punctuation = "#B4CBE6"
+preprocessor = "#E2C57D"
+heading = { color = "#95CEFF", bold = true }
+link = { color = "#FFD978", underline = true }
+inserted = "#92D99F"
+deleted = "#FFB7AB"
+error = "#FFB7AB"
+warning = "#FFD978"

@@ -1,0 +1,22 @@
+name = "Legal Pad"
+based-on = "Paper"
+ruled = true
+margin = "double"
+
+[colors]
+desk = "#F3E6A2"
+sheet = "#FFF6C6"
+line = "#E0D28C"
+ink = "#1E2A4A"
+ink-soft = "#4C5168"
+ink-faint = "#605F51"
+margin = "#E2857F"
+rule = "#CFDDE2"
+current-line = "#FFF0A8"
+selection = "#DCE6F4"
+hover = "#E8DA92"
+
+[syntax]
+number = "#A84900"
+comment = "#407048"
+warning = "#A84900"

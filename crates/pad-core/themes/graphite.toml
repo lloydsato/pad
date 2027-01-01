@@ -1,0 +1,30 @@
+name = "Graphite"
+based-on = "Ink"
+
+[colors]
+desk = "#242526"
+sheet = "#2E2F31"
+line = "#3D3F41"
+ink = "#E8E7E4"
+ink-soft = "#B5B4B0"
+ink-faint = "#A7A6A2"
+accent = "#FFCB47"
+on-accent = "#2A2410"
+margin = "#6E6256"
+rule = "#3D3F41"
+current-line = "#36373A"
+selection = "#4E4730"
+hover = "#36373A"
+field = "#3A3B3E"
+
+[syntax]
+keyword = "#FFCB47"
+type = "#E6B8A2"
+function = "#BFD8C4"
+string = "#D8C9A8"
+number = "#F7A564"
+comment = "#ADBAAE"
+punctuation = "#B8B7B3"
+heading = { color = "#FFCB47", bold = true }
+link = { color = "#FFCB47", underline = true }
+warning = "#F7A564"

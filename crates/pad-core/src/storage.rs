@@ -33,6 +33,20 @@ impl Stamp {
     }
 }
 
+impl Stamp {
+    pub fn length(&self) -> u64 {
+        self.length
+    }
+
+    /// When it was changed, counted from 1970.
+    pub fn nanoseconds(&self) -> u128 {
+        self.modified
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .unwrap_or_default()
+            .as_nanos()
+    }
+}
+
 /// A file as it was read.
 #[derive(Clone, Debug)]
 pub struct Loaded {

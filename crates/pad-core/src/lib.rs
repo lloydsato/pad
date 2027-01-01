@@ -23,10 +23,13 @@ pub mod line_ending;
 pub mod marks;
 pub mod search;
 pub mod selection;
+pub mod session;
+pub mod settings;
 pub mod stats;
 pub mod storage;
 pub mod syntax;
 pub mod text;
+pub mod theme;
 pub mod transform;
 
 #[cfg(test)]

@@ -1,0 +1,44 @@
+name = "Ink"
+dark = true
+
+[colors]
+desk = "#121316"
+sheet = "#1A1B1F"
+line = "#2B2D33"
+ink = "#DCDFE6"
+ink-soft = "#A3A8B3"
+ink-faint = "#898E99"
+accent = "#8EA8FF"
+on-accent = "#0F1322"
+margin = "#8A3F4A"
+rule = "#2B2D33"
+current-line = "#212329"
+selection = "#2B3963"
+hover = "#212329"
+field = "#24262C"
+on-pen = "#FFFFFF"
+added = "#1E3A25"
+on-added = "#8FD69D"
+removed = "#4A2322"
+on-removed = "#FF9D92"
+unsaved = "#F0A33A"
+saved = "#5DBB72"
+pens = ["#7A6412", "#2F6B2A", "#7C2F54", "#1F587E", "#7E4A17"]
+
+[syntax]
+keyword = "#8EA8FF"
+type = "#C6A6FB"
+function = "#6CCBC8"
+string = "#EBA08C"
+number = "#F2AE72"
+comment = "#82B28D"
+punctuation = "#A3A8B3"
+preprocessor = "#D9BC74"
+heading = { color = "#8EA8FF", bold = true }
+strong = { bold = true }
+emphasis = { italic = true }
+link = { color = "#8EA8FF", underline = true }
+inserted = "#8FD69D"
+deleted = "#FF9D92"
+error = "#FF9D92"
+warning = "#F2AE72"
