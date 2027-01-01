@@ -1,0 +1,26 @@
+[package]
+name = "pad"
+description = "A fast, friendly, native text editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Compile Metal shaders when the app starts instead of at build time, so that
+# building on a Mac needs only the Command Line Tools and not the full Xcode.
+runtime-shaders = ["gpui_platform/runtime_shaders"]
+
+[dependencies]
+pad-core.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true

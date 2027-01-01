@@ -1,0 +1,34 @@
+[package]
+name = "pad-core"
+description = "The text engine behind Pad: buffer, selections, search, syntax and encodings, with no UI attached"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chardetng.workspace = true
+encoding_rs.workspace = true
+fancy-regex.workspace = true
+ignore.workspace = true
+memchr.workspace = true
+regex.workspace = true
+regex-automata.workspace = true
+ropey.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+similar.workspace = true
+smallvec.workspace = true
+toml.workspace = true
+unicode-segmentation.workspace = true
+unicode-width.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
