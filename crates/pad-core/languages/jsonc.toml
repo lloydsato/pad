@@ -1,0 +1,13 @@
+name = "JSON with Comments"
+extends = "json"
+extensions = ["jsonc", "json5", "code-workspace", "sublime-settings", "sublime-keymap", "sublime-project", "hjson"]
+filenames = ["tsconfig.json", "jsconfig.json", ".jshintrc", "devcontainer.json", ".eslintrc.json", "launch.json", "tasks.json"]
+[[rules]]
+match = "(\\b{id}|'(?:[^'\\\\]|\\\\.)*')(\\s*:)"
+styles = ["property", "punctuation"]
+[[rules]]
+match = "'(?:[^'\\\\]|\\\\.)*'"
+style = "string"
+[[rules]]
+match = '[-+]?(?:\.[0-9]+|0[xX][0-9A-Fa-f]+|Infinity|NaN)'
+style = "number"

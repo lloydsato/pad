@@ -1,0 +1,15 @@
+name = "Mermaid"
+extensions = ["mmd", "mermaid"]
+line_comment = "%%"
+strings = ['"']
+word_chars = "-"
+folding = "indent"
+[words]
+keyword = "activate actor alt and architecture-beta as autonumber block-beta break class classDef classDiagram click critical deactivate direction else end erDiagram flowchart gantt gitGraph graph journey kanban link linkStyle loop mindmap namespace note opt over par participant pie quadrantChart rect requirementDiagram section sequenceDiagram state stateDiagram stateDiagram-v2 style subgraph timeline title xychart-beta"
+constant = "TB TD BT RL LR left right"
+[[rules]]
+match = '(?:[-=.<ox|]*[-=.~]{2,}[->x|o)]*)'
+style = "operator"
+[[rules]]
+match = '\|[^|]*\|'
+style = "string"

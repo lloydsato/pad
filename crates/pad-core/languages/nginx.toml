@@ -1,0 +1,32 @@
+name = "Nginx"
+extensions = ["nginx", "nginxconf", "vhost"]
+filenames = ["nginx.conf", "fastcgi_params", "mime.types"]
+line_comment = "#"
+standard_rules = false
+word_chars = "-"
+folding = "brackets"
+[[rules]]
+match = '(?:^|[{;])\s*([a-z_]+)'
+styles = ["keyword"]
+style = "punctuation"
+[[rules]]
+match = '\$\{?[A-Za-z_][0-9A-Za-z_]*\}?'
+style = "variable"
+[[rules]]
+match = '(?:^|\s)(~\*?|\^~|=)(\s+)([^\s{;]+)'
+styles = ["operator", "", "regex"]
+style = "text"
+[[rules]]
+match = '\b\d+(?:[kmgsdhwMy]|ms)?\b'
+style = "number"
+[[rules]]
+match = '\b(?:on|off|auto|default_server|ssl|http2|permanent|redirect|last|break)\b'
+style = "constant"
+[[rules]]
+match = '[{};]'
+style = "punctuation"
+[[rules]]
+match = '''[^\s{};$"'#]+'''
+[[symbols]]
+kind = "section"
+match = '^\s*(?P<name>(?:server|http|events|upstream|location|map|types|if|geo|stream)\b[^{]*?)\s*\{'

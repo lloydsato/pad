@@ -1,0 +1,57 @@
+name = "Lisp"
+extensions = ["lisp", "lsp", "cl", "el", "asd", "fasl", "emacs"]
+filenames = [".emacs", ".spacemacs", "Cask"]
+aliases = ["commonlisp", "elisp", "emacs-lisp", "sbcl"]
+line_comment = ";"
+block_comment = ["#|", "|#"]
+nested_comments = true
+strings = []
+multiline_strings = ['"']
+word_chars = "-*+!?<>=/&%$"
+standard_rules = false
+folding = "brackets"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""']
+[words]
+keyword = "and begin block case catch cond cond-expand condition-case declare defclass defconst defconstant defcustom defface defgeneric define define-record-type define-syntax define-values defmacro defmethod defmodule defpackage defparameter defstruct defsubst deftype defun defvar delay do dolist dotimes ecase else eval-when flet for forall guard handler-case if ignore-errors import in-package interactive labels lambda let let* let-values letrec letrec* library loop macrolet match module multiple-value-bind named-lambda not or parameterize prog1 prog2 progn provide quasiquote quote require return return-from save-excursion set! setf setq struct syntax-rules tagbody throw typecase unless unquote unwind-protect use-package when while with-open-file with-slots"
+constant = "nil t else"
+[declares]
+defun = "function"
+defmacro = "function"
+defmethod = "function"
+defgeneric = "function"
+defsubst = "function"
+defvar = "variable"
+defparameter = "variable"
+defcustom = "variable"
+defconst = "constant"
+[[rules]]
+match = '#\\(?:[A-Za-z]+|.)'
+style = "string"
+[[rules]]
+match = '#[tf]\b|#(?:true|false)\b'
+style = "constant"
+[[rules]]
+match = "#?[:'][0-9A-Za-z_*+!?<>=/&%$.-]+"
+style = "label"
+[[rules]]
+match = '[-+]?(?:\d+(?:[./]\d+)?(?:[eE][-+]?\d+)?|#[xX][0-9A-Fa-f]+|#[bB][01]+)\b'
+style = "number"
+[[rules]]
+match = '[A-Za-z_*+!?<>=/&%$:~^\x80-\xff-][0-9A-Za-z_*+!?<>=/&%$.:~^\x80-\xff-]*'
+words = true
+[[rules]]
+match = "['`,@]+"
+style = "operator"
+[[rules]]
+match = '[()\[\]{}]'
+style = "punctuation"
+[[symbols]]
+kind = "function"
+match = '^\s*\((?:defun|defmacro|defmethod|defgeneric|defsubst|define|define-syntax|cl-defun|cl-defmacro)\*?\s+\(?(?P<name>[^\s()]+)'
+[[symbols]]
+kind = "variable"
+match = '^\s*\((?:defvar|defparameter|defconst|defconstant|defcustom)\s+(?P<name>[^\s()]+)'
+[[symbols]]
+kind = "class"
+match = '^\s*\((?:defclass|defstruct|cl-defstruct|struct|define-record-type)\s+\(?(?P<name>[^\s()]+)'

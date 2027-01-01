@@ -1,0 +1,20 @@
+name = "Groovy"
+extends = "java"
+extensions = ["groovy", "gradle", "gvy"]
+filenames = ["Jenkinsfile"]
+multiline_strings = ['"""', "'''"]
+
+[words]
+keyword = "as def in trait"
+
+[declares]
+def = "function"
+
+[states.'in-string "']
+rules = [
+  { match = '\$\{[^}]*\}|\${id}', style = "variable" },
+]
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:def|task)\s+(?P<name>{id})'

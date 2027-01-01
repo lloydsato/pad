@@ -1,0 +1,123 @@
+name = "Rust"
+extensions = ["rs", "ron"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+nested_comments = true
+strings = []
+multiline_strings = ['"']
+calls = "function"
+capitalized = "type"
+uppercase = "constant"
+folding = "brackets"
+indent_after = '(?:\b(?:where|match)|=>|=)\s*$'
+auto_close = ["()", "[]", "{}", '""', "||"]
+
+[words]
+keyword = "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self static struct super trait type union unsafe use where while yield macro_rules"
+type = "bool char f16 f32 f64 f128 i8 i16 i32 i64 i128 isize str u8 u16 u32 u64 u128 usize Self"
+constant = "true false None Some Ok Err"
+
+[declares]
+fn = "function"
+struct = "type"
+enum = "type"
+trait = "type"
+type = "type"
+union = "type"
+mod = "text"
+
+[[rules]]
+match = '//[/!].*'
+style = "doc"
+
+[[rules]]
+match = '/\*[*!](?:[^/]|$)'
+push = "doc-block"
+
+[[rules]]
+match = '#!?\['
+style = "attribute"
+push = "attribute"
+
+[[rules]]
+match = '\b(?:br|cr|r)(#*)"'
+push = "raw-string"
+remember = 1
+
+[[rules]]
+match = '\b[bc]"'
+style = "string"
+push = 'string "'
+
+[[rules]]
+match = '''b?'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\x80-\xff]|[\xc2-\xf4][\x80-\xbf]+)\''''
+style = "string"
+
+[[rules]]
+match = '''(')([A-Za-z_][0-9A-Za-z_]*)'''
+style = "label"
+
+[[rules]]
+match = '(\br#)({id})'
+styles = ["punctuation", ""]
+
+[[rules]]
+match = '(\$)({id})'
+style = "variable"
+
+[[rules]]
+match = '({id}!)\s*(?:{id}\s*)?[(\[{]'
+style = "macro"
+stop_after = 1
+
+[states.doc-block]
+style = "doc"
+end = '\*/'
+rules = [{ match = '/\*', push = "doc-block" }]
+
+[states.raw-string]
+style = "string"
+end_literal = '"{}'
+
+[states.attribute]
+style = "attribute"
+end = '\]'
+rules = [
+  { match = '\[', push = "attribute" },
+  { match = '"(?:[^"\\]|\\.)*"', style = "string" },
+]
+
+[states.'in-string "']
+rules = [{ match = '\{(?:[0-9A-Za-z_]*(?::[^{}"]*)?)\}|\{\{|\}\}', style = "escape" }]
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:const\s+)?(?:async\s+)?(?:unsafe\s+)?(?:extern\s+(?:"[^"]*"\s+)?)?fn\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:pub(?:\([^)]*\))?\s+)?(?:struct|union)\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "enum"
+match = '^\s*(?:pub(?:\([^)]*\))?\s+)?enum\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "interface"
+match = '^\s*(?:pub(?:\([^)]*\))?\s+)?(?:unsafe\s+)?trait\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "module"
+match = '^\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+(?P<name>{id})\s*\{'
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:unsafe\s+)?impl\b(?:<[^{]*?>)?\s+(?P<name>[^{]+?)\s*(?:\{|where|$)'
+
+[[symbols]]
+kind = "macro"
+match = '^\s*macro_rules!\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "constant"
+match = '^(?:pub(?:\([^)]*\))?\s+)?(?:const|static)\s+(?:mut\s+)?(?P<name>[A-Z_][0-9A-Z_]*)\s*:'

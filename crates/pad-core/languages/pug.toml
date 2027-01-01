@@ -1,0 +1,45 @@
+name = "Pug"
+extensions = ["pug", "jade"]
+aliases = ["jade"]
+line_comment = "//"
+strings = []
+standard_rules = false
+folding = "indent"
+tab_size = 2
+[[rules]]
+match = '^(\s*)(doctype\b.*)'
+styles = ["", "preprocessor"]
+[[rules]]
+match = '^\s*(?:extends|include|block|append|prepend|mixin|if|else|unless|case|when|default|each|while|for)\b'
+style = "keyword"
+[[rules]]
+match = '^\s*[-=].*'
+style = "text"
+[[rules]]
+match = '^(\s*)([A-Za-z][0-9A-Za-z:-]*)'
+styles = ["", "tag"]
+[[rules]]
+match = '\.[A-Za-z_-][0-9A-Za-z_-]*'
+style = "type"
+when = "after-value"
+[[rules]]
+match = '#[A-Za-z_-][0-9A-Za-z_-]*'
+style = "label"
+[[rules]]
+match = '\('
+style = "punctuation"
+push = "attributes"
+[[rules]]
+match = '[#!]\{[^}]*\}'
+style = "variable"
+[[rules]]
+match = '\s+\S.*'
+[states.attributes]
+end = '\)'
+end_style = "punctuation"
+rules = [
+  { match = '''"[^"]*"|'[^']*'|`[^`]*`''', style = "string" },
+  { match = '[0-9A-Za-z_:@.-]+', style = "attribute" },
+  { match = '!?=', style = "operator" },
+  { match = '\(', push = "attributes", style = "punctuation" },
+]

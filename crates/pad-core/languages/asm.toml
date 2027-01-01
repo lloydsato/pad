@@ -1,0 +1,39 @@
+name = "Assembly"
+extensions = ["asm", "s", "nasm", "masm", "a51", "inc-asm", "z80", "6502", "ll"]
+aliases = ["assembler", "nasm", "x86asm", "armasm", "llvm"]
+line_comment = [";", "//", "#"]
+block_comment = ["/*", "*/"]
+ignore_case = true
+strings = ['"', "'"]
+word_chars = "."
+standard_rules = false
+folding = "indent"
+tab_size = 8
+[words]
+type = "al ah ax eax rax bl bh bx ebx rbx cl ch cx ecx rcx dl dh dx edx rdx si esi rsi sil di edi rdi dil bp ebp rbp bpl sp esp rsp spl ip eip rip r8 r9 r10 r11 r12 r13 r14 r15 r8d r9d r10d r11d r12d r13d r14d r15d r0 r1 r2 r3 r4 r5 r6 r7 x0 x1 x2 x3 x4 x5 x6 x7 x8 x9 x10 x11 x12 x13 x14 x15 x16 x17 x18 x19 x20 x21 x22 x23 x24 x25 x26 x27 x28 x29 x30 w0 w1 w2 w3 w4 w5 w6 w7 w8 lr pc fp wzr xzr cs ds es fs gs ss xmm0 xmm1 xmm2 xmm3 xmm4 xmm5 xmm6 xmm7 ymm0 ymm1 ymm2 ymm3 zero ra gp tp t0 t1 t2 t3 t4 t5 t6 s0 s1 s2 s3 s4 s5 a0 a1 a2 a3 a4 a5 a6 a7"
+keyword = "byte word dword qword tbyte oword ptr offset near far short proc endp segment ends assume db dw dd dq dt resb resw resd resq equ times global extern section bits org macro endm end include incbin align struc endstruc"
+[[rules]]
+match = '^\s*([0-9A-Za-z_.$@?]+)(:)'
+styles = ["label", "punctuation"]
+style = "text"
+[[rules]]
+match = '^\s*[.%][A-Za-z_]+'
+style = "preprocessor"
+[[rules]]
+match = '^(\s+)([A-Za-z][0-9A-Za-z.]*)\b'
+styles = ["", "function"]
+[[rules]]
+match = '[$#%]?\b(?:0x[0-9a-f]+|[0-9][0-9a-f]*h|[01]+b|[0-9]+)\b'
+style = "number"
+[[rules]]
+match = '%?[A-Za-z_.$@?][0-9A-Za-z_.$@?]*'
+words = true
+[[rules]]
+match = '[-+*/%=<>!&|^~]'
+style = "operator"
+[[rules]]
+match = '[()\[\]{},:]'
+style = "punctuation"
+[[symbols]]
+kind = "function"
+match = '^(?P<name>[A-Za-z_$@?][0-9A-Za-z_.$@?]*):'

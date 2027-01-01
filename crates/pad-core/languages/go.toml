@@ -1,0 +1,57 @@
+name = "Go"
+extensions = ["go"]
+aliases = ["golang"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+strings = ['"', "'"]
+calls = "function"
+members = "property"
+folding = "brackets"
+insert_tabs = true
+tab_size = 4
+
+[words]
+keyword = "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"
+type = "any bool byte comparable complex64 complex128 error float32 float64 int int8 int16 int32 int64 rune string uint uint8 uint16 uint32 uint64 uintptr"
+constant = "true false nil iota"
+
+[declares]
+func = "function"
+type = "type"
+package = "text"
+
+# The type a method belongs to.
+[[rules]]
+match = '^(func)(\s*\()((?:{id}\s+)?)(\*?)({id})'
+styles = ["keyword", "punctuation", "", "operator", "type"]
+
+[[rules]]
+match = '`'
+push = "raw-string"
+
+[states.raw-string]
+style = "string"
+end = '`'
+
+[states.'in-string "']
+rules = [{ match = '%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?[vTtbcdoOqxXUeEfFgGsp%w]', style = "escape" }]
+
+[[symbols]]
+kind = "method"
+match = '^func\s+\([^)]*\)\s*(?P<name>{id})'
+
+[[symbols]]
+kind = "function"
+match = '^func\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "interface"
+match = '^\s*(?:type\s+)?(?P<name>{id})(?:\[[^\]]*\])?\s+interface\s*\{'
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:type\s+)?(?P<name>{id})(?:\[[^\]]*\])?\s+struct\s*\{'
+
+[[symbols]]
+kind = "type"
+match = '^type\s+(?P<name>{id})'

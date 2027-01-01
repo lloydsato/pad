@@ -1,0 +1,24 @@
+name = "Dart"
+extends = "java"
+extensions = ["dart"]
+multiline_strings = ['"""', "'''"]
+tab_size = 2
+[words]
+keyword = "as async await base covariant deferred dynamic export extension external factory get hide implements in is late library mixin on operator part required rethrow sealed set show sync typedef when yield"
+type = "bool DateTime dynamic Duration Future Iterable Never Null num Stream Type Widget BuildContext"
+[declares]
+mixin = "type"
+extension = "type"
+[states.in-string]
+rules = [
+  { match = '\$\{', style = "punctuation", push = "value" },
+  { match = '\${id}', style = "variable" },
+]
+[states.value]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "value" }]
+include = ["root"]
+[[symbols]]
+kind = "function"
+match = '^\s*(?:static\s+|external\s+)*(?:[A-Za-z_][0-9A-Za-z_<>,?\s]*\s+)?(?P<name>[a-z_][0-9A-Za-z_]*)\s*\([^;]*\)\s*(?:async\*?\s*|sync\*\s*)?(?:\{|=>)'

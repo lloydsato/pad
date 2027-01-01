@@ -1,0 +1,7 @@
+name = "GLSL"
+extends = "c"
+extensions = ["glsl", "vert", "frag", "geom", "comp", "tesc", "tese", "vsh", "fsh", "gsh", "shader", "hlsl", "fx", "fxh", "hlsli", "cg", "metal"]
+aliases = ["hlsl", "metal", "shader"]
+[words]
+keyword = "attribute binding buffer cbuffer centroid coherent discard flat highp in inout invariant kernel layout lowp mediump noperspective out pass patch precision readonly register sample shared smooth subroutine technique uniform varying vertex fragment writeonly numthreads groupshared constant device thread"
+type = "vec2 vec3 vec4 ivec2 ivec3 ivec4 uvec2 uvec3 uvec4 bvec2 bvec3 bvec4 dvec2 dvec3 dvec4 mat2 mat3 mat4 mat2x2 mat3x3 mat4x4 float2 float3 float4 float2x2 float3x3 float4x4 int2 int3 int4 uint uint2 uint3 uint4 half half2 half3 half4 sampler sampler2D sampler3D samplerCube sampler2DShadow Texture2D Texture3D TextureCube SamplerState RWTexture2D StructuredBuffer RWStructuredBuffer image2D texture2d"

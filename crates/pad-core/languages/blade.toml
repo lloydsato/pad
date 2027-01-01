@@ -1,0 +1,19 @@
+name = "Blade"
+extends = "php"
+extensions = ["blade.php"]
+[[everywhere]]
+match = '\{\{--'
+push = "blade-comment"
+style = "comment"
+[[everywhere]]
+match = '\{\{|\{!!'
+style = "preprocessor"
+embed = "php-code"
+until = '\}\}|!!\}'
+until_style = "preprocessor"
+[[everywhere]]
+match = '@[a-z][A-Za-z]*'
+style = "keyword"
+[states.blade-comment]
+style = "comment"
+end = '--\}\}'

@@ -1,0 +1,21 @@
+name = "Subtitles"
+extensions = ["srt", "vtt", "ass", "ssa"]
+aliases = ["srt", "webvtt"]
+strings = []
+standard_rules = false
+auto_close = []
+[[rules]]
+match = '^\d+\s*$'
+style = "label"
+[[rules]]
+match = '(?:\d{1,2}:)?\d{2}:\d{2}[.,]\d{2,3}'
+style = "number"
+[[rules]]
+match = '-->'
+style = "operator"
+[[rules]]
+match = '^(?:WEBVTT|NOTE|STYLE|REGION)\b.*'
+style = "keyword"
+[[rules]]
+match = '</?[a-z][^>]*>|\{\\[^}]*\}'
+style = "tag"

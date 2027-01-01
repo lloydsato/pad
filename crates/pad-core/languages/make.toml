@@ -1,0 +1,54 @@
+name = "Makefile"
+extensions = ["mk", "mak", "make"]
+filenames = ["Makefile", "GNUmakefile", "makefile", "Makefile.in", "Makefile.am", "BSDmakefile"]
+aliases = ["makefile", "mf", "gmake"]
+line_comment = "#"
+strings = []
+standard_rules = false
+insert_tabs = true
+word_chars = "-"
+folding = "indent"
+indent_after = '^[^\s#=][^=]*:(?:[^=]|$)'
+[[rules]]
+match = '^\s*-?(?:include|sinclude|define|endef|ifdef|ifndef|ifeq|ifneq|else|endif|export|unexport|override|undefine|private|vpath)\b'
+style = "keyword"
+[[rules]]
+match = '^(\.[A-Z_]+)(\s*:)'
+styles = ["preprocessor", "operator"]
+[[rules]]
+match = '^(\s*(?:export\s+|override\s+)?)([^\s:#=+?!$(]+)(\s*(?:[:+?!]|::|:::)?=)'
+styles = ["keyword", "variable", "operator"]
+[[rules]]
+match = '^([^\s#:=$][^#:=]*|\$[({][^)}]*[)}][^#:=]*)(::?)(?:[^=]|$)'
+styles = ["function", "operator"]
+stop_after = 2
+[[rules]]
+match = '^\t[@+-]+'
+style = "operator"
+[[rules]]
+match = '\$\$(?:[A-Za-z_][0-9A-Za-z_]*|\{[^}]*\})?'
+style = "variable"
+[[rules]]
+match = '(\$[({])(abspath|addprefix|addsuffix|and|basename|call|dir|error|eval|file|filter|filter-out|findstring|firstword|flavor|foreach|if|info|join|lastword|notdir|or|origin|patsubst|realpath|shell|sort|strip|subst|suffix|value|warning|wildcard|word|wordlist|words)\b'
+styles = ["variable", "function"]
+push = "call"
+[[rules]]
+match = '\$[({]'
+style = "variable"
+push = "call"
+[[rules]]
+match = '\$[@%<?^+*|]'
+style = "variable"
+[[rules]]
+match = '''"(?:[^"\\$]|\\.)*"|'[^']*''''
+style = "string"
+[[rules]]
+match = '\\$'
+style = "escape"
+[states.call]
+style = "variable"
+end = '[)}]'
+include = ["root"]
+[[symbols]]
+kind = "function"
+match = '^(?P<name>[^\s#:=$.%][^#:=]*?)\s*::?(?:[^=]|$)'

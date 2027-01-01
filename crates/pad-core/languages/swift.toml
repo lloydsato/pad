@@ -1,0 +1,114 @@
+name = "Swift"
+extensions = ["swift", "swiftinterface"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+nested_comments = true
+strings = []
+calls = "function"
+capitalized = "type"
+members = "property"
+folding = "brackets"
+
+[words]
+keyword = "actor any as associatedtype async await borrowing break case catch class consuming continue convenience default defer deinit didSet do dynamic each else enum extension fallthrough fileprivate final for func get guard if import in indirect infix init inout internal is isolated lazy let macro mutating nonisolated nonmutating open operator optional override package postfix precedencegroup prefix private protocol public repeat required rethrows return self set some static struct subscript super switch throw throws try typealias unowned var weak where while willSet"
+type = "Any AnyObject Array Bool Character Dictionary Double Float Int Int8 Int16 Int32 Int64 Never Optional Result Self Set String UInt UInt8 UInt16 UInt32 UInt64 Void"
+constant = "true false nil"
+
+[declares]
+func = "function"
+class = "type"
+struct = "type"
+enum = "type"
+protocol = "type"
+actor = "type"
+extension = "type"
+typealias = "type"
+
+[[rules]]
+match = '///.*'
+style = "doc"
+
+[[rules]]
+match = '(#+)"""'
+push = "raw-triple"
+remember = 1
+
+[[rules]]
+match = '(#+)"'
+push = "raw-string"
+remember = 1
+
+[[rules]]
+match = '"""'
+push = "triple"
+
+[[rules]]
+match = '"'
+push = "text"
+
+[[rules]]
+match = '@{id}'
+style = "attribute"
+
+[[rules]]
+match = '#{id}'
+style = "preprocessor"
+
+[[rules]]
+match = '`{id}`'
+
+[[rules]]
+match = '\$[0-9]+|\${id}'
+style = "variable"
+
+[states.raw-triple]
+style = "string"
+end_literal = '"""{}'
+
+[states.raw-string]
+style = "string"
+line = true
+end_literal = '"{}'
+
+[states.triple]
+style = "string"
+end = '"""'
+include = ["escapes"]
+
+[states.text]
+style = "string"
+end = '"'
+line = true
+include = ["escapes"]
+
+[states.escapes]
+rules = [
+  { match = '\\\(', style = "punctuation", push = "value" },
+  { match = '\\(?:u\{[0-9A-Fa-f]+\}|.)', style = "escape" },
+]
+
+[states.value]
+end = '\)'
+end_style = "punctuation"
+rules = [{ match = '\(', style = "punctuation", push = "value" }]
+include = ["root"]
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:@{id}\s+)*(?:(?:public|private|fileprivate|internal|open|final|package|indirect)\s+)*(?:class|struct|actor|extension)\s+(?P<name>[0-9A-Za-z_.]+)'
+
+[[symbols]]
+kind = "enum"
+match = '^\s*(?:(?:public|private|fileprivate|internal|indirect|package)\s+)*enum\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "interface"
+match = '^\s*(?:(?:public|private|fileprivate|internal|package)\s+)*protocol\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:@{id}(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|final|static|class|override|mutating|nonisolated|package|convenience|required)\s+)*func\s+(?P<name>{id}|[^\s(]+)'
+
+[[symbols]]
+kind = "method"
+match = '^\s*(?:(?:public|private|fileprivate|internal|override|package|convenience|required)\s+)*(?P<name>init|deinit)\b'

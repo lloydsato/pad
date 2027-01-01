@@ -1,0 +1,151 @@
+name = "Ruby"
+extensions = ["rb", "rbw", "rake", "gemspec", "ru", "podspec", "thor", "jbuilder", "rabl"]
+filenames = ["Gemfile", "Rakefile", "Podfile", "Vagrantfile", "Fastfile", "Appfile", "Guardfile", "Brewfile", "Capfile", "Dangerfile", ".irbrc", ".pryrc"]
+aliases = ["rb", "jruby"]
+line_comment = "#"
+strings = []
+word_chars = ""
+calls = "function"
+capitalized = "type"
+uppercase = "constant"
+members = "function"
+folding = "indent"
+tab_size = 2
+indent_after = '^\s*(?:if|unless|while|until|for|def|class|module|begin|case|else|elsif|when|in|rescue|ensure)\b(?:[^#]*[^#;]|)$|\bdo\b(?:\s*\|[^|]*\|)?\s*$'
+outdent = '^\s*(?:end|else|elsif\b.*|when\b.*|rescue\b.*|ensure)\s*$'
+
+[words]
+keyword = "BEGIN END alias and begin break case class def defined? do else elsif end ensure for if in module next not or redo rescue retry return super then undef unless until when while yield alias_method attr attr_accessor attr_reader attr_writer extend include prepend private protected public raise refine require require_relative using"
+function = "format gets lambda loop p pp print printf proc puts sleep sprintf catch throw"
+constant = "true false nil __FILE__ __LINE__ __method__"
+variable = "self"
+
+[declares]
+def = "function"
+class = "type"
+module = "type"
+
+[[rules]]
+match = '^=begin\b.*'
+style = "comment"
+push = "block"
+
+[[rules]]
+match = '^__END__$'
+style = "comment"
+push = "end"
+
+[[rules]]
+match = '''<<([-~]?)(["'`]?)([A-Z_][0-9A-Z_]*)\b["'`]?'''
+style = "string"
+push = "heredoc"
+remember = 3
+
+[[rules]]
+match = '''@@?{id}|\$(?:{id}|[0-9]+|[!@&`'+~=/\\,;.<>_*$?:"-])'''
+style = "variable"
+
+[[rules]]
+match = '({id}:)(?:[^:]|$)'
+style = "label"
+stop_after = 1
+
+[[rules]]
+match = '(:)("[^"]*")'
+style = "label"
+
+[[rules]]
+match = ':{id}[?!=]?'
+style = "label"
+
+[[rules]]
+match = '%[qQwWiIxrs]?\{'
+push = "percent-brace"
+[[rules]]
+match = '%[qQwWiIxrs]?\['
+push = "percent-bracket"
+[[rules]]
+match = '%[qQwWiIxrs]?\('
+push = "percent-paren"
+
+[[rules]]
+match = '"'
+push = "double"
+[[rules]]
+match = "'"
+push = "single"
+[[rules]]
+match = '`'
+push = "command"
+
+[[rules]]
+match = '/(?:[^/\\\r\n]|\\.)+/[a-z]*'
+style = "regex"
+when = "value-start"
+
+[[rules]]
+match = '({id}[?!])(?:[^=]|$)'
+words = true
+stop_after = 1
+
+[states.block]
+style = "comment"
+end = '^=end\b.*'
+
+[states.end]
+style = "text"
+
+[states.heredoc]
+style = "string"
+end_line = "{}"
+include = ["inside"]
+
+[states.double]
+style = "string"
+end = '"'
+include = ["inside"]
+
+[states.command]
+style = "string"
+end = '`'
+include = ["inside"]
+
+[states.single]
+style = "string"
+end = "'"
+rules = [{ match = "\\\\[\\\\']", style = "escape" }]
+
+[states.percent-brace]
+style = "string"
+end = '\}'
+include = ["inside"]
+[states.percent-bracket]
+style = "string"
+end = '\]'
+include = ["inside"]
+[states.percent-paren]
+style = "string"
+end = '\)'
+include = ["inside"]
+
+[states.inside]
+rules = [
+  { match = '#\{', style = "punctuation", push = "value" },
+  { match = '\\(?:x[0-9A-Fa-f]{1,2}|u\{[0-9A-Fa-f ]*\}|u[0-9A-Fa-f]{4}|[0-7]{1,3}|.)', style = "escape" },
+]
+
+[states.value]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "value" }]
+include = ["root"]
+
+[[symbols]]
+kind = "class"
+match = '^\s*class\s+(?P<name>[0-9A-Za-z_:]+)'
+[[symbols]]
+kind = "module"
+match = '^\s*module\s+(?P<name>[0-9A-Za-z_:]+)'
+[[symbols]]
+kind = "method"
+match = '^\s*(?:private\s+|protected\s+)?def\s+(?P<name>(?:self\.)?[^\s(;=]+)'

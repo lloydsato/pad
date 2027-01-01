@@ -1,0 +1,31 @@
+name = "Fortran"
+extensions = ["f90", "f95", "f03", "f08", "f18", "f", "for", "f77", "ftn"]
+line_comment = "!"
+strings = ['"', "'"]
+string_escape = "double"
+ignore_case = true
+calls = "function"
+folding = "indent"
+[words]
+keyword = "abstract allocatable allocate assign associate asynchronous backspace bind block call case class close codimension common concurrent contains contiguous continue critical cycle data deallocate deferred dimension do elemental else elseif elsewhere end enddo endif endfile entry enum enumerator equivalence exit extends external final forall format function generic go goto if implicit import impure in include inout inquire intent interface intrinsic is kind len module namelist non_overridable none nopass nullify only open operator optional out parameter pass pause pointer print private procedure program protected public pure read recursive result return rewind save select sequence stop submodule subroutine target then to type use value volatile wait where while write"
+type = "character complex double integer logical precision real"
+[declares]
+subroutine = "function"
+function = "function"
+module = "type"
+program = "type"
+[[rules]]
+match = '^[cC*](?:\s.*|$)'
+style = "comment"
+[[rules]]
+match = '\.(?:true|false)\.'
+style = "constant"
+[[rules]]
+match = '\.(?:and|or|not|eqv|neqv|eq|ne|lt|le|gt|ge)\.'
+style = "operator"
+[[symbols]]
+kind = "function"
+match = '^\s*(?:(?:pure|elemental|recursive|impure)\s+)*(?:[A-Za-z]+(?:\([^)]*\))?\s+)?(?:subroutine|function|program)\s+(?P<name>{id})'
+[[symbols]]
+kind = "module"
+match = '^\s*(?:sub)?module\s+(?P<name>{id})\s*$'

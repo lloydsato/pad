@@ -1,0 +1,9 @@
+name = "Svelte"
+extends = "html"
+extensions = ["svelte"]
+[[rules]]
+match = '(\{)([#/:@][a-z]+)?'
+styles = ["punctuation", "keyword"]
+embed = "typescript"
+until = '\}'
+until_style = "punctuation"

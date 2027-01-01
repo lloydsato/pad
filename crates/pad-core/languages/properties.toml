@@ -1,0 +1,31 @@
+name = "Properties"
+extensions = ["properties", "env", "prefs", "strings"]
+filenames = [".env", ".env.local", ".env.development", ".env.production", ".env.test", ".env.example", "gradle.properties"]
+aliases = ["dotenv", "envfile"]
+line_comment = "#"
+spaced_comments = true
+strings = []
+standard_rules = false
+auto_close = ['""', "''", "{}"]
+
+[[rules]]
+match = '^\s*!.*'
+style = "comment"
+[[rules]]
+match = '^\s*(export\s+)?("[^"]*"|[^=:#\s][^=:\s]*)(\s*[=:])'
+styles = ["keyword", "property", "operator"]
+[[rules]]
+match = '''"(?:[^"\\]|\\.)*"|'[^']*''''
+style = "string"
+[[rules]]
+match = '\$\{[^}]*\}|\$[A-Za-z_][0-9A-Za-z_]*'
+style = "variable"
+[[rules]]
+match = '\\(?:u[0-9A-Fa-f]{4}|.|$)'
+style = "escape"
+[[rules]]
+match = '\b(?:true|false)\b'
+style = "constant"
+[[rules]]
+match = '\b[0-9]+(?:\.[0-9]+)?\b'
+style = "number"

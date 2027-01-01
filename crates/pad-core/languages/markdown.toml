@@ -1,0 +1,103 @@
+name = "Markdown"
+extensions = ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdx", "rmd", "qmd", "livemd"]
+filenames = ["README", "CHANGELOG", "CONTRIBUTING", "TODO"]
+block_comment = ["<!--", "-->"]
+strings = []
+standard_rules = false
+folding = "headings"
+auto_close = ["()", "[]", "{}", '""', "``"]
+
+[[rules]]
+match = '^(#{1,6})(\s+.*)'
+styles = ["marker", "heading"]
+[[rules]]
+match = '^(?:={3,}|-{3,})\s*$'
+style = "marker"
+[[rules]]
+match = '^\s{0,3}(?:(?:\*\s*){3,}|(?:-\s*){3,}|(?:_\s*){3,})$'
+style = "marker"
+[[rules]]
+match = '^(\s*(?:>\s*)*)(`{3,}|~{3,})\s*\{?\.?([0-9A-Za-z_+#-]*)[^`]*$'
+styles = ["quote", "marker", "label"]
+style = "marker"
+embed_group = 3
+until = '^\s*(?:>\s*)*(?:`{3,}|~{3,})\s*$'
+until_style = "marker"
+[[rules]]
+match = '^(\s*)((?:>\s?)+)'
+styles = ["", "quote"]
+[[rules]]
+match = '^(\s*)([-+*]|\d{1,9}[.)])(\s+)(\[[ xX]\])?'
+styles = ["", "marker", "", "constant"]
+style = "text"
+[[rules]]
+match = '^\s*\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?\s*)?$'
+style = "marker"
+[[rules]]
+match = '\|'
+style = "marker"
+[[rules]]
+match = '\$\$'
+push = "math-block"
+[[rules]]
+match = '\$[^\s$](?:[^$]*[^\s$])?\$'
+style = "code"
+[[rules]]
+match = '```.*?```|``.*?``|`[^`]+`'
+style = "code"
+[[rules]]
+match = '(!?\[)((?:[^\[\]\\]|\\.|\[[^\]]*\])*)(\])(\()([^)\s]*)((?:\s+"[^"]*")?)(\))'
+styles = ["punctuation", "link", "punctuation", "punctuation", "string", "string", "punctuation"]
+style = "text"
+[[rules]]
+match = '^(\s{0,3}\[)([^\]]+)(\]:)(\s*\S+)'
+styles = ["punctuation", "label", "punctuation", "string"]
+style = "text"
+[[rules]]
+match = '(!?\[)([^\[\]]+)(\])(\[)([^\]]*)(\])'
+styles = ["punctuation", "link", "punctuation", "punctuation", "label", "punctuation"]
+style = "text"
+[[rules]]
+match = '<(?:https?|mailto|ftp)[^>\s]*>|\bhttps?://[^\s<>()\[\]]+'
+style = "link"
+[[rules]]
+match = '\*\*\*[^\s*](?:[^*]*[^\s*])?\*\*\*|\*\*[^\s*](?:(?:[^*]|\*[^*])*[^\s*])?\*\*|\b__[^\s_](?:[^_]*[^\s_])?__\b'
+style = "strong"
+[[rules]]
+match = '\*[^\s*](?:[^*]*[^\s*])?\*|\b_[^\s_](?:[^_]*[^\s_])?_\b'
+style = "emphasis"
+[[rules]]
+match = '~~[^~]+~~'
+style = "strike"
+[[rules]]
+match = '(</?)([A-Za-z][0-9A-Za-z-]*)'
+styles = ["punctuation", "tag"]
+style = "text"
+push = "html-tag"
+[[rules]]
+match = '\\[\\`*_{}\[\]()#+.!|~<>$-]'
+style = "escape"
+[[rules]]
+match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z]+);'
+style = "escape"
+[[rules]]
+match = '[0-9A-Za-z\x80-\xff]+'
+
+[states.math-block]
+style = "code"
+end = '\$\$'
+
+[states.html-tag]
+end = '/?>'
+end_style = "punctuation"
+line = true
+rules = [
+  { match = '''[^\s"'<>/=]+''', style = "attribute" },
+  { match = '=', style = "operator" },
+  { match = '''"[^"]*"|'[^']*'''', style = "string" },
+]
+
+[[symbols]]
+kind = "heading"
+match = '^(#{1,6})\s+(?P<name>.*?)\s*#*\s*$'
+level_group = 1

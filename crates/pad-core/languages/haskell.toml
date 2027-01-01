@@ -1,0 +1,31 @@
+name = "Haskell"
+extensions = ["hs", "lhs", "hsc", "hs-boot", "cabal"]
+aliases = ["hs", "runhaskell", "ghci"]
+line_comment = "--"
+block_comment = ["{-", "-}"]
+nested_comments = true
+strings = ['"']
+word_chars = "'"
+capitalized = "type"
+folding = "indent"
+[words]
+keyword = "as case class data default deriving do else family forall foreign hiding if import in infix infixl infixr instance let mdo module newtype of pattern proc qualified rec then type where"
+constant = "True False Nothing Just Left Right"
+[[rules]]
+match = '\{-#.*?#-\}'
+style = "preprocessor"
+[[rules]]
+match = "'(?:[^'\\\\]|\\\\[^']+)'"
+style = "string"
+[[rules]]
+match = '''^({id}'*)(\s*::)'''
+styles = ["function", "operator"]
+[[symbols]]
+kind = "function"
+match = "^(?P<name>[a-z_][0-9A-Za-z_']*)\\s*::"
+[[symbols]]
+kind = "type"
+match = "^(?:data|newtype|type)\\s+(?:family\\s+|instance\\s+)?(?P<name>[A-Z][0-9A-Za-z_']*)"
+[[symbols]]
+kind = "interface"
+match = '^class\s+(?:.*=>\s*)?(?P<name>[A-Z]{w}*)'

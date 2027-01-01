@@ -1,0 +1,125 @@
+name = "ECMAScript"
+hidden = true
+line_comment = "//"
+block_comment = ["/*", "*/"]
+word_chars = "$"
+calls = "function"
+capitalized = "type"
+uppercase = "constant"
+members = "property"
+folding = "brackets"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""', "''", "``"]
+
+[words]
+keyword = "async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new of return set static super switch this throw try typeof var void while with yield using accessor"
+constant = "true false null undefined NaN Infinity"
+type = "Array ArrayBuffer BigInt Boolean Date Error Function JSON Map Math Number Object Promise Proxy Reflect RegExp Set String Symbol WeakMap WeakSet globalThis"
+variable = "arguments console document module exports process window require"
+
+[declares]
+function = "function"
+class = "type"
+extends = "type"
+new = "type"
+
+[[rules]]
+match = '^#!.*'
+style = "comment"
+
+[[rules]]
+match = '/\*\*(?:[^/]|$)'
+push = "doc-block"
+
+[[rules]]
+match = '`'
+push = "template"
+
+[[rules]]
+match = '/(?:[^/\\\[\r\n*]|\\.|\[(?:[^\]\\\r\n]|\\.)*\])(?:[^/\\\[\r\n]|\\.|\[(?:[^\]\\\r\n]|\\.)*\])*/[a-z]*'
+style = "regex"
+when = "value-start"
+
+[[rules]]
+match = '({id})(\s*:)\s*(?:async\s*)?(?:function\b|\([^()]*\)\s*=>|{id}\s*=>)'
+styles = ["function", "operator"]
+style = "text"
+stop_after = 2
+
+[[rules]]
+match = '@{id}'
+style = "attribute"
+
+[[rules]]
+match = '#{id}'
+style = "property"
+
+[states.doc-block]
+style = "doc"
+end = '\*/'
+rules = [
+  { match = '@{id}', style = "attribute" },
+]
+
+[states.template]
+style = "string"
+end = '`'
+rules = [
+  { match = '\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f]*\}|u[0-9A-Fa-f]{4}|.)', style = "escape" },
+  { match = '\$\{', style = "punctuation", push = "template-value" },
+]
+
+[states.template-value]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "template-braces" }]
+include = ["root"]
+
+[states.template-braces]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "template-braces" }]
+include = ["root"]
+
+# JSX. Only the languages that have it get a rule that leads here.
+[states.jsx-open]
+rules = [
+  { match = '/>', style = "punctuation", pop = true },
+  { match = '>', style = "punctuation", set = "jsx-children" },
+  { match = '[A-Za-z_][0-9A-Za-z_:-]*', style = "attribute" },
+  { match = '=', style = "operator" },
+  { match = '''"[^"]*"|'[^']*'''', style = "string" },
+  { match = '\{', style = "punctuation", push = "template-braces" },
+]
+
+[states.jsx-children]
+rules = [
+  { match = '(</)([0-9A-Za-z_.:-]*)(\s*>)', styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '(<)([A-Za-z][0-9A-Za-z_.:-]*)?', styles = ["punctuation", "tag"], push = "jsx-open", style = "text" },
+  { match = '\{', style = "punctuation", push = "template-braces" },
+  { match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z]+);', style = "escape" },
+]
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:export\s+)?(?:default\s+)?(?:abstract\s+)?class\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?function\s*\*?\s*(?P<name>[A-Za-z_$][0-9A-Za-z_$]*)'
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:export\s+)?(?:const|let|var)\s+(?P<name>[A-Za-z_$][0-9A-Za-z_$]*)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:function\b|\([^()]*\)\s*(?::\s*[^=]+)?=>|[A-Za-z_$][0-9A-Za-z_$]*\s*=>)'
+
+[[symbols]]
+kind = "constant"
+match = '^(?:export\s+)?const\s+(?P<name>[A-Z_$][0-9A-Z_$]*)\s*='
+
+[[symbols]]
+kind = "method"
+match = '^\s+(?:static\s+|async\s+|get\s+|set\s+|\*\s*|#|public\s+|private\s+|protected\s+|readonly\s+|override\s+)*(?P<name>constructor|[A-Za-z_$][0-9A-Za-z_$]*)\s*(?:<[^>]*>)?\([^;]*\)\s*(?::\s*[^{;]+)?\{\s*$'
+
+[[symbols]]
+kind = "test"
+match = '''^\s*(?:describe|it|test)(?:\.[a-z]+)?\(\s*['"`](?P<name>[^'"`]+)'''

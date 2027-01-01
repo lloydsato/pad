@@ -1,0 +1,28 @@
+name = "Clojure"
+extends = "lisp"
+extensions = ["clj", "cljs", "cljc", "cljd", "edn", "bb"]
+filenames = ["deps.edn", "project.clj"]
+aliases = ["clojurescript", "babashka", "edn"]
+[words]
+keyword = "def defn defn- defmulti defonce defprotocol defrecord deftype defproject fn if-let if-not when-let when-not when-first do doseq doto extend-protocol extend-type gen-class letfn ns proxy recur reify try catch finally use var -> ->> as-> cond-> cond->> some-> some->>"
+constant = "true false"
+[declares]
+defn = "function"
+defn- = "function"
+def = "variable"
+ns = "type"
+[[rules]]
+match = '#"(?:[^"\\]|\\.)*"'
+style = "regex"
+[[rules]]
+match = '\\(?:newline|space|tab|formfeed|backspace|return|u[0-9A-Fa-f]{4}|o[0-7]{1,3}|.)'
+style = "string"
+[[rules]]
+match = '::?[0-9A-Za-z_*+!?<>=/&%$.-]+'
+style = "label"
+[[symbols]]
+kind = "function"
+match = '^\s*\((?:defn-?|defmulti|defmethod|defmacro)\s+(?:\^\S+\s+)*(?P<name>[^\s()\[\]]+)'
+[[symbols]]
+kind = "variable"
+match = '^\s*\((?:def|defonce)\s+(?:\^\S+\s+)*(?P<name>[^\s()\[\]]+)'

@@ -1,0 +1,6 @@
+name = "CUDA"
+extends = "cpp"
+extensions = ["cu", "cuh", "opencl"]
+aliases = ["opencl"]
+[words]
+keyword = "__device__ __host__ __global__ __shared__ __constant__ __kernel __global __local __private kernel"

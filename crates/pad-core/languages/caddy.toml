@@ -1,0 +1,25 @@
+name = "Caddyfile"
+extensions = ["caddyfile"]
+filenames = ["Caddyfile"]
+line_comment = "#"
+strings = ['"', "`"]
+standard_rules = false
+word_chars = "-"
+folding = "brackets"
+insert_tabs = true
+[[rules]]
+match = '^([^\s{}#][^{}#]*)(\{)'
+styles = ["heading", "punctuation"]
+[[rules]]
+match = '^\s+([a-z_]+)'
+styles = ["keyword"]
+style = "text"
+[[rules]]
+match = '@[0-9A-Za-z_-]+'
+style = "label"
+[[rules]]
+match = '\{[^\s}]+\}'
+style = "variable"
+[[rules]]
+match = '[{}]'
+style = "punctuation"

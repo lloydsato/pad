@@ -1,0 +1,19 @@
+name = "Prolog"
+extensions = ["prolog", "plt", "pro", "yap"]
+aliases = ["swipl"]
+line_comment = "%"
+block_comment = ["/*", "*/"]
+capitalized = "variable"
+folding = "indent"
+[words]
+keyword = "is mod not rem xor dynamic discontiguous module use_module initialization ensure_loaded"
+constant = "true false fail"
+[[rules]]
+match = ':-|-->|\?-'
+style = "keyword"
+[[rules]]
+match = '\b_{w}*'
+style = "variable"
+[[symbols]]
+kind = "function"
+match = '^(?P<name>[a-z][0-9A-Za-z_]*)\s*\('

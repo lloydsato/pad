@@ -1,0 +1,4 @@
+name = "Stylus"
+extends = "scss"
+extensions = ["styl"]
+folding = "indent"

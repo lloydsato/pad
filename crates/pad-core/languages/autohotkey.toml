@@ -1,0 +1,27 @@
+name = "AutoHotkey"
+extensions = ["ahk", "ahk2"]
+aliases = ["ahk"]
+line_comment = ";"
+block_comment = ["/*", "*/"]
+ignore_case = true
+calls = "function"
+members = "property"
+folding = "brackets"
+[words]
+keyword = "and break case catch class continue default else exit exitapp extends finally for global goto if in is isset local loop new not or parse reload return static super switch throw try until while"
+constant = "true false unset this"
+[[rules]]
+match = '^\s*#{id}'
+style = "preprocessor"
+[[rules]]
+match = '^\s*[^\s:;]+::'
+style = "label"
+[[rules]]
+match = '\bA_{id}|%{id}%'
+style = "variable"
+[[symbols]]
+kind = "function"
+match = '^\s*(?P<name>{id})\([^)]*\)\s*\{'
+[[symbols]]
+kind = "section"
+match = '^(?P<name>[^\s;]+)::'

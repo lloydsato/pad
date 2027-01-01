@@ -1,0 +1,97 @@
+name = "HTML"
+extensions = ["html", "htm", "xhtml", "shtml", "xht", "hta"]
+aliases = ["html5"]
+block_comment = ["<!--", "-->"]
+strings = []
+standard_rules = false
+word_chars = "-"
+ignore_case = true
+folding = "indent"
+embedded_symbols = true
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""', "''"]
+first_line = '(?i)^\s*<(?:!doctype\s+html|html\b)'
+
+[[rules]]
+match = '<!DOCTYPE[^>]*>?'
+style = "preprocessor"
+
+[[rules]]
+match = '<!\[CDATA\['
+style = "punctuation"
+push = "cdata"
+
+[[rules]]
+match = '(<)(script)\b'
+styles = ["punctuation", "tag"]
+push = "script-tag"
+style = "text"
+
+[[rules]]
+match = '(<)(style)\b'
+styles = ["punctuation", "tag"]
+push = "style-tag"
+style = "text"
+
+[[rules]]
+match = '(</?)([A-Za-z][0-9A-Za-z_:.-]*)'
+styles = ["punctuation", "tag"]
+push = "tag"
+style = "text"
+
+[[rules]]
+match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z]+);'
+style = "escape"
+
+[states.cdata]
+end = '\]\]>'
+end_style = "punctuation"
+
+[states.tag]
+end = '/?>'
+end_style = "punctuation"
+include = ["attributes"]
+
+[states.script-tag]
+rules = [
+  { match = '/>', style = "punctuation", pop = true },
+  { match = '''(type)(\s*=\s*)(["']?(?:application/(?:ld\+)?json|importmap|speculationrules)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "json", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '''(type)(\s*=\s*)(["']?(?:text/(?:x-)?(?:template|handlebars|html)|x-template)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "html", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '''(lang)(\s*=\s*)(["']?(?:ts|tsx|typescript)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "typescript", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '>', style = "punctuation", embed = "javascript", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+]
+include = ["attributes"]
+
+[states.style-tag]
+rules = [
+  { match = '/>', style = "punctuation", pop = true },
+  { match = '''(lang)(\s*=\s*)(["']?(?:scss|sass|less|stylus)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "scss", until = '(</)(style)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '>', style = "punctuation", embed = "css", until = '(</)(style)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+]
+include = ["attributes"]
+
+[states.attributes]
+rules = [
+  { match = '''[^\s"'<>/={}\[\]%]+''', style = "attribute" },
+  { match = '(=\s*)(")', styles = ["operator", "string"], push = "double" },
+  { match = "(=\\s*)(')", styles = ["operator", "string"], push = "single" },
+  { match = '''(=)(\s*[^\s"'<>={}]+)''', styles = ["operator", "string"] },
+  { match = '=', style = "operator" },
+]
+
+[states.double]
+style = "string"
+end = '"'
+rules = [{ match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z]+);', style = "escape" }]
+
+[states.single]
+style = "string"
+end = "'"
+rules = [{ match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z]+);', style = "escape" }]
+
+[[symbols]]
+kind = "heading"
+match = '<h[1-6][^>]*>\s*(?P<name>[^<]+)'
+[[symbols]]
+kind = "tag"
+match = '''<(?:[A-Za-z][0-9A-Za-z-]*)\b[^>]*\bid\s*=\s*["'](?P<name>[^"']+)["']'''

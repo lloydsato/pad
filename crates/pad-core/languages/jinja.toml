@@ -1,0 +1,15 @@
+name = "Jinja"
+extends = "html"
+extensions = ["jinja", "jinja2", "j2", "twig", "liquid", "njk", "tera", "html.j2", "html.jinja", "html.twig", "html.liquid"]
+aliases = ["twig", "django", "nunjucks", "htmldjango"]
+block_comment = ["{#", "#}"]
+[[everywhere]]
+match = '\{#'
+push = "block-comment"
+style = "comment"
+[[everywhere]]
+match = '\{%-?|\{\{-?'
+style = "preprocessor"
+embed = "template-code"
+until = '-?%\}|-?\}\}'
+until_style = "preprocessor"

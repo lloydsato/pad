@@ -1,0 +1,55 @@
+name = "Scala"
+extends = "java"
+extensions = ["scala", "sc", "sbt"]
+nested_comments = true
+
+[words]
+keyword = "def derives end enum export extension given implicit infix inline lazy match object opaque open override sealed then trait transparent type using val"
+type = "Any AnyRef AnyVal Boolean Byte Char Double Float Int Long Nothing Option Seq Short Unit Vector"
+constant = "None Some Nil"
+
+[declares]
+def = "function"
+object = "type"
+trait = "type"
+type = "type"
+
+[[rules]]
+match = '\b(?:s|f|raw)"""'
+push = "value-triple"
+
+[[rules]]
+match = '\b(?:s|f|raw)"'
+push = "value-string"
+
+[states.value-triple]
+style = "string"
+end = '"""'
+include = ["values"]
+
+[states.value-string]
+style = "string"
+end = '"'
+line = true
+rules = [{ match = '\\.', style = "escape" }]
+include = ["values"]
+
+[states.values]
+rules = [
+  { match = '\$\{', style = "punctuation", push = "value" },
+  { match = '\${id}', style = "variable" },
+]
+
+[states.value]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "value" }]
+include = ["root"]
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:(?:override|private|protected|final|implicit|inline|lazy)(?:\[[^\]]*\])?\s+)*def\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "interface"
+match = '^\s*(?:sealed\s+)?trait\s+(?P<name>{id})'

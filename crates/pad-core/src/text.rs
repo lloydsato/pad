@@ -14,6 +14,8 @@ use std::{borrow::Cow, fmt, ops::Range};
 use ropey::{Rope, RopeBuilder};
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
 
+use crate::line_ending::LineEndingCounts;
+
 /// The document buffer. Cloning is O(1), so a background task can take a
 /// snapshot and work on it while the user keeps typing.
 #[derive(Clone, Default)]
@@ -214,6 +216,11 @@ impl Text {
 
     // ----- boundaries ----------------------------------------------------
 
+    /// How many of each line ending there are.
+    pub fn line_endings(&self) -> LineEndingCounts {
+        LineEndingCounts::of_chunks(self.chunks(0..self.len()))
+    }
+
     pub fn is_char_boundary(&self, offset: usize) -> bool {
         match self.byte(offset) {
             Some(byte) => (byte as i8) >= -0x40,
@@ -231,10 +238,7 @@ impl Text {
                 Bias::Right => offset += 1,
             }
         }
-        if offset > 0
-            && self.byte(offset) == Some(b'\n')
-            && self.byte(offset - 1) == Some(b'\r')
-        {
+        if offset > 0 && self.byte(offset) == Some(b'\n') && self.byte(offset - 1) == Some(b'\r') {
             return match bias {
                 Bias::Left => offset - 1,
                 Bias::Right => offset + 1,

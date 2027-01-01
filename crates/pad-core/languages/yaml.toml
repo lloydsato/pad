@@ -1,0 +1,80 @@
+name = "YAML"
+extensions = ["yaml", "yml", "clang-format", "clang-tidy", "cff", "sls", "mir"]
+filenames = [".clang-format", ".clang-tidy", ".gemrc", ".condarc", "pubspec.lock", "glide.lock"]
+line_comment = "#"
+spaced_comments = true
+strings = []
+standard_rules = false
+word_chars = "-"
+folding = "indent"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""', "''"]
+indent_after = '(?::|\b-)\s*(?:#.*)?$|[|>][-+]?\s*$'
+first_line = '^(?:%YAML|---(?:\s|$))'
+
+[[rules]]
+match = '^(?:---|\.\.\.)'
+style = "punctuation"
+[[rules]]
+match = '^%[A-Z]+.*'
+style = "preprocessor"
+[[rules]]
+match = '''("(?:[^"\\]|\\.)*"|'(?:[^']|'')*')(\s*:)(?:\s|$)'''
+styles = ["property", "punctuation"]
+stop_after = 2
+[[rules]]
+match = '''([^\s#"'\[\]{},&*!|>%@`:-](?:[^\s:#]|:[^\s:]|[^\s:]#|[ \t]+[^\s:#])*|-[^\s:#](?:[^\s:#]|:[^\s:])*)(\s*:)(?:\s|$)'''
+styles = ["property", "punctuation"]
+stop_after = 2
+[[rules]]
+match = '(?:^|\s)[|>][-+0-9]*\s*(?:#.*)?$'
+style = "operator"
+[[rules]]
+match = '"'
+push = "double"
+[[rules]]
+match = "'"
+push = "single"
+[[rules]]
+match = '[&*][0-9A-Za-z_-]+'
+style = "label"
+[[rules]]
+match = '![^\s]*'
+style = "type"
+[[rules]]
+match = '(-)(?:\s|$)'
+style = "punctuation"
+stop_after = 1
+[[rules]]
+match = '(true|false|yes|no|on|off|null|True|False|Null|TRUE|FALSE|NULL|~)(?:\s|[,\]}]|$)'
+style = "constant"
+stop_after = 1
+[[rules]]
+match = '\b\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}[0-9:.Zz+-]*)?\b'
+style = "number"
+[[rules]]
+match = '([-+]?\b(?:0x[0-9A-Fa-f]+|0o[0-7]+|[0-9][0-9_]*(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?))(?:\s|[,\]}]|$)'
+style = "number"
+stop_after = 1
+[[rules]]
+match = '[\[\]{},]'
+style = "punctuation"
+[[rules]]
+match = '''[^\s#\[\]{},"'][^\s\[\]{},]*'''
+style = "string"
+
+[states.double]
+style = "string"
+end = '"'
+rules = [{ match = '\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)', style = "escape" }]
+[states.single]
+style = "string"
+end = "'"
+rules = [{ match = "''", style = "escape" }]
+
+[[symbols]]
+kind = "property"
+match = '''^(?P<name>[^\s#:"'\[{-][^:#]*):(?:\s|$)'''
+[[symbols]]
+kind = "property"
+match = '''^  (?P<name>[^\s#:"'\[{-][^:#]*):\s*$'''

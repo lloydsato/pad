@@ -1,0 +1,17 @@
+name = "ASP"
+extends = "html"
+extensions = ["asp", "aspx", "ascx", "ashx", "asmx", "master", "jsp", "jspx", "tag", "tagx"]
+aliases = ["jsp", "aspnet"]
+[[everywhere]]
+match = '<%--'
+push = "asp-comment"
+style = "comment"
+[[everywhere]]
+match = '<%[@=#!:]?'
+style = "preprocessor"
+embed = "csharp"
+until = '%>'
+until_style = "preprocessor"
+[states.asp-comment]
+style = "comment"
+end = '--%>'

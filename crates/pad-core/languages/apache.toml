@@ -1,0 +1,29 @@
+name = "Apache"
+extensions = ["htaccess", "apacheconf"]
+filenames = [".htaccess", "httpd.conf", "apache2.conf"]
+line_comment = "#"
+standard_rules = false
+ignore_case = true
+folding = "indent"
+[[rules]]
+match = '(</?)([A-Za-z]+)([^>]*)(>)'
+styles = ["punctuation", "tag", "string", "punctuation"]
+[[rules]]
+match = '^\s*([A-Za-z]+)'
+styles = ["keyword"]
+style = "text"
+[[rules]]
+match = '%\{[^}]*\}|\$\{?[0-9A-Za-z_]+\}?'
+style = "variable"
+[[rules]]
+match = '\[[A-Z0-9=,*]+\]'
+style = "attribute"
+[[rules]]
+match = '\b(?:on|off|all|none|granted|denied)\b'
+style = "constant"
+[[rules]]
+match = '\b\d+\b'
+style = "number"
+[[symbols]]
+kind = "section"
+match = '^\s*<(?P<name>[A-Za-z]+\b[^>]*)>'

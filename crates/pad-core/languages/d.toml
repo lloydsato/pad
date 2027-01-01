@@ -1,0 +1,17 @@
+name = "D"
+extends = "java"
+extensions = ["d", "di"]
+[words]
+keyword = "alias align asm auto body cast debug delegate delete deprecated export extern foreach foreach_reverse immutable in inout invariant is lazy macro mixin nothrow out override pragma pure ref scope shared struct template typeid typeof union unittest version"
+type = "bool dchar dstring ptrdiff_t real size_t string ubyte uint ulong ushort wchar wstring"
+[[rules]]
+match = '`[^`]*`'
+style = "string"
+[[rules]]
+match = '/\+'
+push = "nested"
+style = "comment"
+[states.nested]
+style = "comment"
+end = '\+/'
+rules = [{ match = '/\+', push = "nested" }]

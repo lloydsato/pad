@@ -1,0 +1,29 @@
+name = "Erlang"
+extensions = ["erl", "hrl", "escript", "app.src", "yrl", "xrl"]
+filenames = ["rebar.config"]
+line_comment = "%"
+strings = ['"']
+calls = "function"
+capitalized = "variable"
+folding = "indent"
+[words]
+keyword = "after and andalso band begin bnot bor bsl bsr bxor case catch cond div else end fun if let maybe not of or orelse receive rem try when xor"
+constant = "true false undefined ok error"
+[[rules]]
+match = '^-\s*{id}'
+style = "preprocessor"
+[[rules]]
+match = "'(?:[^'\\\\]|\\\\.)*'"
+style = "label"
+[[rules]]
+match = '\?{id}'
+style = "macro"
+[[rules]]
+match = '#{id}'
+style = "type"
+[[rules]]
+match = '\$(?:\\.|.)'
+style = "string"
+[[symbols]]
+kind = "function"
+match = '^(?P<name>[a-z][0-9A-Za-z_@]*)\s*\('

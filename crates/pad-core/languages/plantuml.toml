@@ -1,0 +1,13 @@
+name = "PlantUML"
+extensions = ["puml", "plantuml", "iuml", "pu"]
+line_comment = "'"
+strings = ['"']
+folding = "indent"
+[words]
+keyword = "@startuml @enduml abstract activate actor agent alt annotation artifact as autonumber boundary box break card class cloud collections component control create critical database deactivate destroy detach else elseif end endif entity enum extends floating folder footer fork frame group header hide if implements include interface is left legend loop namespace newpage node note object of opt package par partition participant queue rectangle ref return right rotate show skinparam split stack start state stereotype stop storage then title together top usecase while"
+[[rules]]
+match = '@(?:start|end)[a-z]+|^\s*![a-z]+'
+style = "preprocessor"
+[[rules]]
+match = '[-.<|*o+#^]*[-.]{1,}(?:\[[^\]]*\])?[-.>|*o+#^\\/]+'
+style = "operator"

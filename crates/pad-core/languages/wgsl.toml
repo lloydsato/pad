@@ -1,0 +1,9 @@
+name = "WGSL"
+extends = "rust"
+extensions = ["wgsl", "wesl"]
+[words]
+keyword = "alias bitcast case const_assert continuing default diagnostic discard enable function override private requires storage switch uniform var workgroup"
+type = "vec2 vec3 vec4 vec2f vec3f vec4f vec2i vec3i vec4i vec2u vec3u vec4u mat2x2 mat3x3 mat4x4 mat3x3f mat4x4f array atomic ptr sampler sampler_comparison texture_2d texture_3d texture_cube texture_storage_2d texture_depth_2d"
+[[rules]]
+match = '@[a-z_]+'
+style = "attribute"

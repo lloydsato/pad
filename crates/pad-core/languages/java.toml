@@ -1,0 +1,57 @@
+name = "Java"
+extensions = ["java", "jav"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+multiline_strings = ['"""']
+calls = "function"
+capitalized = "type"
+uppercase = "constant"
+members = "property"
+folding = "brackets"
+
+[words]
+keyword = "abstract assert break case catch class continue default do else enum exports extends final finally for goto if implements import instanceof interface module native new non-sealed opens package permits private protected provides public record requires return sealed static strictfp super switch synchronized this throw throws to transient transitive try uses var volatile when while with yield"
+type = "boolean byte char double float int long short void String Object Integer Long Double List Map Set"
+constant = "true false null"
+
+[declares]
+class = "type"
+interface = "type"
+enum = "type"
+record = "type"
+extends = "type"
+implements = "type"
+new = "type"
+
+[[rules]]
+match = '/\*\*(?:[^/]|$)'
+push = "doc-block"
+
+[[rules]]
+match = '@interface\b'
+style = "keyword"
+
+[[rules]]
+match = '@[0-9A-Za-z_.]+'
+style = "attribute"
+
+[states.doc-block]
+style = "doc"
+end = '\*/'
+rules = [{ match = '@{id}', style = "attribute" }]
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:(?:public|private|protected|internal|static|final|abstract|sealed|non-sealed|partial|data|open|inner|strictfp)\s+)*(?:class|record|struct|object)\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "interface"
+match = '^\s*(?:(?:public|private|protected|internal|static|abstract|sealed|partial|fun)\s+)*@?interface\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "enum"
+match = '^\s*(?:(?:public|private|protected|internal|static)\s+)*enum\s+(?:class\s+)?(?P<name>{id})'
+
+[[symbols]]
+kind = "method"
+match = '^\s*(?:@{id}(?:\([^)]*\))?\s+)*(?:(?:public|private|protected|internal|static|final|abstract|synchronized|native|default|virtual|override|async|sealed|partial|extern|unsafe|new)\s+)+(?:<[^>]+>\s*)?(?:[0-9A-Za-z_.<>\[\],?\s]+\s+)?(?P<name>{id})\s*(?:<[^>]*>)?\([^;]*$'

@@ -1,0 +1,34 @@
+name = "Haml"
+extensions = ["haml", "slim"]
+aliases = ["slim"]
+line_comment = "-#"
+strings = []
+standard_rules = false
+folding = "indent"
+tab_size = 2
+[[rules]]
+match = '^\s*!!!.*|^\s*doctype\b.*'
+style = "preprocessor"
+[[rules]]
+match = '%[0-9A-Za-z_:-]+'
+style = "tag"
+[[rules]]
+match = '\.[A-Za-z_-][0-9A-Za-z_-]*'
+style = "type"
+[[rules]]
+match = '#[A-Za-z_-][0-9A-Za-z_-]*'
+style = "label"
+[[rules]]
+match = '^\s*[-=]\s*'
+style = "operator"
+embed = "ruby"
+until = '$'
+[[rules]]
+match = '#\{[^}]*\}'
+style = "variable"
+[[rules]]
+match = '\{'
+style = "punctuation"
+embed = "ruby"
+until = '\}'
+until_style = "punctuation"

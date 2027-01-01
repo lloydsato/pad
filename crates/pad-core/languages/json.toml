@@ -1,0 +1,43 @@
+name = "JSON"
+extensions = ["json", "jsonl", "ndjson", "geojson", "topojson", "webmanifest", "har", "avsc", "ipynb", "jsonld", "gltf", "map"]
+filenames = [".prettierrc", ".eslintrc", ".babelrc", ".swcrc", "composer.lock", "pipfile.lock", "flake.lock"]
+strings = []
+standard_rules = false
+folding = "brackets"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""']
+line_comment = "//"
+block_comment = ["/*", "*/"]
+first_line = '^\s*[\[{]\s*(?:"|$|[\[{}\]])'
+
+[[rules]]
+match = '("(?:[^"\\]|\\.)*")(\s*:)'
+styles = ["property", "punctuation"]
+[[rules]]
+match = '"'
+push = "value"
+[[rules]]
+match = '-?\b(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?\b'
+style = "number"
+[[rules]]
+match = '\b(?:true|false|null)\b'
+style = "constant"
+[[rules]]
+match = '[\[\]{},:]'
+style = "punctuation"
+[[rules]]
+match = '[^\s\[\]{},:"/]+'
+style = "error"
+
+[states.value]
+style = "string"
+end = '"'
+line = true
+rules = [
+  { match = '\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})', style = "escape" },
+  { match = '\\.?', style = "error" },
+]
+
+[[symbols]]
+kind = "property"
+match = '^\s{0,4}"(?P<name>(?:[^"\\]|\\.)+)"\s*:\s*[\[{]'

@@ -1,0 +1,22 @@
+name = "AutoIt"
+extensions = ["au3"]
+line_comment = ";"
+block_comment = ["#cs", "#ce"]
+strings = ['"', "'"]
+string_escape = "double"
+ignore_case = true
+calls = "function"
+folding = "indent"
+[words]
+keyword = "and byref case const continuecase continueloop default dim do else elseif endfunc endif endselect endswitch endwith enum exit exitloop false for func global if in local next not null or redim return select static step switch then to true until volatile wend while with"
+[declares]
+func = "function"
+[[rules]]
+match = '^\s*#[A-Za-z_-]+.*'
+style = "preprocessor"
+[[rules]]
+match = '[$@]{id}'
+style = "variable"
+[[symbols]]
+kind = "function"
+match = '^\s*(?:volatile\s+)?func\s+(?P<name>{id})'

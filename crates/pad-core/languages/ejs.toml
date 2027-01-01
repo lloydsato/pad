@@ -1,0 +1,12 @@
+name = "EJS"
+extends = "html"
+extensions = ["ejs", "ect", "jst"]
+[[everywhere]]
+match = '<%#[^%]*%>'
+style = "comment"
+[[everywhere]]
+match = '<%[=_-]?'
+style = "preprocessor"
+embed = "javascript"
+until = '[-_]?%>'
+until_style = "preprocessor"

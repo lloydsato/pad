@@ -1,0 +1,35 @@
+name = "INI"
+extensions = ["ini", "cfg", "conf", "cnf", "inf", "reg", "desktop", "service", "socket", "timer", "mount", "target", "url", "lng", "editorconfig", "gitconfig", "npmrc", "pylintrc", "flake8", "wgetrc"]
+filenames = [".editorconfig", ".gitconfig", ".gitmodules", ".npmrc", ".pylintrc", ".flake8", ".curlrc", ".hgrc", "config", "credentials", "setup.cfg", "tox.ini", "php.ini", "my.cnf", "gtkrc"]
+line_comment = [";", "#"]
+spaced_comments = true
+strings = []
+standard_rules = false
+word_chars = "-"
+ignore_case = true
+folding = "headings"
+auto_close = ["[]", '""']
+
+[[rules]]
+match = '^\s*(\[)([^\]]*)(\]?)'
+styles = ["punctuation", "heading", "punctuation"]
+[[rules]]
+match = '^\s*("[^"]*"|[^=:#;\[\s][^=:#;]*?)(\s*[=:])'
+styles = ["property", "operator"]
+[[rules]]
+match = '''"[^"]*"|'[^']*''''
+style = "string"
+[[rules]]
+match = '\$\{[^}]*\}|%[A-Z_][0-9A-Z_]*%|\$[A-Z_][0-9A-Z_]*'
+style = "variable"
+[[rules]]
+match = '\b(?:true|false|yes|no|on|off|none|null)\b'
+style = "constant"
+[[rules]]
+match = '[-+]?\b(?:0x[0-9A-F]+|[0-9]+(?:\.[0-9]+)?)\b'
+style = "number"
+
+[[symbols]]
+kind = "section"
+match = '^\s*(\[)(?P<name>[^\]]+)\]'
+level_group = 1

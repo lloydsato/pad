@@ -1,0 +1,42 @@
+name = "C++"
+extends = "c"
+extensions = ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp", "inl", "tcc", "tpp", "ixx", "cppm", "ino"]
+aliases = ["c++", "arduino"]
+capitalized = "type"
+
+[words]
+keyword = "and and_eq bitand bitor catch class co_await co_return co_yield compl concept const_cast consteval constinit decltype delete dynamic_cast explicit export final friend import module mutable namespace new noexcept not not_eq operator or or_eq override private protected public reinterpret_cast requires static_cast template this throw try typeid typename using virtual xor xor_eq"
+type = "string string_view vector map set unordered_map unordered_set pair tuple optional variant array span unique_ptr shared_ptr weak_ptr function"
+variable = "std"
+
+[declares]
+class = "type"
+typename = "type"
+concept = "type"
+namespace = "text"
+new = "type"
+
+[[rules]]
+match = "\\b(?:0[xX][0-9A-Fa-f']+|0[bB][01']+|[0-9][0-9']*(?:\\.[0-9']+)?(?:[eE][-+]?[0-9]+)?)[0-9A-Za-z_]*"
+style = "number"
+
+[[rules]]
+match = '(?:\b(?:u8|[LuU])?R)"([^()\\\s]{0,16})\('
+push = "raw-string"
+remember = 1
+
+[states.raw-string]
+style = "string"
+end_literal = '){}"'
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:template\s*<[^{]*>\s*)?(?:export\s+)?class\s+(?:[A-Z_]+\s+|\[\[[^\]]*\]\]\s*)?(?P<name>{id})[^;()]*$'
+
+[[symbols]]
+kind = "module"
+match = '^\s*(?:inline\s+)?namespace\s+(?P<name>[0-9A-Za-z_:]+)'
+
+[[symbols]]
+kind = "method"
+match = '^\s+(?:(?:virtual|static|inline|constexpr|explicit|friend|\[\[nodiscard\]\])\s+)*(?:[A-Za-z_][0-9A-Za-z_:<>,*&\s]*?[\s*&])(?P<name>~?{id}|operator\s*[^\s(]+)\s*\([^;]*\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?\{'

@@ -1,0 +1,87 @@
+name = "CSS"
+extensions = ["css", "pcss", "postcss"]
+block_comment = ["/*", "*/"]
+word_chars = "-"
+standard_rules = false
+folding = "brackets"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""', "''"]
+
+[[rules]]
+match = '@[A-Za-z-]+'
+style = "keyword"
+
+[[rules]]
+match = '#[A-Za-z_-][0-9A-Za-z_-]*'
+style = "label"
+
+[[rules]]
+match = '\.[A-Za-z_-][0-9A-Za-z_\\/-]*'
+style = "type"
+
+# A property, unless a block opens later on the line: `a:hover {` is a selector.
+[[rules]]
+match = '(--[0-9A-Za-z_-]+)(\s*:)'
+styles = ["variable", "punctuation"]
+style = "text"
+push = "value"
+
+[[rules]]
+match = '(-?[A-Za-z][0-9A-Za-z-]*)(\s*:)(?:[^{]*(?:;|$)|[^{}]*\})'
+styles = ["property", "punctuation"]
+style = "text"
+stop_after = 2
+push = "value"
+
+[[rules]]
+match = '::?[A-Za-z-]+'
+style = "attribute"
+
+[[rules]]
+match = '[{}();,]'
+style = "punctuation"
+
+[[rules]]
+match = '-?[A-Za-z][0-9A-Za-z_-]*'
+words = true
+
+[[rules]]
+match = '[-+]?(?:\d+\.?\d*|\.\d+)(?:%|[A-Za-z]+)?'
+style = "number"
+
+[[rules]]
+match = '[>+~*=|^$&:]'
+style = "operator"
+
+[words]
+keyword = "and not only or from to"
+tag = "a abbr address area article aside audio b blockquote body br button canvas caption cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html i iframe img input ins kbd label legend li link main map mark menu meta meter nav noscript object ol optgroup option output p param picture pre progress q rp rt ruby s samp script section select small source span strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track u ul var video wbr path circle rect line g"
+
+[states.value]
+rules = [
+  { match = ';', style = "punctuation", pop = true },
+  { match = '()\}', stop_after = 1, pop = true },
+  { match = '--[0-9A-Za-z_-]+', style = "variable" },
+  { match = '#[0-9A-Fa-f]{3,8}\b', style = "constant" },
+  { match = '[-+]?(?:\d+\.?\d*|\.\d+)(?:%|[A-Za-z]+)?', style = "number" },
+  { match = '!\s*important\b', style = "keyword" },
+  { match = '''(url)(\()([^)"']*)(\))''', styles = ["function", "punctuation", "string", "punctuation"] },
+  { match = '(-?[A-Za-z][0-9A-Za-z-]*)(\()', styles = ["function", "punctuation"] },
+  { match = '-?[A-Za-z][0-9A-Za-z_-]*' },
+  { match = '/\*', push = "block-comment" },
+  { match = '"', push = 'string "' },
+  { match = "'", push = "string '" },
+  { match = '[()\[\],]', style = "punctuation" },
+  { match = '[-+*/=<>]', style = "operator" },
+]
+include = ["extra"]
+
+# For languages that build on this one.
+[states.extra]
+
+[[symbols]]
+kind = "section"
+match = '^(?P<name>[^\s@/{}][^{}/;]*?)\s*(?:,|\{)\s*$'
+[[symbols]]
+kind = "section"
+match = '^\s*(?P<name>@(?:media|supports|container|layer|keyframes|font-face)[^{;]*?)\s*\{'

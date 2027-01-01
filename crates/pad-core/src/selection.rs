@@ -130,7 +130,11 @@ impl Selections {
                     // The later one in direction of travel decides which way
                     // the merged selection points.
                     let range = last.start()..last.end().max(selection.end());
-                    let keep = if selection.is_empty() { *last } else { selection };
+                    let keep = if selection.is_empty() {
+                        *last
+                    } else {
+                        selection
+                    };
                     let (goal, overhang) = (keep.goal, last.overhang.max(selection.overhang));
                     *last = keep.with_range(range);
                     last.goal = goal;

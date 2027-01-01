@@ -1,0 +1,33 @@
+name = "Gherkin"
+extensions = ["feature", "story"]
+aliases = ["cucumber"]
+line_comment = "#"
+strings = ['"']
+multiline_strings = ['"""']
+standard_rules = false
+folding = "indent"
+tab_size = 2
+indent_after = '^\s*(?:Feature|Rule|Background|Scenario|Scenario Outline|Examples):'
+[[rules]]
+match = '^(\s*)(Feature|Rule|Background|Scenario(?: Outline| Template)?|Examples|Example)(:)(.*)'
+styles = ["", "keyword", "punctuation", "heading"]
+[[rules]]
+match = '^\s*(?:Given|When|Then|And|But|\*)\s'
+style = "keyword"
+[[rules]]
+match = '@[^\s@]+'
+style = "attribute"
+[[rules]]
+match = '<[^>]+>'
+style = "variable"
+[[rules]]
+match = '\|'
+style = "punctuation"
+[[rules]]
+match = '\b\d+(?:\.\d+)?\b'
+style = "number"
+[[rules]]
+match = '[0-9A-Za-z_]+'
+[[symbols]]
+kind = "test"
+match = '^\s*(?:Feature|Rule|Scenario(?: Outline| Template)?|Example):\s*(?P<name>.+)'

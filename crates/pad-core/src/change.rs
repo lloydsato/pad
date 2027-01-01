@@ -172,7 +172,9 @@ impl ChangeSet {
     /// edges of a replaced range stay at its edges; positions inside one go to
     /// the edge `bias` names.
     pub fn map(&self, offset: usize, bias: Bias) -> usize {
-        let index = self.changes.partition_point(|change| change.old.end < offset);
+        let index = self
+            .changes
+            .partition_point(|change| change.old.end < offset);
         match self.changes.get(index) {
             Some(change) if change.old.start <= offset => {
                 let side = if change.old.is_empty() {

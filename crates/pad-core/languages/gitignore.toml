@@ -1,0 +1,16 @@
+name = "Ignore File"
+extensions = ["gitignore", "dockerignore", "npmignore", "ignore"]
+filenames = [".gitignore", ".dockerignore", ".npmignore", ".eslintignore", ".prettierignore", ".ignore", ".gitattributes", ".hgignore", "CODEOWNERS"]
+line_comment = "#"
+spaced_comments = true
+strings = []
+standard_rules = false
+[[rules]]
+match = '^!'
+style = "keyword"
+[[rules]]
+match = '\*\*?|\?|\[[^\]]*\]'
+style = "operator"
+[[rules]]
+match = '@[0-9A-Za-z/_-]+'
+style = "label"

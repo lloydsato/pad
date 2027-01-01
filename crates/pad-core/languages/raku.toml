@@ -1,0 +1,6 @@
+name = "Raku"
+extends = "perl"
+extensions = ["raku", "rakumod", "rakudoc", "rakutest", "p6", "pm6"]
+aliases = ["perl6"]
+[words]
+keyword = "class role grammar token rule regex multi proto submethod has is does gather take react whenever supply start await constant enum subset where unit"

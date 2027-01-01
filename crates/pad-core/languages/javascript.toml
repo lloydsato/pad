@@ -1,0 +1,17 @@
+name = "JavaScript"
+extends = "ecmascript"
+extensions = ["js", "mjs", "cjs", "jsx", "es6"]
+aliases = ["node", "nodejs", "bun", "deno", "qjs"]
+
+[[rules]]
+match = '<>'
+style = "punctuation"
+when = "value-start"
+push = "jsx-children"
+
+[[rules]]
+match = '(<)([A-Za-z][0-9A-Za-z_.:-]*)'
+styles = ["punctuation", "tag"]
+style = "text"
+when = "value-start"
+push = "jsx-open"

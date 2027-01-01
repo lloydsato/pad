@@ -1,0 +1,9 @@
+name = "Template code"
+hidden = true
+strings = ['"', "'"]
+word_chars = ""
+calls = "function"
+members = "property"
+[words]
+keyword = "and as autoescape block by call do elif else elseif embed empty endautoescape endblock endcall endembed endfilter endfor endif endmacro endraw endset endwith extends filter for from if ifchanged import in include is loop macro not only or raw recursive sandbox set url use verbatim with without each unless this partial layout yield then render assign case when capture cycle increment decrement paginate tablerow"
+constant = "true false none null nil True False None"

@@ -1,0 +1,16 @@
+name = "Razor"
+extends = "html"
+extensions = ["cshtml", "razor", "vbhtml"]
+[[everywhere]]
+match = '@\*'
+push = "razor-comment"
+style = "comment"
+[[everywhere]]
+match = '@(?:page|model|using|inject|inherits|layout|section|functions|code|if|else|for|foreach|while|switch|await|attribute|namespace)\b'
+style = "keyword"
+[[everywhere]]
+match = '@{id}(?:\.{id})*'
+style = "variable"
+[states.razor-comment]
+style = "comment"
+end = '\*@'

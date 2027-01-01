@@ -1,0 +1,100 @@
+name = "PHP code"
+hidden = true
+line_comment = ["//", "#"]
+block_comment = ["/*", "*/"]
+ignore_case = true
+strings = []
+calls = "function"
+capitalized = "type"
+uppercase = "constant"
+members = "property"
+folding = "brackets"
+
+[words]
+keyword = "abstract and as break callable case catch class clone const continue declare default do echo else elseif enddeclare endfor endforeach endif endswitch endwhile enum exit die extends final finally fn for foreach from function global goto if implements include include_once instanceof insteadof interface isset list match namespace new or print private protected public readonly require require_once return static switch throw trait try unset use var while xor yield"
+type = "array bool boolean float int integer iterable mixed never null object self string void parent"
+constant = "true false null __class__ __dir__ __file__ __function__ __line__ __method__ __namespace__ __trait__ PHP_EOL PHP_INT_MAX PHP_VERSION"
+
+[declares]
+function = "function"
+class = "type"
+interface = "type"
+trait = "type"
+enum = "type"
+extends = "type"
+implements = "type"
+new = "type"
+
+[[rules]]
+match = '/\*\*(?:[^/]|$)'
+push = "doc-block"
+[[rules]]
+match = '#\['
+style = "attribute"
+push = "attribute"
+[[rules]]
+match = '<<<\s*(")?([A-Za-z_][0-9A-Za-z_]*)"?'
+style = "string"
+push = "heredoc"
+remember = 2
+[[rules]]
+match = "<<<\\s*'([A-Za-z_][0-9A-Za-z_]*)'"
+style = "string"
+push = "nowdoc"
+remember = 1
+[[rules]]
+match = '\$+{id}'
+style = "variable"
+[[rules]]
+match = '"'
+push = "double"
+[[rules]]
+match = "'"
+push = "single"
+
+[states.doc-block]
+style = "doc"
+end = '\*/'
+rules = [{ match = '@[a-z-]+', style = "attribute" }, { match = '\${id}', style = "variable" }]
+[states.attribute]
+style = "attribute"
+end = '\]'
+rules = [{ match = '\[', push = "attribute" }]
+[states.heredoc]
+style = "string"
+end_line = "{}"
+include = ["inside"]
+[states.nowdoc]
+style = "string"
+end_line = "{}"
+[states.double]
+style = "string"
+end = '"'
+include = ["inside"]
+[states.single]
+style = "string"
+end = "'"
+rules = [{ match = "\\\\[\\\\']", style = "escape" }]
+[states.inside]
+rules = [
+  { match = '(\{)\$', stop_after = 1, style = "punctuation", push = "value" },
+  { match = '\${id}(?:\[[^\]]*\]|->{id})?|\$\{[^}]*\}', style = "variable" },
+  { match = '\\(?:x[0-9A-Fa-f]{1,2}|u\{[0-9A-Fa-f]+\}|[0-7]{1,3}|.)', style = "escape" },
+]
+[states.value]
+end = '\}'
+end_style = "punctuation"
+include = ["root"]
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:(?:abstract|final|readonly)\s+)*(?:class|trait)\s+(?P<name>{id})'
+[[symbols]]
+kind = "interface"
+match = '^\s*interface\s+(?P<name>{id})'
+[[symbols]]
+kind = "enum"
+match = '^\s*enum\s+(?P<name>{id})'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:(?:abstract|final|public|private|protected|static)\s+)*function\s+&?(?P<name>{id})'

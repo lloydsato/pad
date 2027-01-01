@@ -1,0 +1,31 @@
+name = "Verilog"
+extensions = ["vh", "sv", "svh", "vlg", "veo"]
+aliases = ["systemverilog"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+strings = ['"']
+folding = "indent"
+indent_after = '\bbegin\b(?:\s*:\s*\w+)?\s*(?://.*)?$|^\s*(?:module|function|task|case|casex|casez|interface|class|package)\b'
+outdent = '^\s*end(?:module|function|task|case|interface|class|package|generate)?\b.*$'
+[words]
+keyword = "alias always always_comb always_ff always_latch and assert assign assume automatic begin bind break buf case casex casez class clocking const constraint continue cover covergroup default defparam disable do edge else end endcase endclass endclocking endfunction endgenerate endgroup endinterface endmodule endpackage endprimitive endproperty endsequence endspecify endtable endtask enum export extends extern final for force foreach forever fork forkjoin function generate genvar if iff import initial inout input inside interface join join_any join_none local localparam modport module nand negedge new nor not null or output package packed parameter posedge primitive priority program property protected pure rand randc release repeat return sequence specify static struct super table tagged task this timeprecision timeunit typedef union unique virtual wait while with xnor xor"
+type = "bit byte chandle event int integer logic longint real realtime reg shortint shortreal signed string supply0 supply1 time tri tri0 tri1 unsigned void wand wire wor"
+[declares]
+module = "type"
+class = "type"
+interface = "type"
+[[rules]]
+match = '`{id}'
+style = "preprocessor"
+[[rules]]
+match = '\${id}'
+style = "function"
+[[rules]]
+match = "\\d*'[sS]?[bBoOdDhH][0-9A-Fa-fxXzZ_?]+|\\b[0-9][0-9_]*\\b"
+style = "number"
+[[symbols]]
+kind = "module"
+match = '^\s*(?:module|interface|package|program)\s+(?:automatic\s+)?(?P<name>{id})'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:virtual\s+|static\s+|automatic\s+)*(?:function|task)\s+(?:automatic\s+)?(?:[0-9A-Za-z_:\[\]\s]*\s)?(?P<name>{id})\s*[(;]'

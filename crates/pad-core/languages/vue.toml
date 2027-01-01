@@ -1,0 +1,9 @@
+name = "Vue"
+extends = "html"
+extensions = ["vue", "nvue"]
+[[rules]]
+match = '\{\{'
+style = "punctuation"
+embed = "javascript"
+until = '\}\}'
+until_style = "punctuation"

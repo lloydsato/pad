@@ -1,0 +1,7 @@
+name = "Starlark"
+extends = "python"
+extensions = ["bzl", "star", "bazel", "buck"]
+filenames = ["BUILD", "WORKSPACE", "BUCK", "Tiltfile", "MODULE.bazel"]
+aliases = ["bazel"]
+[words]
+function = "load glob select package filegroup genrule"

@@ -1,0 +1,31 @@
+name = "TypeScript"
+extends = "ecmascript"
+extensions = ["ts", "mts", "cts"]
+aliases = ["tsc", "ts-node"]
+
+[words]
+keyword = "abstract as asserts declare enum implements infer interface is keyof module namespace override private protected public readonly satisfies type unique out"
+type = "any bigint boolean never number object string symbol unknown void Partial Required Readonly Record Pick Omit Exclude Extract NonNullable Parameters ReturnType InstanceType Awaited"
+
+[declares]
+interface = "type"
+enum = "type"
+type = "type"
+namespace = "type"
+implements = "type"
+
+[[symbols]]
+kind = "interface"
+match = '^\s*(?:export\s+)?(?:declare\s+)?interface\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "type"
+match = '^\s*(?:export\s+)?(?:declare\s+)?type\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "enum"
+match = '^\s*(?:export\s+)?(?:declare\s+)?(?:const\s+)?enum\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "module"
+match = '^\s*(?:export\s+)?(?:declare\s+)?(?:namespace|module)\s+(?P<name>[0-9A-Za-z_.]+)'

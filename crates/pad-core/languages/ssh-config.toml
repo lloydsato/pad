@@ -1,0 +1,24 @@
+name = "SSH Config"
+filenames = ["ssh_config", "sshd_config", "known_hosts", "authorized_keys"]
+aliases = ["sshconfig"]
+line_comment = "#"
+strings = ['"']
+standard_rules = false
+word_chars = "-"
+folding = "indent"
+[[rules]]
+match = '^(\s*(?:Host|Match)\b)(.*)'
+styles = ["keyword", "heading"]
+[[rules]]
+match = '^\s*([A-Za-z]+)'
+styles = ["property"]
+style = "text"
+[[rules]]
+match = '\b(?:yes|no|ask|none|any)\b'
+style = "constant"
+[[rules]]
+match = '\b\d+\b'
+style = "number"
+[[symbols]]
+kind = "section"
+match = '^\s*(?:Host|Match)\s+(?P<name>.+)'

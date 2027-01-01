@@ -1,0 +1,30 @@
+name = "MATLAB"
+extensions = ["mat-script", "octave", "mlx"]
+aliases = ["octave", "scilab"]
+line_comment = ["%", "..."]
+block_comment = ["%{", "%}"]
+strings = ['"']
+string_escape = "double"
+calls = "function"
+folding = "indent"
+indent_after = '^\s*(?:function|if|for|parfor|while|switch|case|otherwise|try|catch|else|elseif|classdef|properties|methods|events|enumeration|spmd)\b'
+outdent = '^\s*(?:end|else|elseif\b.*|case\b.*|otherwise|catch\b.*)\s*;?\s*$'
+[words]
+keyword = "break case catch classdef continue else elseif end enumeration events for function global if methods otherwise parfor persistent properties return spmd switch try while"
+constant = "true false pi eps inf Inf nan NaN ans"
+[declares]
+function = "function"
+[[rules]]
+match = "'(?:[^'\\n]|'')*'"
+style = "string"
+when = "value-start"
+[[rules]]
+match = "\\.?'"
+style = "operator"
+when = "after-value"
+[[symbols]]
+kind = "function"
+match = '^\s*function\s+(?:(?:\[[^\]]*\]|{id})\s*=\s*)?(?P<name>[0-9A-Za-z_.]+)'
+[[symbols]]
+kind = "section"
+match = '^%%\s+(?P<name>.+)'

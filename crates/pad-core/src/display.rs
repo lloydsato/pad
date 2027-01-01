@@ -193,8 +193,7 @@ impl DisplayMap {
         let counts: Vec<u32> = (first..=lines.new_last)
             .map(|line| self.count_for(text, line))
             .collect();
-        self.rows
-            .splice(first, lines.old_last - first + 1, &counts);
+        self.rows.splice(first, lines.old_last - first + 1, &counts);
         for fold in opened {
             let last = if fold.last >= lines.old_last {
                 fold.last.strict_add_signed(lines.delta())
@@ -332,19 +331,13 @@ impl DisplayMap {
             }
             let content = text.line_range(line);
             let breaks = self.breaks(text, line);
-            let folded = self
-                .fold_at(line)
-                .map_or(0, |fold| fold.last - fold.first);
+            let folded = self.fold_at(line).map_or(0, |fold| fold.last - fold.first);
             while sub_row < count && index < end {
                 let start = match sub_row {
                     0 => 0,
                     _ => breaks.starts[sub_row - 1],
                 };
-                let stop = breaks
-                    .starts
-                    .get(sub_row)
-                    .copied()
-                    .unwrap_or(content.len());
+                let stop = breaks.starts.get(sub_row).copied().unwrap_or(content.len());
                 let is_last = sub_row + 1 == count;
                 rows.push(Row {
                     index,
@@ -404,7 +397,11 @@ impl DisplayMap {
         let mut position = row.indent;
         for (index, cluster) in content.grapheme_indices(true) {
             let width = self.cluster_width(position, cluster);
-            let edge = if bias == Bias::Left { width } else { width / 2.0 };
+            let edge = if bias == Bias::Left {
+                width
+            } else {
+                width / 2.0
+            };
             if x < position + edge || index >= limit {
                 return row.range.start + index.min(limit);
             }
@@ -520,9 +517,7 @@ impl DisplayMap {
             .map(|fold| fold.last + 1)
             .max()
             .unwrap_or(0);
-        let mut next_fold = self
-            .folds
-            .partition_point(|fold| fold.first < lines.start);
+        let mut next_fold = self.folds.partition_point(|fold| fold.first < lines.start);
         let mut contents = text.lines_from(lines.start);
         let mut counts = Vec::with_capacity(lines.len());
         for line in lines.clone() {
@@ -845,7 +840,10 @@ mod tests {
     #[test]
     fn folding_hides_lines_and_nests() {
         let (text, mut map) = map("0\n1\n2\n3\n4\n5", None);
-        map.fold(&text, [Fold { first: 2, last: 3 }, Fold { first: 1, last: 4 }]);
+        map.fold(
+            &text,
+            [Fold { first: 2, last: 3 }, Fold { first: 1, last: 4 }],
+        );
         assert_eq!(shown(&text, &map), ["0", "1", "5"]);
         assert_eq!(map.rows(&text, 1..2)[0].folded, 3);
         assert_eq!(map.row_of(&text, text.line_start(3)), 1);
@@ -895,7 +893,17 @@ mod tests {
     #[test]
     fn incremental_updates_match_a_fresh_map() {
         let mut rng = Rng::new(11);
-        let words = ["foo ", "barbaz ", "\n", "  ", "\t", "漢字", "x", "\r\n", "long-word/with,breaks "];
+        let words = [
+            "foo ",
+            "barbaz ",
+            "\n",
+            "  ",
+            "\t",
+            "漢字",
+            "x",
+            "\r\n",
+            "long-word/with,breaks ",
+        ];
         for round in 0..60 {
             let source: String = (0..rng.below(400)).map(|_| *rng.pick(&words)).collect();
             let width = [None, Some(8.0), Some(21.0)][round % 3];

@@ -1,0 +1,17 @@
+name = "AppleScript"
+extensions = ["applescript", "scpt"]
+aliases = ["osascript"]
+line_comment = ["--", "#"]
+block_comment = ["(*", "*)"]
+nested_comments = true
+strings = ['"']
+ignore_case = true
+folding = "indent"
+indent_after = '^\s*(?:tell\b[^"]*(?:"[^"]*")?\s*$|if\b.*\bthen\s*$|repeat|on\s|try|else|considering|ignoring|using terms|with timeout)'
+outdent = '^\s*(?:end\b.*|else\b.*|on error\b.*)\s*$'
+[words]
+keyword = "about above after against and apart around as aside at back before beginning behind below beneath beside between but by considering contain contains continue copy div does eighth else end equal equals error every exit false fifth first for fourth from front get given global if ignoring in instead into is it its last local me middle mod my ninth not of on onto or out over prop property put ref reference repeat return returning returns script second set seventh since sixth some tell tenth that the then third through thru timeout times to transaction true try until where while whose with without"
+type = "alias application boolean class date file integer list number POSIX real record string text"
+[[symbols]]
+kind = "function"
+match = '^\s*(?:on|to)\s+(?P<name>{id})'

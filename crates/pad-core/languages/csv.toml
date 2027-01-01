@@ -1,0 +1,18 @@
+name = "CSV"
+extensions = ["csv", "tsv", "tab", "psv"]
+aliases = ["tsv"]
+strings = []
+standard_rules = false
+auto_close = ['""']
+[[rules]]
+match = '"(?:[^"]|"")*"?'
+style = "string"
+[[rules]]
+match = '[,;\t|]'
+style = "punctuation"
+[[rules]]
+match = '([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?%?)(?:[,;\t|]|$)'
+style = "number"
+stop_after = 1
+[[rules]]
+match = '[^,;\t|"]+'

@@ -1,0 +1,30 @@
+name = "Protocol Buffers"
+extensions = ["proto", "thrift", "capnp"]
+aliases = ["protobuf", "thrift"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+capitalized = "type"
+folding = "brackets"
+tab_size = 2
+[words]
+keyword = "edition enum exception exports extend extensions group import include map max message namespace oneof option optional package public repeated required reserved returns rpc service stream struct syntax throws to typedef union weak"
+type = "binary bool bytes double fixed32 fixed64 float i16 i32 i64 int32 int64 list set sfixed32 sfixed64 sint32 sint64 string uint32 uint64 void"
+constant = "true false"
+[declares]
+message = "type"
+enum = "type"
+service = "type"
+struct = "type"
+rpc = "function"
+[[symbols]]
+kind = "class"
+match = '^\s*(?:message|struct|exception|union)\s+(?P<name>{id})'
+[[symbols]]
+kind = "enum"
+match = '^\s*enum\s+(?P<name>{id})'
+[[symbols]]
+kind = "interface"
+match = '^\s*service\s+(?P<name>{id})'
+[[symbols]]
+kind = "method"
+match = '^\s*rpc\s+(?P<name>{id})'

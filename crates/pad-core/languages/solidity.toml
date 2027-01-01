@@ -1,0 +1,20 @@
+name = "Solidity"
+extends = "java"
+extensions = ["sol"]
+[words]
+keyword = "anonymous assembly calldata constant constructor contract delete emit error event external fallback function immutable indexed internal is library mapping memory modifier override payable pragma pure receive returns revert selfdestruct storage struct unchecked using view virtual"
+type = "address bool bytes bytes1 bytes4 bytes20 bytes32 int int8 int128 int256 string uint uint8 uint16 uint32 uint64 uint128 uint256"
+constant = "wei gwei ether seconds minutes hours days weeks msg block tx"
+[declares]
+contract = "type"
+library = "type"
+function = "function"
+modifier = "function"
+event = "function"
+struct = "type"
+[[symbols]]
+kind = "class"
+match = '^\s*(?:abstract\s+)?(?:contract|library|struct)\s+(?P<name>{id})'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:function|modifier|event|error)\s+(?P<name>{id})'

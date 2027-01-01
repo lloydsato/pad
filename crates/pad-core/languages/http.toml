@@ -1,0 +1,31 @@
+name = "HTTP"
+extensions = ["http", "rest-client"]
+aliases = ["https"]
+line_comment = ["#", "//"]
+strings = []
+standard_rules = false
+folding = "headings"
+[[rules]]
+match = '^(#{3,})(.*)'
+styles = ["marker", "heading"]
+[[rules]]
+match = '^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|CONNECT|TRACE)(\s+\S+)(\s+HTTP/[\d.]+)?'
+styles = ["keyword", "link", "constant"]
+[[rules]]
+match = '^(HTTP/[\d.]+)(\s+\d{3})(.*)'
+styles = ["keyword", "number", "string"]
+[[rules]]
+match = '^([0-9A-Za-z-]+)(:)(\s.*)'
+styles = ["property", "punctuation", "string"]
+[[rules]]
+match = '\{\{[^}]*\}\}'
+style = "variable"
+[[rules]]
+match = '^\s*[\[{]'
+style = "punctuation"
+embed = "json"
+until = '^\s*$'
+[[symbols]]
+kind = "section"
+match = '^(#)#{2,}\s*(?P<name>.+)'
+level_group = 1

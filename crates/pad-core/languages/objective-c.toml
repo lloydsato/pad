@@ -1,0 +1,27 @@
+name = "Objective-C"
+extends = "c"
+extensions = ["m", "mm"]
+aliases = ["objc", "objectivec", "objective-c++"]
+capitalized = "type"
+
+[words]
+keyword = "@interface @implementation @end @protocol @property @synthesize @dynamic @class @public @private @protected @package @try @catch @finally @throw @selector @encode @synchronized @autoreleasepool @optional @required @import @available in self super __block __weak __strong __unsafe_unretained nonatomic atomic strong weak copy assign retain readonly readwrite nullable nonnull instancetype"
+type = "id BOOL SEL IMP Class NSInteger NSUInteger CGFloat CGRect CGPoint CGSize NSString"
+constant = "nil Nil YES NO"
+
+[[rules]]
+match = '@[a-z]+'
+words = true
+
+[[rules]]
+match = '@"'
+style = "string"
+push = 'string "'
+
+[[symbols]]
+kind = "class"
+match = '^@(?:interface|implementation|protocol)\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "method"
+match = '^[-+]\s*\([^)]*\)\s*(?P<name>{id})'

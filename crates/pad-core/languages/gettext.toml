@@ -1,0 +1,19 @@
+name = "Gettext"
+extensions = ["po", "pot"]
+strings = ['"']
+standard_rules = false
+auto_close = ['""']
+[[rules]]
+match = '^#,.*'
+style = "attribute"
+[[rules]]
+match = '^#:.*'
+style = "link"
+[[rules]]
+match = '^#.*'
+style = "comment"
+[[rules]]
+match = '^(msgid|msgstr|msgctxt|msgid_plural)(\[\d+\])?'
+styles = ["keyword", "number"]
+[states.in-string]
+rules = [{ match = '%(?:\([0-9A-Za-z_]+\))?[-#0 +]*\d*(?:\.\d+)?[diouxXeEfFgGcrs%]|\{[^}]*\}', style = "variable" }]

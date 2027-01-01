@@ -1,0 +1,10 @@
+name = "F#"
+extends = "ocaml"
+extensions = ["fs", "fsi", "fsx"]
+aliases = ["f#"]
+line_comment = "//"
+[words]
+keyword = "abstract async base const default delegate elif extern finally fixed global inline interface internal member namespace not null override public return select static task use upcast downcast void yield"
+type = "byte decimal double int8 int16 uint8 uint16 uint32 uint64 obj sbyte seq single"
+[declares]
+member = "function"

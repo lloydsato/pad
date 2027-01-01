@@ -1,0 +1,64 @@
+name = "C#"
+extends = "java"
+extensions = ["cs", "csx", "cake"]
+aliases = ["c#", "cs", "dotnet"]
+
+[words]
+keyword = "add alias and as ascending async await base checked delegate descending dynamic equals event explicit extern field file fixed foreach from get global group implicit in init internal into is join let lock managed nameof namespace not notnull on operator or orderby out override params partial readonly ref remove required scoped select set sizeof stackalloc struct typeof unchecked unmanaged unsafe using value virtual where"
+type = "bool decimal nint nuint object sbyte string uint ulong ushort Task IEnumerable Guid DateTime"
+
+[declares]
+struct = "type"
+namespace = "text"
+
+[[rules]]
+match = '///.*'
+style = "doc"
+
+[[rules]]
+match = '^\s*#\s*[a-z]+.*'
+style = "preprocessor"
+
+[[rules]]
+match = '(?:@\$|\$@)"'
+push = "verbatim-value"
+
+[[rules]]
+match = '@"'
+push = "verbatim"
+
+[[rules]]
+match = '\$"'
+push = "value-string"
+
+[states.verbatim]
+style = "string"
+end = '"'
+rules = [{ match = '""', style = "escape" }]
+
+[states.verbatim-value]
+style = "string"
+end = '"'
+rules = [
+  { match = '""|\{\{|\}\}', style = "escape" },
+  { match = '\{', style = "punctuation", push = "value" },
+]
+
+[states.value-string]
+style = "string"
+end = '"'
+line = true
+rules = [
+  { match = '\\.|\{\{|\}\}', style = "escape" },
+  { match = '\{', style = "punctuation", push = "value" },
+]
+
+[states.value]
+end = '\}'
+end_style = "punctuation"
+line = true
+include = ["root"]
+
+[[symbols]]
+kind = "module"
+match = '^\s*namespace\s+(?P<name>[0-9A-Za-z_.]+)'

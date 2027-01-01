@@ -1,0 +1,11 @@
+name = "PHP"
+extends = "html"
+extensions = ["php", "php3", "php4", "php5", "php7", "php8", "phtml", "phpt", "phps", "module", "install"]
+folding = "brackets"
+first_line = '^<\?(?:php|=)'
+[[everywhere]]
+match = '<\?(?:php\b|=)?'
+style = "preprocessor"
+embed = "php-code"
+until = '\?>'
+until_style = "preprocessor"

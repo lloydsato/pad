@@ -1,0 +1,91 @@
+name = "PowerShell"
+extensions = ["ps1", "psm1", "psd1", "ps1xml", "pssc"]
+aliases = ["pwsh", "posh"]
+line_comment = "#"
+block_comment = ["<#", "#>"]
+ignore_case = true
+strings = []
+word_chars = "-"
+standard_rules = false
+folding = "brackets"
+[words]
+keyword = "begin break catch class continue data define do dynamicparam else elseif end enum exit filter finally for foreach from function hidden if in inlinescript parallel param process return sequence static switch throw trap try until using var while workflow"
+[declares]
+function = "function"
+filter = "function"
+class = "type"
+enum = "type"
+[[rules]]
+match = '@"\s*$'
+push = "here-double"
+[[rules]]
+match = "@'\\s*$"
+push = "here-single"
+[[rules]]
+match = '"'
+push = "double"
+[[rules]]
+match = "'(?:[^']|'')*'"
+style = "string"
+[[rules]]
+match = '\$(?:true|false|null)\b'
+style = "constant"
+[[rules]]
+match = '\$(?:\{[^}]+\}|(?:[a-z]+:)?[0-9A-Za-z_]+|[$?^_])'
+style = "variable"
+[[rules]]
+match = '(\[)([0-9A-Za-z_.]+(?:\[\])?)(\])'
+styles = ["punctuation", "type", "punctuation"]
+[[rules]]
+match = '-(?:eq|ne|gt|ge|lt|le|like|notlike|match|notmatch|contains|notcontains|in|notin|replace|split|join|is|isnot|as|and|or|xor|not|band|bor|bnot|bxor|shl|shr|f|c?(?:eq|ne|like|match|replace)|i(?:eq|ne|like|match|replace))\b'
+style = "operator"
+[[rules]]
+match = '-[A-Za-z][0-9A-Za-z]*:?'
+style = "attribute"
+[[rules]]
+match = '\b[A-Za-z]+-[A-Za-z][0-9A-Za-z]*\b'
+style = "function"
+[[rules]]
+match = '\b(?:0x[0-9a-f]+|[0-9]+(?:\.[0-9]+)?)(?:[kmgtp]b)?\b'
+style = "number"
+[[rules]]
+match = '{id}'
+words = true
+[[rules]]
+match = '`.'
+style = "escape"
+[[rules]]
+match = '[-+*/%=<>!&|.?:,]+'
+style = "operator"
+[[rules]]
+match = '[()\[\]{};]'
+style = "punctuation"
+[states.here-double]
+style = "string"
+end = '^"@'
+include = ["inside"]
+[states.here-single]
+style = "string"
+end = "^'@"
+[states.double]
+style = "string"
+end = '"'
+rules = [{ match = '""', style = "escape" }]
+include = ["inside"]
+[states.inside]
+rules = [
+  { match = '`.', style = "escape" },
+  { match = '\$\(', style = "punctuation", push = "value" },
+  { match = '\$(?:\{[^}]+\}|(?:[a-z]+:)?[0-9A-Za-z_]+)', style = "variable" },
+]
+[states.value]
+end = '\)'
+end_style = "punctuation"
+rules = [{ match = '\(', style = "punctuation", push = "value" }]
+include = ["root"]
+[[symbols]]
+kind = "function"
+match = '^\s*(?:function|filter|workflow)\s+(?P<name>[0-9A-Za-z_:-]+)'
+[[symbols]]
+kind = "class"
+match = '^\s*(?:class|enum)\s+(?P<name>{id})'

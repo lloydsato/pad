@@ -1,0 +1,27 @@
+name = "Nix"
+extensions = ["nix"]
+line_comment = "#"
+block_comment = ["/*", "*/"]
+strings = []
+multiline_strings = ['"', "''"]
+word_chars = "-'"
+folding = "brackets"
+tab_size = 2
+[words]
+keyword = "assert else if in inherit let or rec then with"
+function = "abort builtins derivation fetchTarball import map removeAttrs throw toString"
+constant = "true false null"
+[[rules]]
+match = "([A-Za-z_][0-9A-Za-z_.'-]*)(\\s*=)(?:[^=]|$)"
+styles = ["property", "operator"]
+stop_after = 2
+[[rules]]
+match = '<[^>\s]+>|(?:\.{0,2}|~)/[0-9A-Za-z_./+-]+'
+style = "link"
+[states.in-string]
+rules = [{ match = '\$\{', style = "punctuation", push = "value" }]
+[states.value]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "value" }]
+include = ["root"]

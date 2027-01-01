@@ -1,0 +1,5 @@
+name = "Crystal"
+extends = "ruby"
+extensions = ["cr"]
+[words]
+keyword = "abstract annotation as as? asm enum fun instance_sizeof is_a? lib macro nil? of out pointerof property getter setter select sizeof struct type typeof uninitialized union verbatim with"

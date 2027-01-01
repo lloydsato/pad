@@ -83,19 +83,38 @@ pub struct LineEndingCounts {
 
 impl LineEndingCounts {
     pub fn of(text: &str) -> Self {
-        let bytes = text.as_bytes();
+        Self::of_chunks([text])
+    }
+
+    /// Counts a text that comes in pieces, where a CRLF may be split across two
+    /// of them.
+    pub fn of_chunks<'a>(chunks: impl IntoIterator<Item = &'a str>) -> Self {
         let mut counts = Self::default();
-        let mut previous_cr = None;
-        for at in memchr::memchr2_iter(b'\n', b'\r', bytes) {
-            if bytes[at] == b'\r' {
-                counts.cr += 1;
-                previous_cr = Some(at);
-            } else if previous_cr.is_some_and(|cr| cr + 1 == at) {
-                counts.cr -= 1;
-                counts.crlf += 1;
-            } else {
-                counts.lf += 1;
+        // Whether the byte just before the one being looked at was a CR.
+        let mut after_cr = false;
+        for chunk in chunks {
+            let bytes = chunk.as_bytes();
+            if bytes.is_empty() {
+                continue;
             }
+            let mut next = 0;
+            for at in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+                after_cr &= at == next;
+                if bytes[at] == b'\r' {
+                    counts.cr += 1;
+                    after_cr = true;
+                } else {
+                    if after_cr {
+                        counts.cr -= 1;
+                        counts.crlf += 1;
+                    } else {
+                        counts.lf += 1;
+                    }
+                    after_cr = false;
+                }
+                next = at + 1;
+            }
+            after_cr &= next == bytes.len();
         }
         counts
     }
@@ -155,11 +174,24 @@ mod tests {
     }
 
     #[test]
+    fn counting_does_not_depend_on_how_the_text_is_cut_up() {
+        let text = "a\r\nb\nc\rd\r\n\r\r\n\n\r";
+        let whole = LineEndingCounts::of(text);
+        for first in 0..=text.len() {
+            for second in first..=text.len() {
+                let chunks = [&text[..first], &text[first..second], "", &text[second..]];
+                assert_eq!(
+                    LineEndingCounts::of_chunks(chunks),
+                    whole,
+                    "cut at {first} and {second}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn normalizing_touches_only_what_it_must() {
-        assert!(matches!(
-            LineEnding::Lf.normalize("a\nb"),
-            Cow::Borrowed(_)
-        ));
+        assert!(matches!(LineEnding::Lf.normalize("a\nb"), Cow::Borrowed(_)));
         assert_eq!(LineEnding::CrLf.normalize("a\nb\r\nc\r"), "a\r\nb\r\nc\r\n");
         assert_eq!(LineEnding::Lf.normalize("\r\n\r\n\r"), "\n\n\n");
         assert_eq!(LineEnding::Cr.normalize("x\r\ny\n"), "x\ry\r");

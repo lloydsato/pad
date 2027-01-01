@@ -1,0 +1,21 @@
+name = "GDScript"
+extends = "python"
+extensions = ["gd"]
+aliases = ["godot"]
+[words]
+keyword = "breakpoint class_name const enum extends func preload remote setget signal static super tool var void when"
+type = "Array Basis Callable Color Dictionary Node Node2D Node3D NodePath Object Packed PackedScene Plane Quaternion RID Rect2 Resource Signal String StringName Transform2D Transform3D Vector2 Vector2i Vector3 Vector3i Vector4 Variant"
+constant = "true false null PI TAU INF NAN"
+[declares]
+func = "function"
+class_name = "type"
+signal = "function"
+[[rules]]
+match = '@{id}'
+style = "attribute"
+[[rules]]
+match = '[$%](?:"[^"]*"|[0-9A-Za-z_/%]+)'
+style = "variable"
+[[symbols]]
+kind = "function"
+match = '^\s*(?:static\s+)?func\s+(?P<name>{id})'

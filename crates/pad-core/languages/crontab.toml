@@ -1,0 +1,19 @@
+name = "Crontab"
+extensions = ["cron", "crontab"]
+filenames = ["crontab"]
+line_comment = "#"
+strings = ['"', "'"]
+standard_rules = false
+auto_close = []
+[[rules]]
+match = '^\s*@(?:reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)\b'
+style = "keyword"
+[[rules]]
+match = '^(\s*(?:[0-9*/,A-Za-z-]+\s+){5})'
+style = "number"
+[[rules]]
+match = '^([A-Za-z_]+)(\s*=)(.*)'
+styles = ["variable", "operator", "string"]
+[[rules]]
+match = '\$\{?[A-Za-z_][0-9A-Za-z_]*\}?'
+style = "variable"

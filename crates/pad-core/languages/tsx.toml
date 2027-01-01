@@ -1,0 +1,22 @@
+name = "TypeScript JSX"
+extends = "typescript"
+extensions = ["tsx"]
+
+# A generic arrow function, which has to be written so that it is no tag.
+[[rules]]
+match = '<{id}\s*(?:,|extends\b)'
+words = true
+when = "value-start"
+
+[[rules]]
+match = '<>'
+style = "punctuation"
+when = "value-start"
+push = "jsx-children"
+
+[[rules]]
+match = '(<)([A-Za-z][0-9A-Za-z_.:-]*)'
+styles = ["punctuation", "tag"]
+style = "text"
+when = "value-start"
+push = "jsx-open"

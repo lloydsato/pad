@@ -1,0 +1,24 @@
+name = "BibTeX"
+extensions = ["bib", "bst"]
+line_comment = "%"
+strings = []
+standard_rules = false
+folding = "brackets"
+[[rules]]
+match = '(@[A-Za-z]+)(\s*\{\s*)([^,\s]+)?'
+styles = ["keyword", "punctuation", "label"]
+[[rules]]
+match = '({id})(\s*=)'
+styles = ["property", "operator"]
+[[rules]]
+match = '"[^"]*"'
+style = "string"
+[[rules]]
+match = '\b\d+\b'
+style = "number"
+[[rules]]
+match = '\\[A-Za-z]+|\\.'
+style = "escape"
+[[symbols]]
+kind = "section"
+match = '^\s*@[A-Za-z]+\s*\{\s*(?P<name>[^,\s]+)'

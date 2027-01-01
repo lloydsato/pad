@@ -1,0 +1,36 @@
+name = "Nim"
+extensions = ["nim", "nims", "nimble"]
+line_comment = "#"
+block_comment = ["#[", "]#"]
+nested_comments = true
+strings = ['"']
+multiline_strings = ['"""']
+calls = "function"
+capitalized = "type"
+folding = "indent"
+tab_size = 2
+indent_after = '[=:]\s*(?:#.*)?$'
+[words]
+keyword = "addr and as asm bind block break case cast concept const continue converter defer discard distinct div do elif else end enum except export finally for from func if import in include interface is isnot iterator let macro method mixin mod nil not notin object of or out proc ptr raise ref return shl shr static template try tuple type using var when while xor yield"
+type = "array bool byte char cstring float float32 float64 int int8 int16 int32 int64 openArray pointer seq set string uint uint8 uint16 uint32 uint64 untyped typed void"
+constant = "true false"
+[declares]
+proc = "function"
+func = "function"
+method = "function"
+macro = "function"
+template = "function"
+iterator = "function"
+[[rules]]
+match = '##.*'
+style = "doc"
+[[rules]]
+match = '\{\.'
+push = "pragma"
+style = "attribute"
+[states.pragma]
+style = "attribute"
+end = '\.?\}'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:proc|func|method|macro|template|iterator|converter)\s+(?P<name>{id}|`[^`]+`)'

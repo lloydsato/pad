@@ -1,0 +1,38 @@
+name = "Zig"
+extensions = ["zig", "zon"]
+line_comment = "//"
+strings = ['"']
+calls = "function"
+capitalized = "type"
+members = "property"
+folding = "brackets"
+[words]
+keyword = "addrspace align allowzero and anyframe anytype asm break callconv catch comptime const continue defer else enum errdefer error export extern fn for if inline linksection noalias noinline nosuspend opaque or orelse packed pub resume return struct suspend switch test threadlocal try union unreachable usingnamespace var volatile while"
+type = "anyerror anyopaque bool c_int c_long c_short c_uint c_ulong comptime_float comptime_int f16 f32 f64 f80 f128 i8 i16 i32 i64 i128 isize noreturn type u1 u8 u16 u32 u64 u128 usize void"
+constant = "true false null undefined"
+[declares]
+fn = "function"
+[[rules]]
+match = '//[/!].*'
+style = "doc"
+[[rules]]
+match = '\\\\.*'
+style = "string"
+[[rules]]
+match = '@{id}'
+style = "macro"
+[[rules]]
+match = "'(?:[^'\\\\]|\\\\[^']+|\\\\')+'"
+style = "string"
+[[rules]]
+match = '\b[iu]\d+\b'
+style = "type"
+[[symbols]]
+kind = "function"
+match = '^\s*(?:pub\s+)?(?:export\s+|extern\s+(?:"[^"]*"\s+)?|inline\s+)?fn\s+(?P<name>{id})'
+[[symbols]]
+kind = "class"
+match = '^\s*(?:pub\s+)?const\s+(?P<name>{id})\s*=\s*(?:packed\s+|extern\s+)?(?:struct|union|enum|opaque)\b'
+[[symbols]]
+kind = "test"
+match = '^\s*test\s+"(?P<name>[^"]+)"'

@@ -1,0 +1,30 @@
+name = "SCSS"
+extends = "css"
+extensions = ["scss", "sass"]
+line_comment = "//"
+[[rules]]
+match = '(\$[0-9A-Za-z_-]+)(\s*:)'
+styles = ["variable", "punctuation"]
+style = "text"
+push = "value"
+[[rules]]
+match = '\$[0-9A-Za-z_-]+'
+style = "variable"
+[[rules]]
+match = '(@(?:mixin|function|include)\s+)([0-9A-Za-z_-]+)'
+styles = ["keyword", "function"]
+[[rules]]
+match = '&[0-9A-Za-z_-]*|%[0-9A-Za-z_-]+'
+style = "tag"
+[[rules]]
+match = '#\{[^}]*\}'
+style = "variable"
+[states.extra]
+rules = [
+  { match = '\$[0-9A-Za-z_-]+', style = "variable" },
+  { match = '#\{[^}]*\}', style = "variable" },
+  { match = '//.*', style = "comment" },
+]
+[[symbols]]
+kind = "function"
+match = '^\s*@(?:mixin|function)\s+(?P<name>[0-9A-Za-z_-]+)'

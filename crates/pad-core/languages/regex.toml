@@ -1,0 +1,31 @@
+name = "Regular Expression"
+hidden = true
+strings = []
+standard_rules = false
+auto_close = ["()", "[]", "{}"]
+[[rules]]
+match = '\\(?:[pP]\{[^}]*\}|x\{[^}]*\}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|k<[^>]*>|.)'
+style = "type"
+[[rules]]
+match = '\[\^?\]?'
+style = "string"
+push = "class"
+[[rules]]
+match = '\(\?(?:P?<[A-Za-z_][0-9A-Za-z_]*>|<[=!]|[:=!>]|[a-zA-Z-]+[:)])'
+style = "keyword"
+[[rules]]
+match = '[()|]'
+style = "keyword"
+[[rules]]
+match = '[*+?][?+]?|\{\d+(?:,\d*)?\}[?+]?'
+style = "number"
+[[rules]]
+match = '[\^$.]'
+style = "constant"
+[states.class]
+style = "string"
+end = '\]'
+rules = [
+  { match = '\\.', style = "type" },
+  { match = '\[:\^?[a-z]+:\]', style = "type" },
+]

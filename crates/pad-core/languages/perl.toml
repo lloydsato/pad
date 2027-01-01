@@ -1,0 +1,62 @@
+name = "Perl"
+extensions = ["pl", "pm", "pod", "t", "psgi", "cgi", "al"]
+filenames = ["cpanfile", "Makefile.PL", "Build.PL"]
+line_comment = "#"
+multiline_strings = ['"', "'"]
+strings = ["`"]
+calls = "function"
+folding = "brackets"
+[words]
+keyword = "BEGIN END INIT CHECK UNITCHECK AUTOLOAD DESTROY and cmp continue default defer do else elsif eq for foreach ge given gt if last le local lt my ne next no not or our package redo require return state sub try catch finally unless until use when while x xor method class field"
+function = "abs bless chomp chop chr close defined delete die each eval exists exit grep hex index join keys lc lcfirst length map open pack pop pos print printf push quotemeta rand read ref rename reverse rindex say scalar seek select shift sleep sort splice split sprintf sqrt substr system tie time uc ucfirst undef unlink unpack unshift untie values wantarray warn write"
+constant = "__FILE__ __LINE__ __PACKAGE__ __SUB__ STDIN STDOUT STDERR ARGV ENV"
+[declares]
+sub = "function"
+package = "type"
+method = "function"
+class = "type"
+[[rules]]
+match = '^=[a-z]+\d?\b.*'
+style = "doc"
+push = "pod"
+[[rules]]
+match = '^__(?:END|DATA)__$'
+style = "preprocessor"
+push = "data"
+[[rules]]
+match = '''<<~?(["']?)([A-Z_][0-9A-Z_]*)["']?'''
+style = "string"
+push = "heredoc"
+remember = 2
+[[rules]]
+match = '''[$@%&]?\$#?\{?\^?{id}(?:::{id})*\}?|[@%]{id}(?:::{id})*|\$[0-9&`'+!@/\\,;.]'''
+style = "variable"
+[[rules]]
+match = '\b(?:s|tr|y)/(?:[^/\\]|\\.)*/(?:[^/\\]|\\.)*/[a-z]*|\bs\{(?:[^}\\]|\\.)*\}\s*\{(?:[^}\\]|\\.)*\}[a-z]*'
+style = "regex"
+[[rules]]
+match = '\b(?:m|qr)(?:/(?:[^/\\]|\\.)*/|\{(?:[^}\\]|\\.)*\}|\((?:[^)\\]|\\.)*\)|!(?:[^!\\]|\\.)*!|\|(?:[^|\\]|\\.)*\|)[a-z]*'
+style = "regex"
+[[rules]]
+match = '/(?:[^/\\\r\n]|\\.)+/[a-z]*'
+style = "regex"
+when = "value-start"
+[[rules]]
+match = '\bq[qwx]?\s*(?:\((?:[^)\\]|\\.)*\)|\{(?:[^}\\]|\\.)*\}|\[(?:[^\]\\]|\\.)*\]|/(?:[^/\\]|\\.)*/|\|(?:[^|\\]|\\.)*\|)'
+style = "string"
+[states.'in-string "']
+rules = [{ match = '[$@]\{?{id}(?:::{id})*\}?', style = "variable" }]
+[states.pod]
+style = "doc"
+end = '^=cut\b.*'
+[states.data]
+[states.heredoc]
+style = "string"
+end_line = "{}"
+include = ['in-string "']
+[[symbols]]
+kind = "function"
+match = '^\s*(?:sub|method)\s+(?P<name>{id})'
+[[symbols]]
+kind = "module"
+match = '^\s*(?:package|class)\s+(?P<name>[0-9A-Za-z_:]+)'

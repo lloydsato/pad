@@ -1,0 +1,22 @@
+name = "COBOL"
+extensions = ["cob", "cbl", "cobol", "cpy"]
+strings = ['"', "'"]
+string_escape = "double"
+ignore_case = true
+word_chars = "-"
+folding = "indent"
+[words]
+keyword = "accept add advancing after all alphabetic also alter and are area at author before binary block by call cancel close comp comp-3 computational compute configuration contains content continue control copy corresponding count currency data date date-compiled date-written day decimal-point delete delimited delimiter depending display divide division down duplicates else end end-add end-call end-compute end-evaluate end-if end-multiply end-perform end-read end-search end-string end-subtract end-write environment equal error evaluate exit external fd file file-control filler first footing for from function giving global go goback greater group identification if in index indexed initial initialize input input-output inspect into invalid is just key label leading left length less line lines linkage local-storage merge mode move multiply native negative next no not number numeric object-computer occurs of off on open or organization other output overflow packed-decimal page paragraph perform pic picture pointer positive procedure program program-id read record redefines release remainder renames replacing return returning rewrite right rounded run search section select sentence sequential set sign size sort source-computer stop string subtract suppress symbolic sync tally than then through thru times to trailing unstring until up upon usage using value values varying when with working-storage write"
+constant = "high-value high-values low-value low-values null nulls quote quotes space spaces zero zeroes zeros"
+[[rules]]
+match = '^.{6}[*/].*'
+style = "comment"
+[[rules]]
+match = '\*>.*'
+style = "comment"
+[[symbols]]
+kind = "section"
+match = '^.{0,7}\s*(?P<name>[0-9A-Za-z-]+\s+(?:division|section))\s*\.'
+[[symbols]]
+kind = "function"
+match = '^.{6} (?P<name>[0-9A-Za-z][0-9A-Za-z-]*)\.\s*$'

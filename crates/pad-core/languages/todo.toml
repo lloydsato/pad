@@ -1,0 +1,23 @@
+name = "Todo.txt"
+filenames = ["todo.txt", "done.txt"]
+strings = []
+standard_rules = false
+auto_close = []
+[[rules]]
+match = '^x\s.*'
+style = "strike"
+[[rules]]
+match = '^\([A-Z]\)'
+style = "strong"
+[[rules]]
+match = '(?:^|\s)\+\S+'
+style = "label"
+[[rules]]
+match = '(?:^|\s)@\S+'
+style = "type"
+[[rules]]
+match = '\b\d{4}-\d{2}-\d{2}\b'
+style = "number"
+[[rules]]
+match = '\b[a-z]+:[^\s:]+'
+style = "property"

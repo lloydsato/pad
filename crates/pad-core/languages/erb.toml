@@ -1,0 +1,17 @@
+name = "ERB"
+extends = "html"
+extensions = ["erb", "rhtml", "html.erb"]
+aliases = ["eruby"]
+[[everywhere]]
+match = '<%#'
+push = "erb-comment"
+style = "comment"
+[[everywhere]]
+match = '<%[=-]?'
+style = "preprocessor"
+embed = "ruby"
+until = '-?%>'
+until_style = "preprocessor"
+[states.erb-comment]
+style = "comment"
+end = '%>'

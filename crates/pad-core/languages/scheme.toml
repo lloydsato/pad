@@ -1,0 +1,4 @@
+name = "Scheme"
+extends = "lisp"
+extensions = ["scm", "ss", "sld", "sps", "sls-scm", "rkt", "rktl", "rktd"]
+aliases = ["racket", "guile", "chez"]

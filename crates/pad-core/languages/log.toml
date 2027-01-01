@@ -1,0 +1,48 @@
+name = "Log"
+extensions = ["log", "out", "err", "syslog"]
+filenames = ["syslog", "messages", "dmesg"]
+strings = []
+standard_rules = false
+ignore_case = true
+auto_close = []
+[[rules]]
+match = '\b(?:fatal|panic(?:ked)?|emerg(?:ency)?|alert|crit(?:ical)?|severe|error|err|failed|failure|fail|exception)\b'
+style = "error"
+[[rules]]
+match = '\b(?:warn(?:ing)?|deprecated)\b'
+style = "warning"
+[[rules]]
+match = '\b(?:info(?:rmation)?|notice|success(?:ful(?:ly)?)?|ok|passed)\b'
+style = "info"
+[[rules]]
+match = '\b(?:debug|trace|verbose|fine(?:r|st)?)\b'
+style = "comment"
+[[rules]]
+match = '\b\d{4}[-/]\d{2}[-/]\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?(?:\s?(?:Z|[-+]\d{2}:?\d{2}))?)?|\b\d{2}/[A-Z][a-z]{2}/\d{4}(?::\d{2}){3}(?:\s[-+]\d{4})?|\b(?:\d{2}:){2}\d{2}(?:[.,]\d+)?\b|^[A-Z][a-z]{2}\s+\d{1,2}\s(?:\d{2}:){2}\d{2}'
+style = "comment"
+[[rules]]
+match = '\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b'
+style = "constant"
+[[rules]]
+match = '\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b'
+style = "constant"
+[[rules]]
+match = '''https?://[^\s"'<>)\]]+'''
+style = "link"
+[[rules]]
+match = '"(?:[^"\\]|\\.)*"'
+style = "string"
+[[rules]]
+match = '\b(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b'
+style = "keyword"
+[[rules]]
+match = '(\b[0-9A-Za-z_.-]+)(=)'
+styles = ["property", "operator"]
+[[rules]]
+match = '\b(?:0x[0-9a-f]+|\d+(?:\.\d+)?(?:ms|us|ns|s|m|h|d|[kmgt]i?b|b|%)?)\b'
+style = "number"
+[[rules]]
+match = '^\s+at\s.*'
+style = "comment"
+[[rules]]
+match = '[0-9A-Za-z_]+'

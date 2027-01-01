@@ -1,0 +1,14 @@
+name = "Meson"
+filenames = ["meson.build", "meson.options", "meson_options.txt"]
+line_comment = "#"
+strings = ["'"]
+multiline_strings = ["'''"]
+calls = "function"
+members = "property"
+folding = "indent"
+[words]
+keyword = "and break continue elif else endforeach endif foreach if in not or"
+constant = "true false meson build_machine host_machine target_machine"
+[[rules]]
+match = '({id})(\s*:)'
+styles = ["attribute", "operator"]

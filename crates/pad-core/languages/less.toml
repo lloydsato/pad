@@ -1,0 +1,20 @@
+name = "Less"
+extends = "css"
+extensions = ["less"]
+line_comment = "//"
+[[rules]]
+match = '(@[0-9A-Za-z_-]+)(\s*:)'
+styles = ["variable", "punctuation"]
+style = "text"
+push = "value"
+[[rules]]
+match = '@\{[^}]*\}'
+style = "variable"
+[[rules]]
+match = '&[0-9A-Za-z_-]*'
+style = "tag"
+[states.extra]
+rules = [
+  { match = '@\{?[0-9A-Za-z_-]+\}?', style = "variable" },
+  { match = '//.*', style = "comment" },
+]

@@ -1,0 +1,42 @@
+name = "CoffeeScript"
+extensions = ["coffee", "cson", "litcoffee", "iced"]
+filenames = ["Cakefile"]
+aliases = ["cson"]
+line_comment = "#"
+block_comment = ["###", "###"]
+strings = []
+multiline_strings = ['"""', "'''", '"', "'"]
+calls = "function"
+capitalized = "type"
+members = "property"
+folding = "indent"
+tab_size = 2
+[words]
+keyword = "and await break by case catch class continue debugger delete do else export extends finally for from if import in instanceof is isnt loop new not of or own return super switch then this throw try typeof unless until when while yield"
+constant = "true false null undefined yes no on off"
+[declares]
+class = "type"
+[[rules]]
+match = '(@?{id})(\s*[:=])\s*(?:\([^)]*\)\s*)?[-=]>'
+styles = ["function", "operator"]
+stop_after = 2
+[[rules]]
+match = '@{id}?'
+style = "variable"
+[[rules]]
+match = '/(?:[^/\\\s]|\\.)(?:[^/\\]|\\.)*/[a-z]*'
+style = "regex"
+when = "value-start"
+[states.'in-string "']
+rules = [{ match = '#\{', style = "punctuation", push = "value" }]
+[states.value]
+end = '\}'
+end_style = "punctuation"
+rules = [{ match = '\{', style = "punctuation", push = "value" }]
+include = ["root"]
+[[symbols]]
+kind = "class"
+match = '^\s*class\s+(?P<name>[0-9A-Za-z_.]+)'
+[[symbols]]
+kind = "function"
+match = '^\s*(?P<name>@?{id})\s*[:=]\s*(?:\([^)]*\)\s*)?[-=]>'

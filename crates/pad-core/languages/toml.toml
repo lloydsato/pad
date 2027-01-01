@@ -1,0 +1,64 @@
+name = "TOML"
+extensions = ["toml"]
+filenames = ["Cargo.lock", "poetry.lock", "uv.lock", "Pipfile", "pdm.lock", ".ruff.toml"]
+line_comment = "#"
+strings = []
+standard_rules = false
+word_chars = "-"
+folding = "headings"
+auto_close = ["[]", "{}", '""', "''"]
+
+[[rules]]
+match = '^\s*(\[\[?)([^\]]*)(\]\]?)'
+styles = ["punctuation", "heading", "punctuation"]
+[[rules]]
+match = '''((?:[0-9A-Za-z_-]+|"[^"]*"|'[^']*')(?:\s*\.\s*(?:[0-9A-Za-z_-]+|"[^"]*"|'[^']*'))*)(\s*=)'''
+styles = ["property", "operator"]
+[[rules]]
+match = '"""'
+push = "triple-double"
+[[rules]]
+match = "'''"
+push = "triple-single"
+[[rules]]
+match = '"'
+push = "double"
+[[rules]]
+match = "'[^']*'"
+style = "string"
+[[rules]]
+match = '\b(?:true|false)\b'
+style = "constant"
+[[rules]]
+match = '\b\d{4}-\d{2}-\d{2}(?:[Tt ]\d{2}:\d{2}(?::\d{2})?[0-9:.Zz+-]*)?|\b\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b'
+style = "number"
+[[rules]]
+match = '[-+]?\b(?:0x[0-9A-Fa-f_]+|0o[0-7_]+|0b[01_]+|[0-9][0-9_]*(?:\.[0-9_]+)?(?:[eE][-+]?[0-9_]+)?|inf|nan)\b'
+style = "number"
+[[rules]]
+match = '[\[\]{},]'
+style = "punctuation"
+
+[states.triple-double]
+style = "string"
+end = '"""'
+include = ["escapes"]
+[states.double]
+style = "string"
+end = '"'
+line = true
+include = ["escapes"]
+[states.triple-single]
+style = "string"
+end = "'''"
+[states.escapes]
+rules = [{ match = '\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|["\\bfnrte]|$)', style = "escape" }]
+
+[[symbols]]
+kind = "section"
+match = '^\s*(\[)(?P<name>[^\[\]]+)\]'
+level_group = 1
+[[symbols]]
+kind = "section"
+match = '^\s*(\[)\[(?P<name>[^\]]+)\]\]'
+level_group = 1

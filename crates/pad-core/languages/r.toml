@@ -1,0 +1,30 @@
+name = "R"
+extensions = ["r", "rprofile", "rhistory"]
+filenames = [".Rprofile", "NAMESPACE"]
+aliases = ["rscript", "rlang", "splus"]
+line_comment = "#"
+strings = []
+multiline_strings = ['"', "'"]
+word_chars = "."
+calls = "function"
+folding = "brackets"
+tab_size = 2
+[words]
+keyword = "break else for function if in next repeat return while library require source"
+constant = "TRUE FALSE NULL NA NA_integer_ NA_real_ NA_character_ Inf NaN T F"
+[[rules]]
+match = '([A-Za-z.][0-9A-Za-z._]*)(\s*(?:<-|<<-|=)\s*)(?:function\b|\\\()'
+styles = ["function", "operator"]
+stop_after = 2
+[[rules]]
+match = '%[^%\s]*%|<<?-|->>?|\|>'
+style = "operator"
+[[rules]]
+match = '`[^`]+`'
+style = "variable"
+[[symbols]]
+kind = "function"
+match = '^\s*(?P<name>[A-Za-z.][0-9A-Za-z._]*)\s*(?:<-|<<-|=)\s*(?:function\b|\\\()'
+[[symbols]]
+kind = "section"
+match = '^#+\s*(?P<name>.+?)\s*[-=#]{4,}\s*$'

@@ -1,0 +1,69 @@
+name = "LaTeX"
+extensions = ["tex", "sty", "cls", "ltx", "dtx", "ins", "tikz", "bbx", "cbx"]
+aliases = ["tex"]
+line_comment = "%"
+strings = []
+standard_rules = false
+auto_close = ["()", "[]", "{}", "$$"]
+folding = "headings"
+[[rules]]
+match = '(\\(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?)(?:\[[^\]]*\])?(\{)([^}]*)(\})'
+styles = ["keyword", "punctuation", "heading", "punctuation"]
+style = "text"
+[[rules]]
+match = '(\\(?:begin|end))(\{)([^}]*)(\})'
+styles = ["keyword", "punctuation", "type", "punctuation"]
+[[rules]]
+match = '(\\(?:textbf|textsc|bfseries)\{)([^{}]*)(\})'
+styles = ["function", "strong", "punctuation"]
+[[rules]]
+match = '(\\(?:textit|emph)\{)([^{}]*)(\})'
+styles = ["function", "emphasis", "punctuation"]
+[[rules]]
+match = '(\\(?:ref|eqref|pageref|autoref|cref|label|cite[a-z]*|url|href|input|include|usepackage|documentclass|bibliography))(?:\[[^\]]*\])?(\{)([^}]*)(\})'
+styles = ["function", "punctuation", "string", "punctuation"]
+style = "attribute"
+[[rules]]
+match = '\$\$'
+push = "display"
+[[rules]]
+match = '\\\['
+push = "bracketed"
+[[rules]]
+match = '\$'
+push = "math"
+[[rules]]
+match = '\\[A-Za-z@]+\*?'
+style = "function"
+[[rules]]
+match = '\\.'
+style = "escape"
+[[rules]]
+match = '[{}\[\]&~]'
+style = "punctuation"
+[states.display]
+style = "code"
+end = '\$\$'
+[states.bracketed]
+style = "code"
+end = '\\\]'
+[states.math]
+style = "code"
+end = '\$'
+rules = [{ match = '\\.' }]
+[[symbols]]
+kind = "heading"
+match = '^\s*\\(?:part|chapter)\*?(?:\[[^\]]*\])?(\{)(?P<name>[^}]*)'
+level_group = 1
+[[symbols]]
+kind = "heading"
+match = '^\s*\\(s)ection\*?(?:\[[^\]]*\])?\{(?P<name>[^}]*)'
+level_group = 1
+[[symbols]]
+kind = "heading"
+match = '^\s*\\(sub)section\*?(?:\[[^\]]*\])?\{(?P<name>[^}]*)'
+level_group = 1
+[[symbols]]
+kind = "heading"
+match = '^\s*\\(subsub)section\*?(?:\[[^\]]*\])?\{(?P<name>[^}]*)'
+level_group = 1

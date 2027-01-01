@@ -1,0 +1,42 @@
+name = "Lua"
+extensions = ["lua", "luau", "rockspec", "wlua", "nse"]
+aliases = ["luajit", "texlua"]
+line_comment = "--"
+calls = "function"
+members = "property"
+folding = "indent"
+indent_after = '(?:\b(?:then|do|else|repeat)|\bfunction\b[^)]*\)|[({])\s*(?:--.*)?$'
+outdent = '^\s*(?:end|else|elseif\b.*|until\b.*)[,;)]*\s*$'
+[words]
+keyword = "and break do else elseif end for function goto if in local not or repeat return then until while continue"
+constant = "true false nil _G _VERSION _ENV"
+variable = "self"
+[declares]
+function = "function"
+goto = "label"
+[[rules]]
+match = '--\[(=*)\['
+push = "long-comment"
+remember = 1
+[[rules]]
+match = '---.*'
+style = "doc"
+[[rules]]
+match = '\[(=*)\['
+push = "long-string"
+remember = 1
+[[rules]]
+match = '::{id}::'
+style = "label"
+[states.long-comment]
+style = "comment"
+end_literal = ']{}]'
+[states.long-string]
+style = "string"
+end_literal = ']{}]'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:local\s+)?function\s+(?P<name>[0-9A-Za-z_.:]+)'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:local\s+)?(?P<name>[0-9A-Za-z_.]+)\s*=\s*function\b'

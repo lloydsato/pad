@@ -1,0 +1,132 @@
+name = "Shell"
+extensions = ["sh", "bash", "zsh", "ksh", "dash", "ash", "command", "ebuild", "eclass", "bats", "zsh-theme", "envrc"]
+filenames = [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".kshrc", ".envrc", "PKGBUILD", "APKBUILD", "bashrc", "zshrc", "profile"]
+aliases = ["sh", "bash", "zsh", "ksh", "dash", "console", "shellscript"]
+line_comment = "#"
+spaced_comments = true
+strings = []
+standard_rules = false
+word_chars = "-"
+folding = "indent"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""', "''", "``"]
+indent_after = '(?:\b(?:then|do|else)|\{|\bin|\()\s*(?:#.*)?$'
+outdent = '^\s*(?:fi|done|esac|else|elif\b.*|\})\s*$'
+
+[words]
+keyword = "if then else elif fi case esac for select while until do done in function time coproc return exit break continue local export readonly declare typeset unset shift source alias eval exec set trap"
+function = "echo printf read cd pwd test let getopts wait kill jobs bg fg umask ulimit command builtin type hash"
+constant = "true false"
+[declares]
+function = "function"
+
+[[rules]]
+match = '^#!.*'
+style = "comment"
+[[rules]]
+match = '''<<-?\s*(["'\\]?)([A-Za-z_][0-9A-Za-z_]*)["']?'''
+style = "string"
+push = "heredoc"
+remember = 2
+[[rules]]
+match = '^(\s*)([0-9A-Za-z_:-]+)(\s*\(\s*\))'
+styles = ["", "function", "punctuation"]
+[[rules]]
+match = '([A-Za-z_][0-9A-Za-z_]*)(\[[^\]]*\])?(\+?=)'
+styles = ["variable", "", "operator"]
+style = "text"
+[[rules]]
+match = '\$\(\('
+style = "punctuation"
+push = "arithmetic"
+[[rules]]
+match = '\$\('
+style = "punctuation"
+push = "command"
+[[rules]]
+match = '\$\{'
+style = "variable"
+push = "parameter"
+[[rules]]
+match = '\$(?:[A-Za-z_][0-9A-Za-z_]*|[0-9#?@*!$-])'
+style = "variable"
+[[rules]]
+match = '\$?"'
+push = "double"
+[[rules]]
+match = "\\$'"
+push = "ansi"
+[[rules]]
+match = "'"
+push = "single"
+[[rules]]
+match = '`'
+push = "backtick"
+[[rules]]
+match = '\\(?:.|$)'
+style = "escape"
+[[rules]]
+match = '(?:^|\s)(--?[A-Za-z][0-9A-Za-z_-]*)'
+styles = ["attribute"]
+style = "text"
+[[rules]]
+match = '\b[0-9]+\b'
+style = "number"
+[[rules]]
+match = '[A-Za-z_\x80-\xff][0-9A-Za-z_\x80-\xff-]*'
+words = true
+[[rules]]
+match = '\[\[|\]\]|\|\||&&|;;|[|&<>=!]+'
+style = "operator"
+[[rules]]
+match = '[()\[\]{};]'
+style = "punctuation"
+
+[states.double]
+style = "string"
+end = '"'
+include = ["expansions"]
+[states.ansi]
+style = "string"
+end = "'"
+rules = [{ match = '\\.', style = "escape" }]
+[states.single]
+style = "string"
+end = "'"
+[states.heredoc]
+style = "string"
+end_line = "{}"
+include = ["expansions"]
+[states.backtick]
+end = '`'
+end_style = "string"
+include = ["root"]
+[states.command]
+end = '\)'
+end_style = "punctuation"
+rules = [{ match = '\(', style = "punctuation", push = "command" }]
+include = ["root"]
+[states.arithmetic]
+end = '\)\)'
+end_style = "punctuation"
+include = ["root"]
+[states.parameter]
+style = "variable"
+end = '\}'
+include = ["expansions"]
+[states.expansions]
+rules = [
+  { match = '\\(?:[$`"\\]|$)', style = "escape" },
+  { match = '\$\(\(', style = "punctuation", push = "arithmetic" },
+  { match = '\$\(', style = "punctuation", push = "command" },
+  { match = '\$\{', style = "variable", push = "parameter" },
+  { match = '\$(?:[A-Za-z_][0-9A-Za-z_]*|[0-9#?@*!$-])', style = "variable" },
+  { match = '`', push = "backtick", style = "string" },
+]
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:function\s+)?(?P<name>[0-9A-Za-z_:.-]+)\s*\(\s*\)'
+[[symbols]]
+kind = "function"
+match = '^\s*function\s+(?P<name>[0-9A-Za-z_:.-]+)'

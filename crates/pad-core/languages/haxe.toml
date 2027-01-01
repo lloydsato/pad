@@ -1,0 +1,13 @@
+name = "Haxe"
+extends = "java"
+extensions = ["hx", "hxml", "as"]
+aliases = ["actionscript"]
+[words]
+keyword = "cast dynamic extern function inline is macro operator overload override typedef untyped using var"
+type = "Array Bool Date Dynamic Float Int Map Null String UInt Void"
+[declares]
+function = "function"
+typedef = "type"
+[[symbols]]
+kind = "function"
+match = '^\s*(?:(?:public|private|static|override|inline|final|macro|extern|dynamic|internal|protected)\s+)*function\s+(?P<name>{id})'

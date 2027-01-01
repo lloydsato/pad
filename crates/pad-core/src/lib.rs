@@ -10,10 +10,15 @@
 pub mod change;
 pub mod chars;
 mod codepages;
+pub mod diff;
 pub mod display;
+pub mod document;
 pub mod encoding;
+pub mod history;
 pub mod line_ending;
+pub mod marks;
 pub mod selection;
+pub mod syntax;
 pub mod text;
 
 #[cfg(test)]

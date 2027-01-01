@@ -1,0 +1,32 @@
+name = "CMake"
+extensions = ["cmake", "cmake.in"]
+filenames = ["CMakeLists.txt"]
+line_comment = "#"
+strings = ['"']
+word_chars = "-"
+ignore_case = true
+calls = "function"
+folding = "indent"
+indent_after = '^\s*(?:if|elseif|else|foreach|while|function|macro|block)\s*\('
+outdent = '^\s*(?:endif|elseif|else|endforeach|endwhile|endfunction|endmacro|endblock)\s*\('
+[words]
+keyword = "if elseif else endif foreach endforeach while endwhile function endfunction macro endmacro block endblock return break continue and or not defined exists matches strequal strless strgreater equal less greater version_less version_greater version_equal in_list command target policy"
+constant = "on off true false yes no public private interface required shared static module cache internal parent_scope force"
+[[rules]]
+match = '#?\[(=*)\['
+push = "bracket"
+remember = 1
+[[rules]]
+match = '\$(?:ENV|CACHE)?\{[^}]*\}|\$<[^>]*>'
+style = "variable"
+[states.bracket]
+style = "string"
+end_literal = ']{}]'
+[states.in-string]
+rules = [{ match = '\$(?:ENV)?\{[^}]*\}', style = "variable" }]
+[[symbols]]
+kind = "function"
+match = '^\s*(?:function|macro)\s*\(\s*(?P<name>[^\s)]+)'
+[[symbols]]
+kind = "class"
+match = '^\s*(?:add_executable|add_library|add_custom_target|project)\s*\(\s*(?P<name>[^\s)]+)'

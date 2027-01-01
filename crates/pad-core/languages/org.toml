@@ -1,0 +1,39 @@
+name = "Org"
+extensions = ["org"]
+strings = []
+standard_rules = false
+folding = "headings"
+line_comment = "#"
+[[rules]]
+match = '^(\*+)(\s+)(TODO|DONE|NEXT|WAITING|CANCELLED)?(.*)'
+styles = ["marker", "", "warning", "heading"]
+style = "text"
+[[rules]]
+match = '(?i)^(\s*#\+begin_src)\s*([0-9A-Za-z_+-]*).*'
+styles = ["preprocessor", "label"]
+style = "preprocessor"
+embed_group = 2
+until = '(?i)^\s*#\+end_src\s*$'
+until_style = "preprocessor"
+[[rules]]
+match = '^\s*#\+[A-Za-z_]+:?.*'
+style = "preprocessor"
+[[rules]]
+match = '^\s*(?:[-+]|\d+[.)])\s'
+style = "marker"
+[[rules]]
+match = '\[\[[^\]]+\](?:\[[^\]]*\])?\]'
+style = "link"
+[[rules]]
+match = '[~=][^\s~=](?:[^~=]*[^\s~=])?[~=]'
+style = "code"
+[[rules]]
+match = '\*[^\s*](?:[^*]*[^\s*])?\*'
+style = "strong"
+[[rules]]
+match = '<\d{4}-\d{2}-\d{2}[^>]*>'
+style = "number"
+[[symbols]]
+kind = "heading"
+match = '^(\*+)\s+(?:TODO\s+|DONE\s+)?(?P<name>.*?)\s*$'
+level_group = 1

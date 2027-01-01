@@ -1,0 +1,105 @@
+name = "Python"
+extensions = ["py", "pyw", "pyi", "pyx", "pxd", "gyp", "gypi", "wsgi"]
+filenames = ["SConstruct", "SConscript", "wscript", ".pythonrc", ".pythonstartup"]
+aliases = ["python", "py3", "pypy", "ipython"]
+line_comment = "#"
+strings = []
+calls = "function"
+capitalized = "type"
+uppercase = "constant"
+members = "property"
+folding = "indent"
+tab_size = 4
+indent_after = ':\s*(?:#.*)?$'
+outdent = '^\s*(?:elif\b.*|else|except\b.*|finally)\s*:\s*$'
+
+[words]
+keyword = "and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case type"
+constant = "True False None NotImplemented Ellipsis __name__ __file__ __main__ __debug__"
+variable = "self cls"
+type = "bool bytearray bytes complex dict float frozenset int list memoryview object range set slice str tuple"
+function = "print"
+
+[declares]
+def = "function"
+class = "type"
+
+[[rules]]
+match = '^\s*(@)([0-9A-Za-z_.]+)'
+style = "attribute"
+
+[[rules]]
+match = '(?:\b(?:[fF][rR]?|[rR][fF]|[tT][rR]?))"""'
+push = "f-triple-double"
+[[rules]]
+match = "(?:\\b(?:[fF][rR]?|[rR][fF]|[tT][rR]?))'''"
+push = "f-triple-single"
+[[rules]]
+match = '(?:\b(?:[fF][rR]?|[rR][fF]|[tT][rR]?))"'
+push = "f-double"
+[[rules]]
+match = "(?:\\b(?:[fF][rR]?|[rR][fF]|[tT][rR]?))'"
+push = "f-single"
+[[rules]]
+match = '(?:\b(?:[rR][bB]?|[bB][rR]))"""'
+push = "raw-triple-double"
+[[rules]]
+match = "(?:\\b(?:[rR][bB]?|[bB][rR]))'''"
+push = "raw-triple-single"
+[[rules]]
+match = '(?:\b(?:[rR][bB]?|[bB][rR]))"'
+push = "raw-double"
+[[rules]]
+match = "(?:\\b(?:[rR][bB]?|[bB][rR]))'"
+push = "raw-single"
+[[rules]]
+match = '(?:\b[bBuU])?"""'
+push = "triple-double"
+[[rules]]
+match = "(?:\\b[bBuU])?'''"
+push = "triple-single"
+[[rules]]
+match = '(?:\b[bBuU])?"'
+push = "double"
+[[rules]]
+match = "(?:\\b[bBuU])?'"
+push = "single"
+
+[states]
+escapes = { rules = [
+  { match = '\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|N\{[^}]*\}|[0-7]{1,3}|.|$)', style = "escape" },
+  { match = '%(?:\([0-9A-Za-z_]+\))?[-#0 +]*(?:\d+|\*)?(?:\.\d+)?[diouxXeEfFgGcrsa%]', style = "escape" },
+] }
+values = { rules = [
+  { match = '\{\{|\}\}', style = "escape" },
+  { match = '\{', style = "punctuation", push = "value" },
+] }
+value = { end = '\}', end_style = "punctuation", line = true, rules = [
+  { match = '![rsa]', style = "punctuation" },
+  { match = ''':[^{}"']*''', style = "escape" },
+  { match = '\{', style = "punctuation", push = "value" },
+], include = ["root"] }
+triple-double = { style = "string", end = '"""', include = ["escapes"] }
+triple-single = { style = "string", end = "'''", include = ["escapes"] }
+double = { style = "string", end = '"', line = true, continued = '\\$', include = ["escapes"] }
+single = { style = "string", end = "'", line = true, continued = '\\$', include = ["escapes"] }
+f-triple-double = { style = "string", end = '"""', include = ["values", "escapes"] }
+f-triple-single = { style = "string", end = "'''", include = ["values", "escapes"] }
+f-double = { style = "string", end = '"', line = true, include = ["values", "escapes"] }
+f-single = { style = "string", end = "'", line = true, include = ["values", "escapes"] }
+raw-triple-double = { style = "string", end = '"""' }
+raw-triple-single = { style = "string", end = "'''" }
+raw-double = { style = "string", end = '"', line = true, rules = [{ match = '\\.' }] }
+raw-single = { style = "string", end = "'", line = true, rules = [{ match = '\\.' }] }
+
+[[symbols]]
+kind = "class"
+match = '^\s*class\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "function"
+match = '^\s*(?:async\s+)?def\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "constant"
+match = '^(?P<name>[A-Z][0-9A-Z_]+)\s*(?::[^=]+)?='

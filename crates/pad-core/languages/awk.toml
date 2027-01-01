@@ -1,0 +1,22 @@
+name = "AWK"
+extensions = ["awk", "gawk", "nawk"]
+aliases = ["gawk", "mawk"]
+line_comment = "#"
+strings = ['"']
+calls = "function"
+folding = "brackets"
+[words]
+keyword = "BEGIN BEGINFILE END ENDFILE break case continue default delete do else exit for func function getline if in next nextfile print printf return switch while"
+variable = "ARGC ARGV CONVFMT ENVIRON FILENAME FNR FS IGNORECASE NF NR OFMT OFS ORS RLENGTH RS RSTART RT SUBSEP"
+[declares]
+function = "function"
+[[rules]]
+match = '\$(?:[0-9]+|[A-Za-z_][0-9A-Za-z_]*)'
+style = "variable"
+[[rules]]
+match = '/(?:[^/\\]|\\.)+/'
+style = "regex"
+when = "value-start"
+[[symbols]]
+kind = "function"
+match = '^\s*func(?:tion)?\s+(?P<name>{id})'

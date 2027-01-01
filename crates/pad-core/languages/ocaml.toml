@@ -1,0 +1,44 @@
+name = "OCaml"
+extensions = ["ml", "mli", "mll", "mly", "re", "rei", "eliom"]
+aliases = ["reason", "ocamllex"]
+block_comment = ["(*", "*)"]
+nested_comments = true
+strings = []
+multiline_strings = ['"']
+word_chars = "'"
+capitalized = "type"
+folding = "indent"
+[words]
+keyword = "and as assert asr begin class constraint do done downto else end exception external for fun function functor if in include inherit initializer land lazy let lor lsl lsr lxor match method mod module mutable new nonrec object of open or private rec sig struct then to try type val virtual when while with"
+type = "array bool bytes char exn float format int int32 int64 lazy_t list nativeint option ref result string unit"
+constant = "true false None Some Ok Error"
+[declares]
+let = "function"
+rec = "function"
+type = "type"
+module = "type"
+[[rules]]
+match = "'(?:[^'\\\\]|\\\\(?:[\\\\\"'ntbr ]|\\d{3}|x[0-9A-Fa-f]{2}))'"
+style = "string"
+[[rules]]
+match = '\{([a-z_]*)\|'
+push = "quoted"
+remember = 1
+[[rules]]
+match = "'{id}"
+style = "type"
+[[rules]]
+match = '[~?]{id}:?'
+style = "attribute"
+[states.quoted]
+style = "string"
+end_literal = '|{}}'
+[[symbols]]
+kind = "function"
+match = "^\\s*(?:let|and)\\s+(?:rec\\s+)?(?P<name>[a-z_][0-9A-Za-z_']*)"
+[[symbols]]
+kind = "type"
+match = "^\\s*type\\s+(?:nonrec\\s+)?(?:'[a-z]+\\s+|\\([^)]*\\)\\s+)?(?P<name>{id})"
+[[symbols]]
+kind = "module"
+match = '^\s*module\s+(?:type\s+)?(?P<name>{id})'

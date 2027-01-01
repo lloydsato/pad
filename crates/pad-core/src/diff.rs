@@ -1,0 +1,327 @@
+//! Comparing texts line by line.
+
+use std::{borrow::Cow, ops::Range};
+
+use similar::{Algorithm, DiffOp};
+
+use crate::{change::ChangeSet, text::Text};
+
+/// Lines that differ. Either side can be empty, for pure additions and
+/// removals.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hunk {
+    pub base: Range<usize>,
+    pub current: Range<usize>,
+}
+
+impl Hunk {
+    pub fn is_addition(&self) -> bool {
+        self.base.is_empty()
+    }
+
+    pub fn is_removal(&self) -> bool {
+        self.current.is_empty()
+    }
+}
+
+/// Past this many lines a hunk is left coarse rather than compared again on
+/// every keystroke.
+const REFINE_LIMIT: usize = 4_000;
+
+/// Finds the lines that differ between two texts.
+pub fn hunks(base: &Text, current: &Text) -> Vec<Hunk> {
+    hunks_within(base, 0..base.line_count(), current, 0..current.line_count())
+}
+
+fn hunks_within(
+    base: &Text,
+    mut base_lines: Range<usize>,
+    current: &Text,
+    mut current_lines: Range<usize>,
+) -> Vec<Hunk> {
+    // Most of a file is usually the same, so walk in from both ends first.
+    let same_start = base
+        .lines_from(base_lines.start)
+        .take(base_lines.len())
+        .zip(
+            current
+                .lines_from(current_lines.start)
+                .take(current_lines.len()),
+        )
+        .take_while(|(a, b)| a == b)
+        .count();
+    base_lines.start += same_start;
+    current_lines.start += same_start;
+    while !base_lines.is_empty()
+        && !current_lines.is_empty()
+        && base.line(base_lines.end - 1) == current.line(current_lines.end - 1)
+    {
+        base_lines.end -= 1;
+        current_lines.end -= 1;
+    }
+    if base_lines.is_empty() && current_lines.is_empty() {
+        return Vec::new();
+    }
+    if base_lines.is_empty() || current_lines.is_empty() {
+        return vec![Hunk {
+            base: base_lines,
+            current: current_lines,
+        }];
+    }
+
+    let collect = |text: &Text, lines: &Range<usize>| -> Vec<String> {
+        text.lines_from(lines.start)
+            .take(lines.len())
+            .map(Cow::into_owned)
+            .collect()
+    };
+    let old = collect(base, &base_lines);
+    let new = collect(current, &current_lines);
+    similar::capture_diff_slices(Algorithm::Histogram, &old, &new)
+        .into_iter()
+        .filter(|op| !matches!(op, DiffOp::Equal { .. }))
+        .map(|op| {
+            let (old, new) = (op.old_range(), op.new_range());
+            Hunk {
+                base: base_lines.start + old.start..base_lines.start + old.end,
+                current: current_lines.start + new.start..current_lines.start + new.end,
+            }
+        })
+        .collect()
+}
+
+/// Which lines differ from some earlier version, kept up to date while typing.
+///
+/// Lines outside the hunks are known to be the same, so an edit only needs the
+/// hunk it falls in compared again.
+#[derive(Clone, Debug, Default)]
+pub struct DiffTracker {
+    base: Text,
+    hunks: Vec<Hunk>,
+}
+
+impl DiffTracker {
+    /// Starts from a text that is the same as its base.
+    pub fn same(base: Text) -> Self {
+        Self {
+            base,
+            hunks: Vec::new(),
+        }
+    }
+
+    pub fn new(base: Text, current: &Text) -> Self {
+        let hunks = hunks(&base, current);
+        Self { base, hunks }
+    }
+
+    pub fn base(&self) -> &Text {
+        &self.base
+    }
+
+    pub fn hunks(&self) -> &[Hunk] {
+        &self.hunks
+    }
+
+    /// Follows an edit. `text` is the document after it.
+    pub fn apply_change(&mut self, text: &Text, changes: &ChangeSet) {
+        if changes.is_empty() {
+            return;
+        }
+        let lines = changes.lines();
+        // The edit in old line numbers, widened to take in every hunk it
+        // touches.
+        let mut edited = lines.first..lines.old_last + 1;
+        let first = self
+            .hunks
+            .partition_point(|hunk| hunk.current.end < edited.start);
+        let mut last = first;
+        while let Some(hunk) = self.hunks.get(last)
+            && hunk.current.start <= edited.end
+        {
+            edited.start = edited.start.min(hunk.current.start);
+            edited.end = edited.end.max(hunk.current.end);
+            last += 1;
+        }
+
+        // Where that is in the base: outside hunks the two advance together.
+        let offset_before = match first.checked_sub(1).map(|index| &self.hunks[index]) {
+            Some(hunk) => hunk.base.end as isize - hunk.current.end as isize,
+            None => 0,
+        };
+        let offset_after = match last.checked_sub(1).map(|index| &self.hunks[index]) {
+            Some(hunk) => hunk.base.end as isize - hunk.current.end as isize,
+            None => 0,
+        };
+        let base = edited.start.strict_add_signed(offset_before)
+            ..edited.end.strict_add_signed(offset_after);
+        let current = edited.start..edited.end.strict_add_signed(lines.delta());
+
+        for hunk in &mut self.hunks[last..] {
+            hunk.current.start = hunk.current.start.strict_add_signed(lines.delta());
+            hunk.current.end = hunk.current.end.strict_add_signed(lines.delta());
+        }
+        let refined = if base.len().max(current.len()) > REFINE_LIMIT {
+            vec![Hunk { base, current }]
+        } else {
+            hunks_within(&self.base, base, text, current)
+        };
+        self.hunks.splice(first..last, refined);
+    }
+
+    /// The hunk covering a line, or a removal right above it.
+    pub fn hunk_at(&self, line: usize) -> Option<&Hunk> {
+        let index = self.hunks.partition_point(|hunk| {
+            hunk.current.end < line || (hunk.current.end == line && !hunk.is_removal())
+        });
+        self.hunks
+            .get(index)
+            .filter(|hunk| hunk.current.contains(&line) || hunk.current.start == line)
+    }
+}
+
+/// Parts of two lines that differ, by byte range. Compares words, which reads
+/// better than comparing letters.
+pub fn line_differences(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    fn words(line: &str) -> Vec<&str> {
+        let mut words = Vec::new();
+        let mut start = 0;
+        let mut previous: Option<bool> = None;
+        for (index, c) in line.char_indices() {
+            let word = c.is_alphanumeric() || c == '_';
+            if previous.is_some_and(|previous| previous != word || !word) {
+                words.push(&line[start..index]);
+                start = index;
+            }
+            previous = Some(word);
+        }
+        if start < line.len() {
+            words.push(&line[start..]);
+        }
+        words
+    }
+    fn push(ranges: &mut Vec<Range<usize>>, range: Range<usize>) {
+        if range.is_empty() {
+            return;
+        }
+        match ranges.last_mut() {
+            Some(last) if last.end == range.start => last.end = range.end,
+            _ => ranges.push(range),
+        }
+    }
+
+    let (old_words, new_words) = (words(old), words(new));
+    let offsets = |words: &[&str]| -> Vec<usize> {
+        std::iter::once(0)
+            .chain(words.iter().scan(0, |position, word| {
+                *position += word.len();
+                Some(*position)
+            }))
+            .collect()
+    };
+    let (old_at, new_at) = (offsets(&old_words), offsets(&new_words));
+    let (mut removed, mut added) = (Vec::new(), Vec::new());
+    for op in similar::capture_diff_slices(Algorithm::Myers, &old_words, &new_words) {
+        if matches!(op, DiffOp::Equal { .. }) {
+            continue;
+        }
+        let (a, b) = (op.old_range(), op.new_range());
+        push(&mut removed, old_at[a.start]..old_at[a.end]);
+        push(&mut added, new_at[b.start]..new_at[b.end]);
+    }
+    (removed, added)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        change::{Edit, Transaction},
+        testing::Rng,
+    };
+
+    fn hunk(base: Range<usize>, current: Range<usize>) -> Hunk {
+        Hunk { base, current }
+    }
+
+    #[test]
+    fn finds_added_removed_and_changed_lines() {
+        let base = Text::from("a\nb\nc\nd\ne");
+        let current = Text::from("a\nB\nc\ne\nf");
+        assert_eq!(
+            hunks(&base, &current),
+            [hunk(1..2, 1..2), hunk(3..4, 3..3), hunk(5..5, 4..5)]
+        );
+        assert_eq!(hunks(&base, &base), []);
+    }
+
+    #[test]
+    fn typing_the_original_back_clears_the_hunk() {
+        let mut text = Text::from("one\ntwo\nthree\n");
+        let mut tracker = DiffTracker::same(text.clone());
+        let (_, changes) = Transaction::single(4..7, "2").apply(&mut text);
+        tracker.apply_change(&text, &changes);
+        assert_eq!(tracker.hunks(), [hunk(1..2, 1..2)]);
+        assert!(tracker.hunk_at(1).is_some());
+        assert!(tracker.hunk_at(2).is_none());
+        let (_, changes) = Transaction::single(4..5, "two").apply(&mut text);
+        tracker.apply_change(&text, &changes);
+        assert_eq!(tracker.hunks(), []);
+    }
+
+    /// Hunks must always account for every difference, whatever was edited.
+    #[test]
+    fn hunks_stay_true_through_random_edits() {
+        let pieces = ["a\n", "b\n", "c", "\n", "", "d\r\n", "\r", "a\nb\nc\n"];
+        let mut rng = Rng::new(5);
+        for round in 0..300 {
+            let base: String = (0..rng.below(30)).map(|_| *rng.pick(&pieces)).collect();
+            let mut text = Text::from(base.as_str());
+            let mut tracker = DiffTracker::same(text.clone());
+            for step in 0..25 {
+                let mut edits = Vec::new();
+                let mut position = 0;
+                for _ in 0..1 + rng.below(3) {
+                    let start = position + rng.below(text.len() - position + 1);
+                    let end = start + rng.below((text.len() - start + 1).min(8));
+                    edits.push(Edit::new(start..end, *rng.pick(&pieces)));
+                    position = end;
+                }
+                edits.dedup_by(|b, a| b.range.start <= a.range.end);
+                let (_, changes) = Transaction::new(edits).apply(&mut text);
+                tracker.apply_change(&text, &changes);
+
+                let base = tracker.base();
+                let mut rebuilt: Vec<String> = Vec::new();
+                let mut line = 0;
+                for hunk in tracker.hunks() {
+                    assert!(!(hunk.base.is_empty() && hunk.current.is_empty()));
+                    while line < hunk.base.start {
+                        rebuilt.push(base.line(line).into_owned());
+                        line += 1;
+                    }
+                    assert_eq!(rebuilt.len(), hunk.current.start, "round {round}:{step}");
+                    rebuilt.extend(hunk.current.clone().map(|l| text.line(l).into_owned()));
+                    line = hunk.base.end;
+                }
+                while line < base.line_count() {
+                    rebuilt.push(base.line(line).into_owned());
+                    line += 1;
+                }
+                let actual: Vec<String> = text.lines().map(|l| l.into_owned()).collect();
+                assert_eq!(rebuilt, actual, "round {round}, step {step}");
+            }
+        }
+    }
+
+    #[test]
+    fn changed_words_are_found_within_a_line() {
+        let (removed, added) = line_differences("font_size = 13", "font_size = 14");
+        assert_eq!(removed, vec![12..14]);
+        assert_eq!(added, vec![12..14]);
+        let (old, new) = ("é = foo(a)", "é = bar(a, b)");
+        let (removed, added) = line_differences(old, new);
+        assert_eq!(&old[removed[0].clone()], "foo");
+        assert_eq!(&new[added[0].clone()], "bar");
+        assert_eq!(&new[added[1].clone()], ", b");
+    }
+}

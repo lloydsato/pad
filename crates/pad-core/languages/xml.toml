@@ -1,0 +1,76 @@
+name = "XML"
+extensions = ["xml", "xsd", "xsl", "xslt", "svg", "rss", "atom", "plist", "csproj", "fsproj", "vbproj", "vcxproj", "props", "targets", "wsdl", "xaml", "axml", "storyboard", "xib", "entitlements", "kml", "gpx", "dae", "resx", "nuspec", "iml", "opml", "xlf", "ui", "qrc", "glade", "manifest"]
+filenames = ["pom.xml", "AndroidManifest.xml", ".classpath", ".project"]
+aliases = ["svg", "plist"]
+block_comment = ["<!--", "-->"]
+strings = []
+standard_rules = false
+word_chars = "-"
+folding = "indent"
+tab_size = 2
+auto_close = ["()", "[]", "{}", '""', "''"]
+first_line = '^\s*<\?xml\b'
+
+[[rules]]
+match = '<\?[^>]*\?>'
+style = "preprocessor"
+
+[[rules]]
+match = '<!\[CDATA\['
+style = "punctuation"
+push = "cdata"
+
+[[rules]]
+match = '<![A-Za-z]+'
+style = "preprocessor"
+push = "declaration"
+
+[[rules]]
+match = '(</?)([A-Za-z_][0-9A-Za-z_:.-]*)'
+styles = ["punctuation", "tag"]
+push = "tag"
+style = "text"
+
+[[rules]]
+match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z_]+);'
+style = "escape"
+
+[states.cdata]
+style = "string"
+end = '\]\]>'
+end_style = "punctuation"
+
+[states.declaration]
+style = "preprocessor"
+end = '>'
+rules = [
+  { match = '''"[^"]*"|'[^']*'''', style = "string" },
+  { match = '\[', push = "subset" },
+]
+[states.subset]
+style = "preprocessor"
+end = '\]'
+include = ["root"]
+
+[states.tag]
+end = '/?>'
+end_style = "punctuation"
+rules = [
+  { match = '[A-Za-z_][0-9A-Za-z_:.-]*', style = "attribute" },
+  { match = '=', style = "operator" },
+  { match = '"', push = "double" },
+  { match = "'", push = "single" },
+]
+
+[states.double]
+style = "string"
+end = '"'
+rules = [{ match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z_]+);', style = "escape" }]
+[states.single]
+style = "string"
+end = "'"
+rules = [{ match = '&(?:#[0-9]+|#x[0-9A-Fa-f]+|[0-9A-Za-z_]+);', style = "escape" }]
+
+[[symbols]]
+kind = "tag"
+match = '''<(?:[A-Za-z_][0-9A-Za-z_:.-]*)\b[^>]*\b(?:id|name|x:Name|key)\s*=\s*["'](?P<name>[^"']+)["']'''

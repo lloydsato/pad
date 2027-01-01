@@ -1,0 +1,34 @@
+name = "Batch"
+extensions = ["bat", "cmd", "nt", "btm"]
+aliases = ["dosbatch", "winbatch"]
+ignore_case = true
+strings = ['"']
+string_escape = "none"
+standard_rules = false
+line_comment = ["REM", "::"]
+[words]
+keyword = "call choice cls cmd cmdextversion copy defined del do echo else endlocal equ erase errorlevel exist exit for geq goto gtr if in leq lss md mkdir move neq nul not off on pause popd pushd rd ren rename rmdir set setlocal shift start title type ver verify vol xcopy robocopy"
+[[rules]]
+match = '^\s*(:)([^\s:]+)'
+styles = ["punctuation", "label"]
+[[rules]]
+match = '%~?[a-z]*[0-9*]|%%~?[a-z]+|%[^%\s]+%|![^!\s]+!'
+style = "variable"
+[[rules]]
+match = '(\bgoto\s+:?|\bcall\s+:)([^\s:]+)'
+styles = ["keyword", "label"]
+[[rules]]
+match = '\s/[A-Za-z?][0-9A-Za-z:]*'
+style = "attribute"
+[[rules]]
+match = '\b[0-9]+\b'
+style = "number"
+[[rules]]
+match = '{id}'
+words = true
+[[rules]]
+match = '[@=<>|&^()]+'
+style = "operator"
+[[symbols]]
+kind = "function"
+match = '^\s*:(?P<name>[^\s:]+)'

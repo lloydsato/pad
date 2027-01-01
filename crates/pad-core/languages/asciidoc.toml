@@ -1,0 +1,42 @@
+name = "AsciiDoc"
+extensions = ["adoc", "asciidoc", "asc"]
+line_comment = "//"
+strings = []
+standard_rules = false
+folding = "headings"
+[[rules]]
+match = '^(={1,6})(\s+.*)'
+styles = ["marker", "heading"]
+[[rules]]
+match = '^(:[^:]+:)(.*)'
+styles = ["attribute", "string"]
+[[rules]]
+match = '^\[[^\]]*\]\s*$'
+style = "attribute"
+[[rules]]
+match = '^-{4,}\s*$'
+style = "marker"
+push = "listing"
+[[rules]]
+match = '^\s*(?:\*+|\.+|-)\s'
+style = "marker"
+[[rules]]
+match = '`[^`]+`'
+style = "code"
+[[rules]]
+match = '\*[^\s*](?:[^*]*[^\s*])?\*'
+style = "strong"
+[[rules]]
+match = '\b_[^\s_](?:[^_]*[^\s_])?_\b'
+style = "emphasis"
+[[rules]]
+match = '(?:https?://|link:|image::?|include::|xref:|<<)[^\s\[\]>]+(?:\[[^\]]*\]|>>)?'
+style = "link"
+[states.listing]
+style = "code"
+end = '^-{4,}\s*$'
+end_style = "marker"
+[[symbols]]
+kind = "heading"
+match = '^(={1,6})\s+(?P<name>.*?)\s*$'
+level_group = 1

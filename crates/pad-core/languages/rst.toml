@@ -1,0 +1,39 @@
+name = "reStructuredText"
+extensions = ["rst", "rest"]
+strings = []
+standard_rules = false
+folding = "indent"
+[[rules]]
+match = '^(?:={3,}|-{3,}|~{3,}|\^{3,}|"{3,}|`{3,}|#{3,}|\*{3,}|\+{3,})\s*$'
+style = "heading"
+[[rules]]
+match = '^(\s*)(\.\.)(\s+)([0-9A-Za-z_:-]+::)(.*)'
+styles = ["", "marker", "", "keyword", "string"]
+style = "text"
+[[rules]]
+match = '^(\s*\.\.\s+)(_[^:]+:)(.*)'
+styles = ["marker", "label", "link"]
+[[rules]]
+match = '^\s*\.\.(?:\s.*|$)'
+style = "comment"
+[[rules]]
+match = '^\s*:[^:]+:'
+style = "attribute"
+[[rules]]
+match = '(:[0-9A-Za-z_:+-]+:)(`[^`]+`)'
+styles = ["function", "string"]
+[[rules]]
+match = '``.+?``'
+style = "code"
+[[rules]]
+match = '`[^`]+`_?_?'
+style = "link"
+[[rules]]
+match = '\*\*[^\s*](?:[^*]*[^\s*])?\*\*'
+style = "strong"
+[[rules]]
+match = '\*[^\s*](?:[^*]*[^\s*])?\*'
+style = "emphasis"
+[[rules]]
+match = '^\s*(?:[-*+]|\d+\.|#\.)\s'
+style = "marker"

@@ -400,8 +400,11 @@ fn encode_web(
     let mut position = 0;
     loop {
         bytes.reserve(text.len() - position + 16);
-        let (result, read) =
-            encoder.encode_from_utf8_to_vec_without_replacement(&text[position..], &mut bytes, true);
+        let (result, read) = encoder.encode_from_utf8_to_vec_without_replacement(
+            &text[position..],
+            &mut bytes,
+            true,
+        );
         position += read;
         match result {
             EncoderResult::InputEmpty => return bytes,
@@ -416,7 +419,7 @@ fn encode_web(
 
 fn decode_utf16(bytes: &[u8], unit: fn([u8; 2]) -> u16) -> (String, bool) {
     let mut lossy = bytes.len() % 2 == 1;
-    let units = bytes.chunks_exact(2).map(|pair| unit([pair[0], pair[1]]));
+    let units = bytes.as_chunks::<2>().0.iter().map(|pair| unit(*pair));
     let text = char::decode_utf16(units)
         .map(|c| {
             c.unwrap_or_else(|_| {
@@ -583,10 +586,7 @@ mod tests {
         assert_eq!(detect(b"").0, "UTF-8");
         assert_eq!(detect(b"plain").0, "UTF-8");
         assert_eq!(detect("é漢".as_bytes()), ("UTF-8", "é漢".into()));
-        assert_eq!(
-            detect(b"\xEF\xBB\xBFhi"),
-            ("UTF-8 with BOM", "hi".into())
-        );
+        assert_eq!(detect(b"\xEF\xBB\xBFhi"), ("UTF-8 with BOM", "hi".into()));
         assert_eq!(detect(b"\xFF\xFEh\0i\0"), ("UTF-16 LE", "hi".into()));
         assert_eq!(detect(b"\xFE\xFF\0h\0i"), ("UTF-16 BE", "hi".into()));
         let bare: Vec<u8> = "no mark here\n"
@@ -596,7 +596,9 @@ mod tests {
         assert_eq!(detect(&bare), ("UTF-16 LE", "no mark here\n".into()));
 
         let russian = "Съешь же ещё этих мягких французских булок, да выпей чаю";
-        let bytes = Encoding::Web(encoding_rs::WINDOWS_1251).encode(russian).bytes;
+        let bytes = Encoding::Web(encoding_rs::WINDOWS_1251)
+            .encode(russian)
+            .bytes;
         assert_eq!(detect(&bytes), ("windows-1251", russian.into()));
 
         let japanese = "色は匂へど散りぬるを我が世誰ぞ常ならむ。カタカナとひらがな。";
@@ -604,7 +606,9 @@ mod tests {
         assert_eq!(detect(&bytes), ("Shift_JIS", japanese.into()));
 
         let french = "Le cœur déçu mais l'âme plutôt naïve, Louÿs rêva";
-        let bytes = Encoding::Web(encoding_rs::WINDOWS_1252).encode(french).bytes;
+        let bytes = Encoding::Web(encoding_rs::WINDOWS_1252)
+            .encode(french)
+            .bytes;
         assert_eq!(detect(&bytes), ("windows-1252", french.into()));
     }
 

@@ -1,0 +1,20 @@
+name = "Handlebars"
+extends = "html"
+extensions = ["hbs", "handlebars", "mustache", "hjs"]
+aliases = ["mustache"]
+[[everywhere]]
+match = '\{\{!--'
+push = "template-comment"
+style = "comment"
+[[everywhere]]
+match = '\{\{![^}]*\}\}'
+style = "comment"
+[[everywhere]]
+match = '\{\{\{?[#/^>&~]?'
+style = "preprocessor"
+embed = "template-code"
+until = '~?\}\}\}?'
+until_style = "preprocessor"
+[states.template-comment]
+style = "comment"
+end = '--\}\}'

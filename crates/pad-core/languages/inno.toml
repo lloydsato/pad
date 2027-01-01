@@ -1,0 +1,19 @@
+name = "Inno Setup"
+extends = "pascal"
+extensions = ["iss", "isl"]
+line_comment = ["//", ";"]
+[[rules]]
+match = '^\s*(\[)([^\]]+)(\])'
+styles = ["punctuation", "heading", "punctuation"]
+[[rules]]
+match = '^\s*#{id}.*'
+style = "preprocessor"
+[[rules]]
+match = '"(?:[^"]|"")*"'
+style = "string"
+[[rules]]
+match = '\{[a-z#][^}]*\}'
+style = "variable"
+[[symbols]]
+kind = "section"
+match = '^\s*\[(?P<name>[^\]]+)\]'

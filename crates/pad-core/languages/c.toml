@@ -1,0 +1,74 @@
+name = "C"
+extensions = ["c", "h"]
+line_comment = "//"
+block_comment = ["/*", "*/"]
+calls = "function"
+uppercase = "constant"
+members = "property"
+folding = "brackets"
+
+[words]
+keyword = "alignas alignof asm auto break case const constexpr continue default do else enum extern for goto if inline register restrict return sizeof static static_assert struct switch thread_local typedef typeof union volatile while _Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn _Static_assert _Thread_local"
+type = "bool char double float int long short signed unsigned void int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t intmax_t uintmax_t size_t ssize_t ptrdiff_t wchar_t char8_t char16_t char32_t FILE va_list time_t off_t pid_t"
+constant = "true false NULL nullptr stdin stdout stderr EOF"
+
+[declares]
+struct = "type"
+enum = "type"
+union = "type"
+goto = "label"
+
+[[rules]]
+match = '/\*[*!](?:[^/]|$)'
+push = "doc-block"
+
+[[rules]]
+match = '//[/!].*'
+style = "doc"
+
+[[rules]]
+match = '^(\s*#\s*(?:include|import|embed)\s*)(<[^>]*>)'
+styles = ["preprocessor", "string"]
+
+[[rules]]
+match = '^\s*#\s*[A-Za-z_]+'
+style = "preprocessor"
+
+[[rules]]
+match = '(?:\b(?:u8|[LuU]))"'
+style = "string"
+push = 'string "'
+
+[[rules]]
+match = '^(\s*)(default|public|private|protected|signals|slots)(\s*:)(?:[^:]|$)'
+styles = ["", "keyword", "punctuation"]
+stop_after = 3
+
+[[rules]]
+match = '^(\s*)({id})(:)(?:[^:]|$)'
+styles = ["", "label", "punctuation"]
+stop_after = 3
+
+[states.doc-block]
+style = "doc"
+end = '\*/'
+rules = [{ match = '[@\\]{id}', style = "attribute" }]
+
+[states.'in-string "']
+rules = [{ match = '%[-+ #0]*(?:\d+|\*)?(?:\.(?:\d+|\*))?(?:hh|h|ll|l|j|z|t|L|I64|I32)?[diouxXeEfFgGaAcspn%]', style = "escape" }]
+
+[[symbols]]
+kind = "class"
+match = '^\s*(?:typedef\s+)?(?:struct|union)\s+(?:[A-Z_]+\s+)?(?P<name>{id})[^;()]*$'
+
+[[symbols]]
+kind = "enum"
+match = '^\s*(?:typedef\s+)?enum\s+(?:class\s+|struct\s+)?(?P<name>{id})[^;()]*$'
+
+[[symbols]]
+kind = "macro"
+match = '^\s*#\s*define\s+(?P<name>{id})'
+
+[[symbols]]
+kind = "function"
+match = '^(?:[A-Za-z_][0-9A-Za-z_:<>,*&\s\[\]]*?[\s*&])(?P<name>(?:~?{id}::)*~?{id}|operator\s*[^\s(]+)\s*\([^;=]*\)?[^;=]*$'

@@ -1,0 +1,38 @@
+name = "GraphQL"
+extensions = ["graphql", "gql", "graphqls"]
+line_comment = "#"
+strings = ['"']
+multiline_strings = ['"""']
+capitalized = "type"
+folding = "brackets"
+tab_size = 2
+[words]
+keyword = "directive enum extend fragment implements input interface mutation on query repeatable scalar schema subscription type union"
+type = "Boolean Float ID Int String"
+constant = "true false null"
+[declares]
+type = "type"
+interface = "type"
+enum = "type"
+input = "type"
+union = "type"
+scalar = "type"
+query = "function"
+mutation = "function"
+subscription = "function"
+fragment = "function"
+[[rules]]
+match = '@{id}'
+style = "attribute"
+[[rules]]
+match = '\${id}'
+style = "variable"
+[[rules]]
+match = '({id})(\s*:)'
+styles = ["property", "punctuation"]
+[[symbols]]
+kind = "type"
+match = '^\s*(?:extend\s+)?(?:type|interface|enum|input|union|scalar)\s+(?P<name>{id})'
+[[symbols]]
+kind = "function"
+match = '^\s*(?:query|mutation|subscription|fragment)\s+(?P<name>{id})'

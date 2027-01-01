@@ -1,0 +1,34 @@
+name = "Dockerfile"
+extensions = ["dockerfile", "containerfile"]
+filenames = ["Dockerfile", "Containerfile"]
+aliases = ["docker"]
+line_comment = "#"
+spaced_comments = true
+strings = ['"', "'"]
+standard_rules = false
+ignore_case = true
+word_chars = "-"
+[[rules]]
+match = '^(\s*FROM\s+)(?:(--platform)(=)(\S+)(\s+))?([^\s]+)(?:(\s+AS\s+)(\S+))?'
+styles = ["keyword", "attribute", "operator", "string", "", "type", "keyword", "label"]
+style = "text"
+[[rules]]
+match = '^\s*(?:ONBUILD\s+)?(?:ADD|ARG|CMD|COPY|ENTRYPOINT|ENV|EXPOSE|HEALTHCHECK|LABEL|MAINTAINER|RUN|SHELL|STOPSIGNAL|USER|VOLUME|WORKDIR)\b'
+style = "keyword"
+[[rules]]
+match = '\$\{[^}]*\}|\$[A-Za-z_][0-9A-Za-z_]*'
+style = "variable"
+[[rules]]
+match = '(?:^|\s)--?[A-Za-z][0-9A-Za-z_-]*'
+style = "attribute"
+[[rules]]
+match = '\\$|&&|\|\||[|;&]'
+style = "operator"
+[[rules]]
+match = '\b[0-9]+(?:\.[0-9]+)*\b'
+style = "number"
+[[rules]]
+match = '[A-Za-z_][0-9A-Za-z_./-]*'
+[[symbols]]
+kind = "module"
+match = '^\s*FROM\s+(?:--platform=\S+\s+)?(?P<name>.+?)\s*$'

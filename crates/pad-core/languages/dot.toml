@@ -1,0 +1,12 @@
+name = "Graphviz"
+extensions = ["dot", "gv"]
+aliases = ["dot"]
+line_comment = ["//", "#"]
+block_comment = ["/*", "*/"]
+strings = ['"']
+folding = "brackets"
+[words]
+keyword = "digraph edge graph node strict subgraph"
+[[rules]]
+match = '({id})(\s*=)'
+styles = ["attribute", "operator"]

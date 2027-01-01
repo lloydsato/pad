@@ -1,0 +1,12 @@
+name = "V"
+extends = "go"
+extensions = ["v", "vv"]
+strings = ['"', "'"]
+[words]
+keyword = "as asm assert atomic enum fn in is isreftype lock match module mut none or pub rlock shared sizeof spawn static typeof union unsafe volatile"
+[declares]
+fn = "function"
+struct = "type"
+[[symbols]]
+kind = "function"
+match = '^(?:pub\s+)?fn\s+(?:\([^)]*\)\s*)?(?P<name>{id})'
