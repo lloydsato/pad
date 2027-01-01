@@ -1,0 +1,1151 @@
+//! A window: its tabs, the page with one or two documents on it, and
+//! everything around them.
+
+mod chrome;
+mod files;
+mod find_bar;
+mod restore;
+mod results;
+mod sidebar;
+
+use std::{ops::Range, path::PathBuf, time::Duration};
+
+use gpui::{
+    Anchor, App, AppContext, BorrowAppContext, Context, Entity, FocusHandle, Focusable, Pixels,
+    Point, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px,
+};
+use pad_core::{
+    Selection, Selections,
+    command::Command,
+    session::remember,
+    settings::{Invisibles, LineNumbers, Wrap},
+};
+
+pub use files::{GoTo, open_windows, quit, schedule_session_save};
+pub use restore::{open_window, restore};
+
+use crate::{
+    buffer::{Buffer, BufferEvent},
+    commands::{AppCommand, Do, MenuLine, What},
+    compare::CompareView,
+    editor::{EditorView, Kind, Run, ViewEvent},
+    macros,
+    menu::{Closed, Line, Menu},
+    palette::{Mode, Palette},
+    state::{AppState, State, update_settings},
+};
+use find_bar::FindBar;
+use results::Results;
+use sidebar::{Section, Sidebar};
+
+/// What a tab shows.
+#[derive(Clone)]
+pub enum Content {
+    Page(Entity<Buffer>),
+    Compare(Entity<CompareView>),
+}
+
+pub struct Tab {
+    pub id: usize,
+    pub content: Content,
+    pub is_pinned: bool,
+    /// Keeps showing the end of a file that others write to.
+    pub follows: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Tab {
+    pub fn buffer(&self) -> Option<&Entity<Buffer>> {
+        match &self.content {
+            Content::Page(buffer) => Some(buffer),
+            Content::Compare(_) => None,
+        }
+    }
+
+    pub fn name(&self, cx: &App) -> SharedString {
+        match &self.content {
+            Content::Page(buffer) => buffer.read(cx).name(),
+            Content::Compare(view) => view.read(cx).name(),
+        }
+    }
+}
+
+/// One side of the page. Each has its own view of every document it has shown,
+/// so that the caret is where it was when coming back.
+pub struct Pane {
+    /// The tab it shows, by id.
+    tab: Option<usize>,
+    views: Vec<(usize, Entity<EditorView>, Subscription)>,
+}
+
+/// Somewhere to go back to.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    tab: usize,
+    offset: usize,
+}
+
+pub struct Workspace {
+    pub tabs: Vec<Tab>,
+    next_tab: usize,
+    panes: Vec<Pane>,
+    active_pane: usize,
+    split_down: bool,
+    /// How much of the page the first side gets.
+    split: f32,
+    pub folders: Vec<PathBuf>,
+    sidebar: Entity<Sidebar>,
+    sidebar_open: bool,
+    sidebar_width: f32,
+    find: Entity<FindBar>,
+    find_open: bool,
+    results: Entity<Results>,
+    results_open: bool,
+    results_height: f32,
+    palette: Option<(Entity<Palette>, Subscription)>,
+    menu: Option<(Entity<Menu>, Subscription)>,
+    message: Option<Message>,
+    message_task: Option<Task<()>>,
+    back: Vec<Place>,
+    forward: Vec<Place>,
+    /// What was closed last, newest at the end.
+    closed: Vec<files::ClosedTab>,
+    tab_scroll: ScrollHandle,
+    focus: FocusHandle,
+    page_bounds: Option<gpui::Bounds<Pixels>>,
+    _watching: Task<()>,
+    _subscriptions: Vec<Subscription>,
+}
+
+struct Message {
+    text: SharedString,
+    failed: bool,
+}
+
+impl Focusable for Workspace {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Workspace {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let this = cx.weak_entity();
+        let sidebar = cx.new(|cx| Sidebar::new(this.clone(), window, cx));
+        let find = cx.new(|cx| FindBar::new(this.clone(), window, cx));
+        let results = cx.new(|cx| Results::new(this.clone(), cx));
+        let watching = cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            // Files change while this window is in front as well. Asking for
+            // the time of a few open files costs next to nothing.
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let Ok(()) = this.update(cx, |this, cx| this.check_files(cx)) else {
+                    return;
+                };
+            }
+        });
+        let subscriptions = vec![
+            cx.observe_window_activation(window, |this, window, cx| {
+                if window.is_window_active() {
+                    this.check_files(cx);
+                }
+                cx.notify();
+            }),
+            cx.observe_window_appearance(window, |_, window, cx| {
+                crate::state::apply_theme(window.appearance(), cx);
+            }),
+            cx.observe_window_bounds(window, |_, _, cx| schedule_session_save(cx)),
+        ];
+        Self {
+            tabs: Vec::new(),
+            next_tab: 1,
+            panes: vec![Pane {
+                tab: None,
+                views: Vec::new(),
+            }],
+            active_pane: 0,
+            split_down: false,
+            split: 0.5,
+            folders: Vec::new(),
+            sidebar,
+            sidebar_open: true,
+            sidebar_width: 248.0,
+            find,
+            find_open: false,
+            results,
+            results_open: false,
+            results_height: 248.0,
+            palette: None,
+            menu: None,
+            message: None,
+            message_task: None,
+            back: Vec::new(),
+            forward: Vec::new(),
+            closed: Vec::new(),
+            tab_scroll: ScrollHandle::new(),
+            focus: cx.focus_handle(),
+            page_bounds: None,
+            _watching: watching,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    // ----- tabs ------------------------------------------------------------------------
+
+    pub fn tab(&self, id: usize) -> Option<&Tab> {
+        self.tabs.iter().find(|tab| tab.id == id)
+    }
+
+    fn tab_mut(&mut self, id: usize) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    /// The tab that is being worked in.
+    pub fn active_tab(&self) -> Option<&Tab> {
+        self.tab(self.panes[self.active_pane].tab?)
+    }
+
+    pub fn active_buffer(&self) -> Option<Entity<Buffer>> {
+        self.active_tab()?.buffer().cloned()
+    }
+
+    /// The text that is being worked in, whether it has the focus or not.
+    pub fn active_view(&self, cx: &App) -> Option<Entity<EditorView>> {
+        self.view_in(self.active_pane, cx)
+    }
+
+    fn view_in(&self, pane: usize, cx: &App) -> Option<Entity<EditorView>> {
+        let pane = self.panes.get(pane)?;
+        let id = pane.tab?;
+        match &self.tab(id)?.content {
+            Content::Compare(compare) => Some(compare.read(cx).active_side()),
+            Content::Page(_) => pane
+                .views
+                .iter()
+                .find(|(tab, ..)| *tab == id)
+                .map(|(_, view, _)| view.clone()),
+        }
+    }
+
+    /// Adds a tab after the active one, without showing it.
+    fn add_tab(&mut self, content: Content, window: &Window, cx: &mut Context<Self>) -> usize {
+        let id = self.next_tab;
+        self.next_tab += 1;
+        let subscriptions = match &content {
+            Content::Page(buffer) => vec![
+                cx.observe(buffer, |_, _, cx| cx.notify()),
+                cx.subscribe_in(buffer, window, |this, _, event, window, cx| {
+                    if !matches!(event, BufferEvent::Edited) {
+                        this.update_title(window, cx);
+                    }
+                    schedule_session_save(cx);
+                }),
+            ],
+            Content::Compare(view) => vec![cx.observe(view, |_, _, cx| cx.notify())],
+        };
+        let index = self
+            .active_tab()
+            .and_then(|active| self.tabs.iter().position(|tab| tab.id == active.id))
+            .map_or(self.tabs.len(), |index| index + 1)
+            // Pinned tabs stay together at the start.
+            .max(self.tabs.iter().filter(|tab| tab.is_pinned).count());
+        self.tabs.insert(
+            index,
+            Tab {
+                id,
+                content,
+                is_pinned: false,
+                follows: false,
+                _subscriptions: subscriptions,
+            },
+        );
+        id
+    }
+
+    /// Opens a document in a tab of its own and shows it. An empty note that
+    /// nobody has written in makes room for it.
+    pub fn show_buffer(
+        &mut self,
+        buffer: Entity<Buffer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let existing = self
+            .tabs
+            .iter()
+            .find(|tab| tab.buffer() == Some(&buffer))
+            .map(|tab| tab.id);
+        if let Some(id) = existing {
+            self.activate(id, window, cx);
+            return;
+        }
+        let blank = self.active_tab().and_then(|tab| {
+            let other = tab.buffer()?.read(cx);
+            let is_blank = other.is_note()
+                && other.document.text().is_empty()
+                && !other.document.can_undo()
+                && !buffer.read(cx).is_note();
+            is_blank.then_some(tab.id)
+        });
+        let id = self.add_tab(Content::Page(buffer), window, cx);
+        self.activate(id, window, cx);
+        if let Some(blank) = blank {
+            self.remove_tab(blank, window, cx);
+        }
+    }
+
+    pub fn show_compare(
+        &mut self,
+        view: Entity<CompareView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = self.add_tab(Content::Compare(view), window, cx);
+        self.activate(id, window, cx);
+    }
+
+    /// Shows a tab on the active side.
+    pub fn activate(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_in_pane(self.active_pane, id, window, cx);
+        self.focus_text(window, cx);
+        if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
+            self.tab_scroll.scroll_to_item(index);
+        }
+        if self.find_open {
+            self.find.update(cx, |find, cx| find.target_changed(window, cx));
+        }
+        self.update_title(window, cx);
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    fn show_in_pane(
+        &mut self,
+        pane: usize,
+        id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tab(id) else {
+            return;
+        };
+        let content = tab.content.clone();
+        self.panes[pane].tab = Some(id);
+        if let Content::Page(buffer) = content {
+            let known = self.panes[pane].views.iter().any(|(tab, ..)| *tab == id);
+            if !known {
+                let view = cx.new(|cx| EditorView::new(buffer, Kind::Page, window, cx));
+                let subscription = self.watch_view(&view, window, cx);
+                // A second view starts where the first one is.
+                let other = self
+                    .panes
+                    .iter()
+                    .flat_map(|pane| &pane.views)
+                    .find(|(tab, ..)| *tab == id)
+                    .map(|(_, view, _)| view.clone());
+                if let Some(other) = other {
+                    let (selections, top, wrap) = {
+                        let other = other.read(cx);
+                        (other.selections().clone(), other.top_line(cx), other.wrap)
+                    };
+                    view.update(cx, |view, cx| {
+                        view.select(selections, window, cx);
+                        view.set_top_line(top, cx);
+                        view.wrap = wrap;
+                    });
+                }
+                self.panes[pane].views.push((id, view, subscription));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn watch_view(
+        &mut self,
+        view: &Entity<EditorView>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Subscription {
+        cx.subscribe_in(view, window, |this, view, event, window, cx| {
+            this.view_event(view, event, window, cx);
+        })
+    }
+
+    fn view_event(
+        &mut self,
+        view: &Entity<EditorView>,
+        event: &ViewEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ViewEvent::Ran(command) => macros::note(What::Edit(command.clone()), cx),
+            ViewEvent::Said { message, failed } => self.say(message.clone(), *failed, cx),
+            ViewEvent::Focused => {
+                let pane = (0..self.panes.len())
+                    .find(|&pane| self.view_in(pane, cx).as_ref() == Some(view));
+                if let Some(pane) = pane
+                    && pane != self.active_pane
+                {
+                    self.active_pane = pane;
+                    self.update_title(window, cx);
+                    if self.find_open {
+                        self.find
+                            .update(cx, |find, cx| find.target_changed(window, cx));
+                    }
+                }
+                cx.notify();
+            }
+            ViewEvent::Selected => {
+                self.message = None;
+                self.sidebar.update(cx, |_, cx| cx.notify());
+                schedule_session_save(cx);
+                cx.notify();
+            }
+            ViewEvent::Edited => {
+                if self.find_open {
+                    self.find.update(cx, |find, cx| find.text_edited(window, cx));
+                }
+                cx.notify();
+            }
+            ViewEvent::Scrolled => {
+                schedule_session_save(cx);
+                if let Some((palette, _)) = &self.palette {
+                    palette.update(cx, |_, cx| cx.notify());
+                }
+            }
+            ViewEvent::Menu(position) => self.open_text_menu(view, *position, window, cx),
+        }
+    }
+
+    /// Takes a tab away without asking. Each side that showed it shows a
+    /// neighbour instead.
+    fn remove_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        self.tabs.remove(index);
+        let neighbour = self
+            .tabs
+            .get(index)
+            .or_else(|| self.tabs.last())
+            .map(|tab| tab.id);
+        for pane in 0..self.panes.len() {
+            self.panes[pane].views.retain(|(tab, ..)| *tab != id);
+            if self.panes[pane].tab == Some(id) {
+                self.panes[pane].tab = None;
+                if let Some(neighbour) = neighbour {
+                    self.show_in_pane(pane, neighbour, window, cx);
+                }
+            }
+        }
+        if self.tabs.is_empty() {
+            self.close_split(window, cx);
+        }
+        self.back.retain(|place| place.tab != id);
+        self.forward.retain(|place| place.tab != id);
+        self.focus_text(window, cx);
+        self.update_title(window, cx);
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    pub fn move_tab(&mut self, id: usize, before: Option<usize>, cx: &mut Context<Self>) {
+        let Some(from) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let tab = self.tabs.remove(from);
+        let pinned = self.tabs.iter().filter(|tab| tab.is_pinned).count();
+        let to = before
+            .and_then(|before| self.tabs.iter().position(|tab| tab.id == before))
+            .unwrap_or(self.tabs.len());
+        let to = if tab.is_pinned {
+            to.min(pinned)
+        } else {
+            to.max(pinned)
+        };
+        self.tabs.insert(to, tab);
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.tabs.len();
+        let active = self.active_tab().map(|tab| tab.id);
+        let Some(index) = self.tabs.iter().position(|tab| Some(tab.id) == active) else {
+            return;
+        };
+        let next = if forward {
+            (index + 1) % count
+        } else {
+            (index + count - 1) % count
+        };
+        let id = self.tabs[next].id;
+        self.activate(id, window, cx);
+    }
+
+    /// Puts the focus into the text, or on the window if there is none.
+    pub fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = match self.active_view(cx) {
+            Some(view) => view.focus_handle(cx),
+            None => self.focus.clone(),
+        };
+        window.focus(&focus, cx);
+    }
+
+    fn update_title(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.active_tab() else {
+            window.set_window_title("Pad");
+            window.set_window_edited(false);
+            return;
+        };
+        window.set_window_title(&tab.name(cx));
+        let (path, is_edited) = match tab.buffer() {
+            Some(buffer) => {
+                let buffer = buffer.read(cx);
+                (buffer.path.clone(), buffer.path.is_some() && buffer.needs_saving())
+            }
+            None => (None, false),
+        };
+        window.set_document_path(path.as_deref());
+        window.set_window_edited(is_edited);
+    }
+
+    // ----- split -------------------------------------------------------------------------
+
+    fn split(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.split_down = down;
+        if self.panes.len() == 1 {
+            let Some(id) = self.active_tab().map(|tab| tab.id) else {
+                return;
+            };
+            self.panes.push(Pane {
+                tab: None,
+                views: Vec::new(),
+            });
+            self.split = 0.5;
+            self.active_pane = 1;
+            self.activate(id, window, cx);
+        }
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    fn close_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panes.len() > 1 {
+            let kept = self.panes.swap_remove(self.active_pane);
+            self.panes = vec![kept];
+            self.active_pane = 0;
+            self.focus_text(window, cx);
+            schedule_session_save(cx);
+            cx.notify();
+        }
+    }
+
+    // ----- messages -------------------------------------------------------------------------
+
+    /// Says something in the status bar for a few seconds.
+    pub fn say(&mut self, text: impl Into<SharedString>, failed: bool, cx: &mut Context<Self>) {
+        self.message = Some(Message {
+            text: text.into(),
+            failed,
+        });
+        self.message_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(8)).await;
+            let _ = this.update(cx, |this, cx| {
+                this.message = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    // ----- places -----------------------------------------------------------------------------
+
+    fn place(&self, cx: &App) -> Option<Place> {
+        let tab = self.active_tab()?;
+        tab.buffer()?;
+        let view = self.active_view(cx)?;
+        let offset = view.read(cx).selections().primary().head;
+        Some(Place {
+            tab: tab.id,
+            offset,
+        })
+    }
+
+    /// Remembers the current place before going somewhere else.
+    pub fn note_place(&mut self, cx: &App) {
+        if let Some(place) = self.place(cx) {
+            if self.back.last() != Some(&place) {
+                self.back.push(place);
+                if self.back.len() > 200 {
+                    self.back.remove(0);
+                }
+            }
+            self.forward.clear();
+        }
+    }
+
+    fn travel(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.place(cx);
+        let (from, to) = if back {
+            (&mut self.back, &mut self.forward)
+        } else {
+            (&mut self.forward, &mut self.back)
+        };
+        let Some(place) = from.pop() else {
+            return;
+        };
+        to.extend(here);
+        self.activate(place.tab, window, cx);
+        if let Some(view) = self.active_view(cx) {
+            view.update(cx, |view, cx| {
+                let offset = place.offset.min(view.text(cx).len());
+                view.go_to(offset..offset, window, cx);
+            });
+        }
+    }
+
+    /// Selects a range in the active document.
+    pub fn go_to(&mut self, range: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_place(cx);
+        if let Some(view) = self.active_view(cx) {
+            view.update(cx, |view, cx| view.go_to(range, window, cx));
+        }
+        self.focus_text(window, cx);
+    }
+
+    // ----- palette and menus --------------------------------------------------------------------
+
+    pub fn open_palette(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        if let Some((palette, _)) = self.palette.take() {
+            palette.update(cx, |palette, cx| palette.undo_preview(window, cx));
+        }
+        let this = cx.weak_entity();
+        let palette = cx.new(|cx| Palette::new(this, mode, window, cx));
+        let closed = cx.subscribe_in(&palette, window, |this, _, _: &Closed, window, cx| {
+            this.palette = None;
+            this.focus_text(window, cx);
+            cx.notify();
+        });
+        let focus = palette.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.palette = Some((palette, closed));
+        // The palette reads from this window, which is being changed right now.
+        window.defer(cx, {
+            let palette = self.palette.as_ref().map(|(palette, _)| palette.clone());
+            move |window, cx| {
+                if let Some(palette) = palette {
+                    palette.update(cx, |palette, cx| palette.refresh(window, cx));
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    pub fn open_menu(
+        &mut self,
+        lines: Vec<Line>,
+        position: Point<Pixels>,
+        anchor: Anchor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let menu = Menu::open(lines, position, anchor, window, cx);
+        let closed = cx.subscribe(&menu, |this, _, _: &Closed, cx| {
+            this.menu = None;
+            cx.notify();
+        });
+        self.menu = Some((menu, closed));
+        cx.notify();
+    }
+
+    fn open_text_menu(
+        &mut self,
+        view: &Entity<EditorView>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let has_selection = view.read(cx).selections().has_ranges();
+        let needs = |line: Line| line.disabled(!has_selection);
+        let pens = ["mark-yellow", "mark-green", "mark-pink", "mark-blue", "mark-orange"];
+        let mut highlights: Vec<Line> = pens.iter().map(|id| Line::command(id, cx)).collect();
+        highlights.push(Line::Separator);
+        highlights.push(Line::command("clear-marks", cx));
+        let mut lines = vec![
+            needs(Line::command("cut", cx)),
+            needs(Line::command("copy", cx)),
+            Line::command("paste", cx),
+            Line::Separator,
+            Line::command("select-all", cx),
+            Line::command("select-all-occurrences", cx),
+            Line::command("use-selection-for-find", cx),
+            Line::Separator,
+            Line::command("toggle-comment", cx),
+            Line::command("toggle-bookmark", cx),
+            Line::Submenu {
+                title: "Highlight".into(),
+                lines: highlights,
+            },
+        ];
+        if let Some(link) = link_at_caret(view, cx) {
+            lines.insert(0, Line::Separator);
+            lines.insert(
+                0,
+                Line::new("Open Link", move |_, cx| cx.open_url(&link)),
+            );
+        }
+        self.open_menu(lines, position, Anchor::TopLeft, window, cx);
+    }
+
+    // ----- commands --------------------------------------------------------------------------------
+
+    /// Editing commands that no focused text took, such as from the menu bar
+    /// while the palette is open.
+    fn run_in_text(&mut self, Run(command): &Run, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_view(cx) {
+            view.update(cx, |view, cx| {
+                view.run(command, window, cx);
+            });
+        }
+    }
+
+    fn act(&mut self, Do(command): &Do, window: &mut Window, cx: &mut Context<Self>) {
+        use AppCommand as A;
+        macros::note(What::App(command.clone()), cx);
+        match command {
+            A::NewNote => {
+                let note = Buffer::note(cx);
+                self.show_buffer(note, window, cx);
+            }
+            A::Open => self.ask_open(false, window, cx),
+            A::OpenPath(path) => self.open_paths(vec![path.clone()], window, cx),
+            A::OpenFolder => self.ask_open(true, window, cx),
+            A::CloseFolder => {
+                self.folders.clear();
+                self.sidebar.update(cx, |sidebar, cx| sidebar.reload(cx));
+                schedule_session_save(cx);
+            }
+            A::Save => self.save_active(window, cx),
+            A::SaveAs => self.save_as(window, cx),
+            A::SaveAll => self.save_all(window, cx),
+            A::Reload => self.reload(window, cx),
+            A::Rename => self.rename(window, cx),
+            A::CloseTab => match self.active_tab().map(|tab| tab.id) {
+                Some(id) => self.close_tab(id, window, cx),
+                None => window.remove_window(),
+            },
+            A::CloseOtherTabs => {
+                let active = self.active_tab().map(|tab| tab.id);
+                self.close_tabs(|tab| Some(tab.id) != active && !tab.is_pinned, window, cx);
+            }
+            A::CloseTabsToTheRight => {
+                let active = self.active_tab().map(|tab| tab.id);
+                let mut ids = self.tabs.iter().map(|tab| tab.id);
+                ids.find(|id| Some(*id) == active);
+                let ids: Vec<usize> = ids.collect();
+                self.close_tabs(|tab| ids.contains(&tab.id), window, cx);
+            }
+            A::CloseAllTabs => self.close_tabs(|_| true, window, cx),
+            A::CloseWindow => self.close_window(window, cx),
+            A::ReopenClosed => self.reopen_closed(window, cx),
+            A::Reveal => match self.active_path(cx) {
+                Some(path) => cx.reveal_path(&path),
+                None => self.say("This note has no file yet", true, cx),
+            },
+            A::CopyPath => match self.active_path(cx) {
+                Some(path) => {
+                    let text = path.to_string_lossy().into_owned();
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+                    self.say("Copied the path", false, cx);
+                }
+                None => self.say("This note has no file yet", true, cx),
+            },
+            A::PinTab => {
+                if let Some(id) = self.active_tab().map(|tab| tab.id) {
+                    self.toggle_pin(id, cx);
+                }
+            }
+            A::Export => self.export(false, window, cx),
+            A::Print => self.export(true, window, cx),
+
+            A::Find => self.open_find(false, window, cx),
+            A::Replace => self.open_find(true, window, cx),
+            A::FindNext | A::FindPrevious => {
+                let back = *command == A::FindPrevious;
+                let find = self.find.clone();
+                window.defer(cx, move |window, cx| {
+                    find.update(cx, |find, cx| find.go(back, window, cx));
+                });
+            }
+            A::UseSelectionForFind => {
+                if let Some(text) = self.selected_word(cx) {
+                    self.find
+                        .update(cx, |find, cx| find.look_for(&text, window, cx));
+                    #[cfg(target_os = "macos")]
+                    cx.write_to_find_pasteboard(gpui::ClipboardItem::new_string(text));
+                }
+            }
+            A::HideFind => self.hide_find(window, cx),
+            A::FindInFiles => self.open_sidebar(Section::Search, true, window, cx),
+            A::FilterLines => {
+                self.open_find(false, window, cx);
+                self.find.update(cx, |find, cx| find.toggle_filter(window, cx));
+            }
+
+            A::Palette => self.open_palette(Mode::Commands, window, cx),
+            A::GoToFile => self.open_palette(Mode::Files, window, cx),
+            A::GoToLine => self.open_palette(Mode::Line, window, cx),
+            A::GoToSymbol => self.open_palette(Mode::Symbols, window, cx),
+            A::GoBack => self.travel(true, window, cx),
+            A::GoForward => self.travel(false, window, cx),
+            A::NextTab => self.step_tab(true, window, cx),
+            A::PreviousTab => self.step_tab(false, window, cx),
+            A::Tab(number) => {
+                let tab = match number {
+                    0 => self.tabs.last(),
+                    number => self.tabs.get(number - 1),
+                };
+                if let Some(id) = tab.map(|tab| tab.id) {
+                    self.activate(id, window, cx);
+                }
+            }
+            A::OtherSide => {
+                if self.panes.len() > 1 {
+                    self.active_pane = 1 - self.active_pane;
+                    self.focus_text(window, cx);
+                    self.update_title(window, cx);
+                }
+            }
+
+            A::ToggleSidebar => {
+                self.sidebar_open = !self.sidebar_open;
+                if !self.sidebar_open {
+                    self.focus_text(window, cx);
+                }
+                schedule_session_save(cx);
+            }
+            A::ShowFiles => self.open_sidebar(Section::Files, false, window, cx),
+            A::ShowSymbols => self.open_sidebar(Section::Symbols, false, window, cx),
+            A::ShowBookmarks => self.open_sidebar(Section::Marks, false, window, cx),
+            A::ToggleMap => update_settings(cx, |settings| {
+                settings.document_map = !settings.document_map;
+            }),
+            A::ToggleWrap => self.toggle_wrap(cx),
+            A::ToggleInvisibles => update_settings(cx, |settings| {
+                settings.invisibles = match settings.invisibles {
+                    Invisibles::Always => Invisibles::Selected,
+                    _ => Invisibles::Always,
+                };
+            }),
+            A::ToggleLineNumbers => update_settings(cx, |settings| {
+                settings.line_numbers = match settings.line_numbers {
+                    LineNumbers::Off => LineNumbers::On,
+                    _ => LineNumbers::Off,
+                };
+            }),
+            A::ToggleRuler => update_settings(cx, |settings| {
+                settings.rulers = if settings.rulers.is_empty() {
+                    vec![settings.wrap_column]
+                } else {
+                    Vec::new()
+                };
+            }),
+            A::ZoomIn => set_zoom(cx, |zoom| zoom * 1.1),
+            A::ZoomOut => set_zoom(cx, |zoom| zoom / 1.1),
+            A::ZoomReset => set_zoom(cx, |_| 1.0),
+            A::SplitRight => self.split(false, window, cx),
+            A::SplitDown => self.split(true, window, cx),
+            A::CloseSplit => self.close_split(window, cx),
+            A::ToggleReadOnly => {
+                if let Some(buffer) = self.active_buffer() {
+                    buffer.update(cx, |buffer, cx| {
+                        buffer.document.read_only = !buffer.document.read_only;
+                        cx.notify();
+                    });
+                }
+            }
+            A::FollowFile => self.toggle_follow(window, cx),
+            A::FullScreen => window.toggle_fullscreen(),
+
+            A::CompareWithSaved => self.compare_with_saved(window, cx),
+            A::CompareWithFile => self.compare_with_file(window, cx),
+            A::CompareWithClipboard => self.compare_with_clipboard(window, cx),
+            A::CompareSides => self.compare_sides(window, cx),
+            A::Versions => self.open_palette(Mode::Versions, window, cx),
+
+            A::Statistics => self.open_palette(Mode::Statistics, window, cx),
+            A::InspectCharacters => self.open_palette(Mode::Characters, window, cx),
+            A::CopyDataPath => self.copy_data_path(cx),
+            A::AlignTable => self.align_table(cx),
+            A::InsertDate => self.insert_date(window, cx),
+            A::InsertSnippet => self.open_palette(Mode::Snippets, window, cx),
+            A::Complete => self.complete(window, cx),
+
+            A::RecordMacro => macros::toggle_recording(cx),
+            A::PlayMacro => self.play_macro(1, window, cx),
+            A::PlayMacroMany => self.open_palette(Mode::PlayMacro, window, cx),
+            A::SaveMacro => self.open_palette(Mode::SaveMacro, window, cx),
+            A::RunMacro(name) => self.run_saved_macro(name, window, cx),
+            A::RunScript(name) => self.run_script(name, window, cx),
+
+            A::ChooseLanguage => self.open_palette(Mode::Languages, window, cx),
+            A::ChooseEncoding => self.open_palette(Mode::Encodings, window, cx),
+            A::ChooseLineEnding => self.open_palette(Mode::LineEndings, window, cx),
+            A::ChooseIndent => self.open_palette(Mode::Indents, window, cx),
+            A::ChooseTheme => self.open_palette(Mode::Themes, window, cx),
+            A::OpenSettingsFile => {
+                let path = cx.state().settings_path.clone();
+                if !path.exists() {
+                    let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
+                    let _ = std::fs::write(&path, "# Settings of Pad\n");
+                }
+                self.open_path(path, None, window, cx);
+            }
+            A::Minimize => window.minimize_window(),
+            A::Zoom => window.zoom_window(),
+            // The rest is for the app, not for a window.
+            _ => cx.propagate(),
+        }
+        cx.notify();
+    }
+
+    fn active_path(&self, cx: &App) -> Option<PathBuf> {
+        self.active_buffer()?.read(cx).path.clone()
+    }
+
+    fn toggle_pin(&mut self, id: usize, cx: &mut Context<Self>) {
+        let Some(index) = self.tabs.iter().position(|tab| tab.id == id) else {
+            return;
+        };
+        let mut tab = self.tabs.remove(index);
+        tab.is_pinned = !tab.is_pinned;
+        let pinned = self.tabs.iter().filter(|tab| tab.is_pinned).count();
+        self.tabs.insert(pinned, tab);
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    fn toggle_wrap(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view(cx) else {
+            return;
+        };
+        let language = {
+            let view = view.read(cx);
+            view.buffer.read(cx).document.language().clone()
+        };
+        let usual = cx.settings().wrap_for(&language);
+        view.update(cx, |view, cx| {
+            let wrap = match view.wrap.unwrap_or(usual) {
+                Wrap::Off => match usual {
+                    Wrap::Column => Wrap::Column,
+                    _ => Wrap::Window,
+                },
+                _ => Wrap::Off,
+            };
+            view.wrap = Some(wrap);
+            cx.notify();
+        });
+        schedule_session_save(cx);
+    }
+
+    /// What is selected, or the word at the caret.
+    fn selected_word(&self, cx: &App) -> Option<String> {
+        let view = self.active_view(cx)?;
+        let view = view.read(cx);
+        if let Some(text) = view.selected_text(cx) {
+            return Some(text);
+        }
+        let document = &view.buffer.read(cx).document;
+        let head = view.selections().primary().head;
+        let words = &document.language().word_chars;
+        let word = pad_core::chars::word_at(document.text(), head, words);
+        let word = document.text().slice(word).into_owned();
+        (!word.trim().is_empty()).then_some(word)
+    }
+
+    // ----- find --------------------------------------------------------------------------------------
+
+    fn open_find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self
+            .active_view(cx)
+            .and_then(|view| view.read(cx).selected_text(cx));
+        self.find_open = true;
+        let find = self.find.clone();
+        window.defer(cx, move |window, cx| {
+            find.update(cx, |find, cx| find.open(text, replace, window, cx));
+        });
+        cx.notify();
+    }
+
+    fn hide_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_open = false;
+        self.find.update(cx, |find, cx| find.closed(cx));
+        self.focus_text(window, cx);
+        cx.notify();
+    }
+
+    fn open_sidebar(
+        &mut self,
+        section: Section,
+        take_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sidebar_open = true;
+        let text = self
+            .active_view(cx)
+            .and_then(|view| view.read(cx).selected_text(cx));
+        let sidebar = self.sidebar.clone();
+        window.defer(cx, move |window, cx| {
+            sidebar.update(cx, |sidebar, cx| {
+                sidebar.show(section, text, take_focus, window, cx);
+            });
+        });
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    // ----- text tools ----------------------------------------------------------------------------------
+
+    fn insert_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let now = jiff::Zoned::now();
+        let text = now.strftime("%Y-%m-%d %H:%M").to_string();
+        self.run_in_text(&Run(Command::Insert(text)), window, cx);
+    }
+
+    fn copy_data_path(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view(cx) else {
+            return;
+        };
+        let path = {
+            let view = view.read(cx);
+            let document = &view.buffer.read(cx).document;
+            pad_core::outline::path_at(
+                document.text(),
+                view.selections().primary().head,
+                &document.language().id,
+            )
+        };
+        match path {
+            Some(path) => {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(path.clone()));
+                self.say(format!("Copied {path}"), false, cx);
+            }
+            None => self.say("There is no value with a path here", true, cx),
+        }
+    }
+
+    fn align_table(&mut self, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view(cx) else {
+            return;
+        };
+        let result = view.update(cx, |view, cx| view.toggle_columns(cx));
+        match result {
+            Some(0) => self.say("Table columns are no longer lined up", false, cx),
+            Some(count) => self.say(
+                format!("Lined up {count} columns. The text itself is unchanged."),
+                false,
+                cx,
+            ),
+            None => self.say("This does not look like a table", true, cx),
+        }
+    }
+
+    fn complete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(view) = self.active_view(cx) {
+            view.update(cx, |view, cx| view.open_suggestions(window, cx));
+        }
+    }
+
+    /// The selections of the active view, for others to look at.
+    pub fn selections(&self, cx: &App) -> Option<Selections> {
+        Some(self.active_view(cx)?.read(cx).selections().clone())
+    }
+
+    /// Selects several ranges at once.
+    pub fn select_ranges(
+        &mut self,
+        ranges: &[Range<usize>],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let (Some(view), false) = (self.active_view(cx), ranges.is_empty()) {
+            let list = ranges
+                .iter()
+                .map(|range| Selection::new(range.start, range.end));
+            let selections = Selections::new(list, 0);
+            view.update(cx, |view, cx| view.select(selections, window, cx));
+            self.focus_text(window, cx);
+        }
+    }
+}
+
+fn set_zoom(cx: &mut App, change: impl Fn(f32) -> f32) {
+    cx.update_global(|state: &mut State, _| {
+        let zoom = change(state.zoom).clamp(0.5, 4.0);
+        // Back to exactly 1 when coming close.
+        state.zoom = if (zoom - 1.0).abs() < 0.04 { 1.0 } else { zoom };
+    });
+    cx.refresh_windows();
+}
+
+/// A web address around the caret.
+fn link_at_caret(view: &Entity<EditorView>, cx: &App) -> Option<String> {
+    let view = view.read(cx);
+    let text = view.buffer.read(cx).document.text();
+    let head = view.selections().primary().head;
+    let line = text.line_of(head);
+    let content = text.line(line);
+    let at = head - text.line_start(line);
+    let is_break = |c: char| c.is_whitespace() || "\"'<>`()[]{}".contains(c);
+    let start = content[..at].rfind(is_break).map_or(0, |index| {
+        index + content[index..].chars().next().map_or(1, char::len_utf8)
+    });
+    let end = content[at..].find(is_break).map_or(content.len(), |index| at + index);
+    let word = content[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    let is_link = ["https://", "http://", "mailto:"]
+        .iter()
+        .any(|scheme| word.len() > scheme.len() && word.starts_with(scheme));
+    is_link.then(|| word.to_owned())
+}
+
+/// Recently opened files and folders, for the menu.
+pub fn recent_lines(cx: &App) -> Vec<MenuLine> {
+    let session = &cx.state().session;
+    let item = |path: &PathBuf| MenuLine::Item {
+        title: readable_path(path),
+        what: What::App(AppCommand::OpenPath(path.clone())),
+        keys: None,
+    };
+    let mut lines: Vec<MenuLine> = session.recent_files.iter().take(12).map(item).collect();
+    if !session.recent_folders.is_empty() {
+        lines.push(MenuLine::Separator);
+        lines.extend(session.recent_folders.iter().take(6).map(item));
+    }
+    lines
+}
+
+/// A path with the home folder written as `~`.
+pub fn readable_path(path: &std::path::Path) -> String {
+    match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(PathBuf::from)) {
+        Some(rest) if cfg!(unix) => format!("~/{}", rest.display()),
+        _ => path.display().to_string(),
+    }
+}
+
+pub fn note_recent(path: &std::path::Path, is_folder: bool, cx: &mut App) {
+    cx.add_recent_document(path);
+    let path = path.to_owned();
+    cx.update_global(|state: &mut State, _| {
+        let list = if is_folder {
+            &mut state.session.recent_folders
+        } else {
+            &mut state.session.recent_files
+        };
+        remember(list, path, 50);
+    });
+}
+

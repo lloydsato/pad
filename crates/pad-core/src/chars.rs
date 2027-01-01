@@ -94,6 +94,16 @@ pub enum WordStop {
     Subword,
 }
 
+/// How many characters a person would count.
+pub fn graphemes(text: &str) -> usize {
+    if text.is_ascii() {
+        // Only a Windows line ending is two bytes for one character.
+        text.len() - text.matches("\r\n").count()
+    } else {
+        unicode_segmentation::UnicodeSegmentation::graphemes(text, true).count()
+    }
+}
+
 /// The next word boundary after `offset`.
 pub fn next_word(text: &Text, offset: usize, words: &WordChars, stop: WordStop) -> usize {
     let mut position = offset;

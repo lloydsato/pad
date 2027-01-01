@@ -1,0 +1,509 @@
+//! The parts every window is made of.
+
+use std::rc::Rc;
+
+use gpui::{
+    AnyElement, App, AppContext, Bounds, BoxShadow, Context, Div, ElementId, Entity, Hsla,
+    IntoElement, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window, canvas, div,
+    point, prelude::*, px,
+};
+
+use crate::{
+    assets::Icon,
+    commands,
+    editor::EditorView,
+    skin::{ActiveSkin, Skin},
+    state::AppState,
+};
+
+// ----- shortcuts ---------------------------------------------------------------
+
+/// A shortcut the way the platform writes it: `⌘⇧P` or `Ctrl+Shift+P`, one
+/// entry for each key press.
+pub fn readable_keys(keys: &str) -> Vec<String> {
+    keys.split_whitespace().map(readable_stroke).collect()
+}
+
+fn readable_stroke(stroke: &str) -> String {
+    let (modifiers, key) = match stroke.strip_suffix('-') {
+        // The key itself is a minus.
+        Some(rest) => (rest.trim_end_matches('-'), "-"),
+        None => stroke.rsplit_once('-').unwrap_or(("", stroke)),
+    };
+    let has = |name: &str| modifiers.split('-').any(|modifier| modifier == name);
+    let is_mac = cfg!(target_os = "macos");
+    let key = match key {
+        "up" => "↑".to_owned(),
+        "down" => "↓".to_owned(),
+        "left" => "←".to_owned(),
+        "right" => "→".to_owned(),
+        "enter" if is_mac => "↩".to_owned(),
+        "tab" if is_mac => "⇥".to_owned(),
+        "escape" if is_mac => "⎋".to_owned(),
+        "backspace" if is_mac => "⌫".to_owned(),
+        "delete" if is_mac => "⌦".to_owned(),
+        "escape" => "Esc".to_owned(),
+        "pageup" => "Page Up".to_owned(),
+        "pagedown" => "Page Down".to_owned(),
+        "space" => "Space".to_owned(),
+        key => {
+            let mut letters = key.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        }
+    };
+    if is_mac {
+        let signs = [("ctrl", "⌃"), ("alt", "⌥"), ("shift", "⇧"), ("cmd", "⌘")];
+        let mut text: String = signs
+            .iter()
+            .filter(|(name, _)| has(name))
+            .map(|(_, sign)| *sign)
+            .collect();
+        text.push_str(&key);
+        text
+    } else {
+        let names = [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Shift")];
+        let mut parts: Vec<&str> = names
+            .iter()
+            .filter(|(name, _)| has(name))
+            .map(|(_, title)| *title)
+            .collect();
+        parts.push(&key);
+        parts.join("+")
+    }
+}
+
+/// The first shortcut of a command, ready to show.
+pub fn keys_for(id: &str, cx: &App) -> Option<String> {
+    let keys = commands::find(id)?.keys(&cx.settings());
+    Some(readable_keys(keys.first()?).join(" "))
+}
+
+/// A shortcut as small key caps.
+pub fn key_caps(keys: &str, skin: &Skin) -> Div {
+    div()
+        .flex()
+        .gap(px(3.0))
+        .children(readable_keys(keys).into_iter().map(|stroke| {
+            div()
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_w(px(20.0))
+                .h(px(20.0))
+                .px(px(5.0))
+                .rounded(px(5.0))
+                .bg(skin.hover)
+                .text_color(skin.ink_soft)
+                .text_size(px(12.0))
+                .child(stroke)
+        }))
+}
+
+// ----- tooltips ------------------------------------------------------------------
+
+pub struct Tooltip {
+    text: SharedString,
+    keys: Option<String>,
+}
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let skin = cx.skin();
+        div().pt(px(4.0)).child(
+            div()
+                .flex()
+                .gap(px(8.0))
+                .px(px(9.0))
+                .py(px(5.0))
+                .rounded(px(7.0))
+                .bg(skin.ink)
+                .text_color(skin.sheet)
+                .text_size(px(12.0))
+                .child(self.text.clone())
+                .children(
+                    self.keys
+                        .clone()
+                        .map(|keys| div().opacity(0.7).child(keys)),
+                ),
+        )
+    }
+}
+
+pub fn tooltip(
+    text: impl Into<SharedString>,
+    keys: Option<String>,
+) -> impl Fn(&mut Window, &mut App) -> gpui::AnyView + 'static {
+    let text = text.into();
+    move |_, cx| {
+        let (text, keys) = (text.clone(), keys.clone());
+        cx.new(|_| Tooltip { text, keys }).into()
+    }
+}
+
+// ----- buttons --------------------------------------------------------------------
+
+/// What shows where the keyboard is, without moving anything.
+pub fn focus_ring(skin: &Skin) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color: skin.accent,
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(2.0),
+        inset: false,
+    }]
+}
+
+/// A square button with nothing but an icon. The label is what the tooltip and
+/// screen readers say.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+    size: f32,
+    is_on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let skin = cx.skin();
+    let label = label.into();
+    let ring = focus_ring(&skin);
+    let (hover, ink) = (skin.hover, skin.ink);
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px(7.0))
+        .text_color(if is_on { skin.ink } else { skin.ink_soft })
+        .hover(move |style| style.bg(hover).text_color(ink))
+        .active(|style| style.opacity(0.7))
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .tooltip(tooltip(label, None))
+        .child(icon.show())
+}
+
+/// The same for a command: its name, shortcut and effect come from the table.
+pub fn command_button(
+    id: &'static str,
+    icon: Icon,
+    size: f32,
+    is_on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let entry = commands::find(id).expect("the command exists");
+    let title = entry.title.trim_end_matches('…');
+    let what = entry.what.clone();
+    icon_button(id, icon, title, size, is_on, cx)
+        .tooltip(tooltip(title, keys_for(id, cx)))
+        .on_click(move |_, window, cx| window.dispatch_action(what.action(), cx))
+}
+
+/// A button with words on it.
+pub fn button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    is_primary: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let skin = cx.skin();
+    let label = label.into();
+    let ring = focus_ring(&skin);
+    let hover = if is_primary {
+        skin.accent.opacity(0.88)
+    } else {
+        skin.hover
+    };
+    div()
+        .id(id)
+        .role(Role::Button)
+        .aria_label(label.clone())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .h(px(34.0))
+        .px(px(13.0))
+        .rounded(px(9.0))
+        .border_1()
+        .text_size(px(13.0))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .whitespace_nowrap()
+        .map(|this| {
+            if is_primary {
+                this.bg(skin.accent)
+                    .border_color(skin.accent)
+                    .text_color(skin.on_accent)
+            } else {
+                this.bg(skin.field)
+                    .border_color(skin.line)
+                    .text_color(skin.ink)
+            }
+        })
+        .hover(move |style| style.bg(hover))
+        .active(|style| style.opacity(0.75))
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .child(label)
+}
+
+/// A switch. What it is for stands next to it; `label` is for screen readers.
+pub fn switch(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    is_on: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let skin = cx.skin();
+    let ring = focus_ring(&skin);
+    div()
+        .id(id)
+        .role(Role::Switch)
+        .aria_label(label)
+        .aria_toggled(is_on.into())
+        .tab_index(0)
+        .flex()
+        .flex_none()
+        .items_center()
+        .w(px(38.0))
+        .h(px(22.0))
+        .p(px(2.0))
+        .rounded(px(11.0))
+        .bg(if is_on {
+            skin.accent
+        } else {
+            skin.ink_faint.opacity(0.45)
+        })
+        .when(is_on, |this| this.justify_end())
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .child(div().size(px(18.0)).rounded(px(9.0)).bg(if is_on {
+            skin.on_accent
+        } else {
+            gpui::white()
+        }))
+}
+
+/// A choice between a few things, all of them visible.
+pub fn choices<T: Clone + PartialEq + 'static>(
+    id: &'static str,
+    label: &'static str,
+    options: &[(T, &'static str)],
+    chosen: &T,
+    cx: &App,
+    choose: impl Fn(&T, &mut Window, &mut App) + 'static,
+) -> Div {
+    let skin = cx.skin();
+    let choose = Rc::new(choose);
+    div()
+        .flex()
+        .flex_none()
+        .p(px(3.0))
+        .gap(px(2.0))
+        .rounded(px(9.0))
+        .bg(skin.hover)
+        .children(options.iter().enumerate().map(|(index, (value, title))| {
+            let is_on = value == chosen;
+            let (value, choose) = (value.clone(), choose.clone());
+            let ring = focus_ring(&skin);
+            div()
+                .id((id, index))
+                .role(Role::RadioButton)
+                .aria_label(format!("{label}: {title}"))
+                .aria_toggled(is_on.into())
+                .tab_index(0)
+                .flex()
+                .items_center()
+                .h(px(26.0))
+                .px(px(12.0))
+                .rounded(px(6.0))
+                .text_size(px(13.0))
+                .text_color(if is_on { skin.ink } else { skin.ink_soft })
+                .when(is_on, |this| {
+                    this.bg(skin.sheet).shadow(vec![BoxShadow {
+                        color: gpui::black().opacity(0.14),
+                        offset: point(px(0.0), px(1.0)),
+                        blur_radius: px(2.0),
+                        spread_radius: px(0.0),
+                        inset: false,
+                    }])
+                })
+                .focus_visible(move |style| style.shadow(ring.clone()))
+                .on_click(move |_, window, cx| choose(&value, window, cx))
+                .child(*title)
+        }))
+}
+
+/// The box around a text field, with something in front of it and after it.
+pub fn field_box(
+    view: &Entity<EditorView>,
+    label: impl Into<SharedString>,
+    before: Option<AnyElement>,
+    after: Option<AnyElement>,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    let skin = cx.skin();
+    let focus = gpui::Focusable::focus_handle(view, cx);
+    let has_focus = focus.is_focused(window) && window.is_window_active();
+    let text = view.read(cx).text(cx).to_string();
+    div()
+        .id(("field", view.entity_id()))
+        .role(Role::TextInput)
+        .aria_label(label)
+        .aria_value(text)
+        .flex()
+        .items_center()
+        .gap(px(9.0))
+        .h(px(34.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
+        .border_1()
+        .border_color(if has_focus { skin.accent } else { skin.line })
+        .bg(skin.field)
+        .when(has_focus, |this| {
+            this.shadow(vec![BoxShadow {
+                color: skin.accent,
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(1.0),
+                inset: false,
+            }])
+        })
+        .cursor_text()
+        .on_mouse_down(gpui::MouseButton::Left, {
+            let focus = focus.clone();
+            move |_, window, cx| window.focus(&focus, cx)
+        })
+        .children(before)
+        .child(div().flex_1().min_w_0().h(px(22.0)).child(view.clone()))
+        .children(after)
+}
+
+// ----- surfaces ---------------------------------------------------------------------
+
+/// Which corners are round, and how much.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rounding {
+    pub top_left: f32,
+    pub top_right: f32,
+    pub bottom_left: f32,
+    pub bottom_right: f32,
+}
+
+impl Rounding {
+    pub fn all(radius: f32) -> Self {
+        Self {
+            top_left: radius,
+            top_right: radius,
+            bottom_left: radius,
+            bottom_right: radius,
+        }
+    }
+}
+
+/// Makes corners round by painting what is outside of them over whatever the
+/// box contains. The toolkit clips to rectangles only, so without this a
+/// highlighted line or a scrollbar would stick out of a round corner. Has to be
+/// the last child of a box that is itself not rounded.
+pub fn corner_covers(rounding: Rounding, outside: Hsla) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let corners = [
+                (bounds.origin, rounding.top_left, 1.0, 1.0),
+                (bounds.top_right(), rounding.top_right, -1.0, 1.0),
+                (bounds.bottom_right(), rounding.bottom_right, -1.0, -1.0),
+                (bounds.bottom_left(), rounding.bottom_left, 1.0, -1.0),
+            ];
+            for (corner, radius, right, down) in corners {
+                if radius > 0.0 {
+                    paint_corner(corner, radius, right, down, outside, window);
+                }
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+    .size_full()
+}
+
+/// Fills the space between a corner and the quarter circle that rounds it.
+/// `right` and `down` say which way the inside is.
+pub fn paint_corner(
+    corner: gpui::Point<Pixels>,
+    radius: f32,
+    right: f32,
+    down: f32,
+    color: Hsla,
+    window: &mut Window,
+) {
+    // How far the handles of a curve are from its ends to look like a circle.
+    let handle = radius * (1.0 - 0.552_284_8);
+    let at = |x: f32, y: f32| corner + point(px(x * right), px(y * down));
+    let mut path = PathBuilder::fill();
+    path.move_to(at(0.0, 0.0));
+    path.line_to(at(radius, 0.0));
+    path.cubic_bezier_to(at(0.0, radius), at(handle, 0.0), at(0.0, handle));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// The shadow under things that float: menus, the palette, dialogs.
+pub fn floating(skin: &Skin) -> Vec<BoxShadow> {
+    vec![
+        BoxShadow {
+            color: skin.shadow,
+            offset: point(px(0.0), px(14.0)),
+            blur_radius: px(40.0),
+            spread_radius: px(-4.0),
+            inset: false,
+        },
+        BoxShadow {
+            color: if skin.is_dark {
+                gpui::white().opacity(0.14)
+            } else {
+                gpui::black().opacity(0.14)
+            },
+            offset: point(px(0.0), px(0.0)),
+            blur_radius: px(0.0),
+            spread_radius: px(1.0),
+            inset: false,
+        },
+    ]
+}
+
+/// A small dot, for unsaved changes.
+pub fn dot(color: Hsla, size: f32) -> Div {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded(px(size / 2.0))
+        .bg(color)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_read_well() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(readable_keys("cmd-shift-p"), ["⇧⌘P"]);
+            assert_eq!(readable_keys("cmd-k cmd-u"), ["⌘K", "⌘U"]);
+            assert_eq!(readable_keys("cmd--"), ["⌘-"]);
+        } else {
+            assert_eq!(readable_keys("ctrl-shift-p"), ["Ctrl+Shift+P"]);
+            assert_eq!(readable_keys("ctrl--"), ["Ctrl+-"]);
+            assert_eq!(readable_keys("f2"), ["F2"]);
+            assert_eq!(readable_keys("alt-left"), ["Alt+←"]);
+        }
+    }
+}

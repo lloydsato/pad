@@ -156,7 +156,7 @@ impl Default for Settings {
             font: "JetBrains Mono".into(),
             font_size: 13.5,
             line_height: 1.63,
-            ligatures: false,
+            ligatures: true,
             line_numbers: LineNumbers::On,
             page_margin: true,
             document_map: true,

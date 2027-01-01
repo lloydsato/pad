@@ -14,6 +14,8 @@ pub use lines::trailing_blanks;
 
 use std::{ops::Range, sync::Arc, time::Duration};
 
+use serde::{Deserialize, Serialize};
+
 use crate::{
     change::{ChangeSet, Edit, Transaction},
     chars::WordStop,
@@ -64,7 +66,8 @@ pub struct Clip {
     pub shape: ClipShape,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum ClipShape {
     #[default]
     Plain,

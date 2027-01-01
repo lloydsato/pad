@@ -1,0 +1,1291 @@
+//! Laying out and painting an [`EditorView`].
+
+use std::{ops::Range, rc::Rc};
+
+use gpui::{
+    App, Bounds, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
+    Entity, Focusable, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
+    InspectorElementId, LayoutId, Length, Pixels, Point, ShapedLine, SharedString,
+    StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
+    pattern_slash, point, px, relative, size,
+};
+use pad_core::{
+    Bias, Row, Text,
+    document::{Document, LineStatus},
+    editor::Scroll,
+    marks::Mark,
+    settings::LineNumbers,
+    syntax::{Style as TextStyle, Token},
+    theme::Margin,
+};
+
+use super::{EditorView, Kind, map, region};
+use crate::{
+    assets::Icon,
+    skin::{ActiveSkin, Skin},
+    state::AppState,
+};
+
+/// Space between the line numbers and the edge of the gutter.
+const NUMBER_GAP: f32 = 14.0;
+/// Space above the first line.
+const TOP: f32 = 8.0;
+/// Rows longer than this are measured out in characters, and only what can be
+/// seen is shaped.
+const LONG_ROW: usize = 6_000;
+
+/// A stretch of text that was shaped in one go.
+pub struct Part {
+    /// Document offsets.
+    pub range: Range<usize>,
+    /// Distance from the start of the line.
+    pub x: Pixels,
+    line: ShapedLine,
+}
+
+pub struct FrameRow {
+    pub row: Row,
+    pub y: Pixels,
+    pub parts: Vec<Part>,
+    /// Where the text ends.
+    pub end: Pixels,
+}
+
+impl FrameRow {
+    /// How far from the start of the line an offset is.
+    pub fn x_of(&self, offset: usize) -> Pixels {
+        let index = self
+            .parts
+            .partition_point(|part| part.range.start <= offset)
+            .saturating_sub(1);
+        match self.parts.get(index) {
+            Some(part) => {
+                let within = offset.clamp(part.range.start, part.range.end) - part.range.start;
+                part.x + part.line.x_for_index(within)
+            }
+            None => px(self.row.indent),
+        }
+    }
+
+    /// The offset nearest to a distance from the start of the line.
+    fn offset_at(&self, x: Pixels) -> usize {
+        let index = self
+            .parts
+            .partition_point(|part| part.x <= x)
+            .saturating_sub(1);
+        let Some(part) = self.parts.get(index) else {
+            return self.row.range.start;
+        };
+        let width = part.line.width();
+        if x <= part.x + width {
+            return part.range.start + part.line.closest_index_for_x(x - part.x);
+        }
+        // In the space a tab takes up.
+        match self.parts.get(index + 1) {
+            Some(next) if x - (part.x + width) > next.x - x => next.range.start,
+            _ => part.range.end,
+        }
+    }
+}
+
+/// What was last drawn, for finding out what is under the mouse.
+pub struct Frame {
+    pub bounds: Bounds<Pixels>,
+    /// Where text can be seen: right of the gutter and left of the map.
+    pub text_bounds: Bounds<Pixels>,
+    pub map_bounds: Option<Bounds<Pixels>>,
+    /// Where lines start, which is out of sight when scrolled sideways.
+    pub origin_x: Pixels,
+    pub line_height: Pixels,
+    pub gutter: Pixels,
+    pub rows: Vec<FrameRow>,
+    /// The position the frame was drawn at, in rows.
+    pub top: f64,
+    pub row_count: usize,
+    pub last_position: f64,
+    pub widest_scroll: f32,
+    top_padding: Pixels,
+    font_size: Pixels,
+}
+
+impl Frame {
+    /// The row at a height, whether it is on screen or not.
+    pub fn row_at(&self, y: Pixels) -> usize {
+        let rows =
+            f32::from(y - self.bounds.top() - self.top_padding) / f32::from(self.line_height);
+        let row = self.top + f64::from(rows);
+        (row.max(0.0) as usize).min(self.row_count - 1)
+    }
+
+    pub fn y_of(&self, row: f64) -> Pixels {
+        let rows = (row - self.top) as f32;
+        self.bounds.top() + self.top_padding + self.line_height * rows
+    }
+
+    pub fn offset_at(&self, point: Point<Pixels>) -> Option<usize> {
+        let index = self.row_at(point.y);
+        let row = self.rows.iter().find(|row| row.row.index == index)?;
+        Some(row.offset_at(point.x - self.origin_x))
+    }
+
+    pub fn row_of(&self, offset: usize) -> Option<&FrameRow> {
+        let after = self
+            .rows
+            .partition_point(|row| row.row.filler || row.row.range.start <= offset);
+        self.rows[..after]
+            .iter()
+            .rev()
+            .find(|row| !row.row.filler)
+            .filter(|row| offset <= row.row.range.end || row.row.is_last)
+    }
+
+    /// Where the caret is for an offset that is on screen.
+    pub fn place_of(&self, offset: usize) -> Option<Bounds<Pixels>> {
+        let row = self.row_of(offset)?;
+        Some(Bounds::new(
+            point(self.origin_x + row.x_of(offset), row.y),
+            size(px(2.0), self.line_height),
+        ))
+    }
+
+    /// The offsets that are on screen, roughly.
+    fn range(&self) -> Range<usize> {
+        let mut rows = self.rows.iter().filter(|row| !row.row.filler);
+        let Some(first) = rows.next() else {
+            return 0..0;
+        };
+        let last = rows.next_back().unwrap_or(first);
+        first.row.range.start..last.row.range.end + 1
+    }
+}
+
+pub struct EditorElement {
+    view: Entity<EditorView>,
+}
+
+impl EditorElement {
+    pub fn new(view: Entity<EditorView>) -> Self {
+        Self { view }
+    }
+}
+
+pub struct Prepared {
+    frame: Rc<Frame>,
+    hitbox: Hitbox,
+    text_hitbox: Hitbox,
+}
+
+impl Element for EditorElement {
+    type RequestLayoutState = ();
+    type PrepaintState = Prepared;
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut style = Style::default();
+        style.size.width = relative(1.0).into();
+        style.size.height = if self.view.read(cx).is_field() {
+            Length::from(px(22.0))
+        } else {
+            relative(1.0).into()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Prepared {
+        let frame = self
+            .view
+            .update(cx, |view, cx| view.layout(bounds, window, cx));
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
+        let text_hitbox = window.insert_hitbox(frame.text_bounds, HitboxBehavior::Normal);
+        Prepared {
+            frame,
+            hitbox,
+            text_hitbox,
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (): &mut (),
+        prepared: &mut Prepared,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let focus = self.view.focus_handle(cx);
+        window.handle_input(
+            &focus,
+            ElementInputHandler::new(bounds, self.view.clone()),
+            cx,
+        );
+        window.set_cursor_style(CursorStyle::IBeam, &prepared.text_hitbox);
+        let frame = prepared.frame.clone();
+        window.with_content_mask(Some(ContentMask { bounds }), |window| {
+            self.view.update(cx, |view, cx| {
+                view.paint(&frame, window, cx);
+            });
+        });
+        super::mouse::listen(&self.view, &prepared.hitbox, &prepared.text_hitbox, window);
+    }
+}
+
+impl EditorView {
+    fn layout(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Rc<Frame> {
+        let settings = cx.settings();
+        let skin = cx.skin();
+        let is_field = self.is_field();
+        let (measure, is_new) = self.measure(window, cx);
+        let cell = self.cell();
+        let line_height = measure.line_height;
+        let buffer = self.buffer.clone();
+        let line_count = buffer.read(cx).document.text().line_count();
+
+        let gutter = if is_field {
+            px(0.0)
+        } else if self.show_line_numbers(cx) {
+            let digits = line_count.to_string().len().max(3) as f32;
+            px((24.0 + digits * number_scale() * cell + NUMBER_GAP)
+                .ceil()
+                .max(64.0))
+        } else {
+            px(40.0)
+        };
+        let text_left = match (&self.kind, skin.margin_style) {
+            (Kind::Field { .. }, _) => px(0.0),
+            (_, Margin::Double) => px(22.0),
+            _ => px(18.0),
+        };
+        let has_map =
+            self.kind == Kind::Page && settings.document_map && bounds.size.width > px(560.0);
+        let map_width = if has_map { px(map::WIDTH) } else { px(0.0) };
+        let text_bounds = Bounds::from_corners(
+            point(bounds.left() + gutter, bounds.top()),
+            point(bounds.right() - map_width, bounds.bottom()),
+        );
+        let right_gap = if is_field { px(2.0) } else { px(14.0) };
+        let text_width = (text_bounds.size.width - text_left - right_gap).max(px(20.0));
+        self.rewrap(text_width, is_new, cx);
+
+        let top_padding = if is_field {
+            ((bounds.size.height - line_height) / 2.0).max(px(0.0))
+        } else {
+            px(TOP)
+        };
+        let document = &buffer.read(cx).document;
+        let text = document.text().clone();
+        let display = self.editor.display();
+        let row_count = display.row_count();
+        let rows_high =
+            f64::from(f32::from(bounds.size.height - top_padding) / f32::from(line_height));
+        let last_position = if is_field {
+            0.0
+        } else if settings.scroll_past_end && self.kind == Kind::Page {
+            (row_count as f64 - 2.0_f64.min(rows_high)).max(0.0)
+        } else {
+            (row_count as f64 - rows_high + 0.6).max(0.0)
+        };
+        self.follow_caret(&text, rows_high, text_width, cell);
+        self.position.row = self.position.row.clamp(0.0, last_position);
+        // Whole device pixels, so that text does not shimmer while scrolling.
+        let scale = f64::from(window.scale_factor());
+        let height = f64::from(f32::from(line_height));
+        let top = (self.position.row * height * scale).round() / (height * scale);
+
+        let first = (top - f64::from(f32::from(top_padding)) / height).max(0.0) as usize;
+        let last = ((top + rows_high).ceil() as usize + 1).min(row_count);
+        let rows = self.editor.display().rows(&text, first..last);
+        if let Some(last) = rows.last() {
+            buffer.update(cx, |buffer, _| {
+                let (highlighter, text) = buffer.document.syntax();
+                highlighter.advance(text, last.line, 400_000);
+            });
+        }
+
+        let scroll_x = self.position.x;
+        let mut laid_out = Vec::with_capacity(rows.len());
+        let mut widest = self.longest_width(&text, cx);
+        for row in rows {
+            let y = bounds.top() + top_padding + line_height * ((row.index as f64 - top) as f32);
+            let parts = if row.filler {
+                Vec::new()
+            } else {
+                let seen = scroll_x - 200.0..scroll_x + f32::from(text_width) + 200.0;
+                buffer.update(cx, |buffer, _| {
+                    self.shape(&mut buffer.document, &row, seen, &skin, window)
+                })
+            };
+            let end = parts
+                .last()
+                .map_or(px(row.indent), |part| part.x + part.line.width());
+            widest = widest.max(f32::from(end));
+            laid_out.push(FrameRow { row, y, parts, end });
+        }
+        let widest_scroll = if self.editor.display().is_wrapped() {
+            0.0
+        } else {
+            let room = if is_field { 2.0 } else { cell * 6.0 };
+            (widest + room - f32::from(text_width)).max(0.0)
+        };
+        self.position.x = self.position.x.clamp(0.0, widest_scroll);
+
+        let map_bounds = has_map.then(|| {
+            Bounds::from_corners(
+                point(text_bounds.right(), bounds.top()),
+                bounds.bottom_right(),
+            )
+        });
+        let frame = Rc::new(Frame {
+            bounds,
+            text_bounds,
+            map_bounds,
+            origin_x: text_bounds.left() + text_left
+                - px((self.position.x * scale as f32).round() / scale as f32),
+            line_height,
+            gutter,
+            rows: laid_out,
+            top,
+            row_count,
+            last_position,
+            widest_scroll,
+            top_padding,
+            font_size: measure.size,
+        });
+        self.frame = Some(frame.clone());
+        frame
+    }
+
+    /// Scrolls as far as the last command asked for.
+    fn follow_caret(&mut self, text: &Text, rows_high: f64, text_width: Pixels, cell: f32) {
+        let follow = std::mem::take(&mut self.follow);
+        if follow == Scroll::None {
+            return;
+        }
+        let head = self.selections().primary().head;
+        let display = self.editor.display();
+        if !self.is_field() {
+            let row = display.row_of(text, head) as f64;
+            let margin = (rows_high / 4.0).floor().min(3.0);
+            let (first, last) = (self.position.row, self.position.row + rows_high - 1.0);
+            if follow == Scroll::Jump && (row < first || row > last) {
+                self.position.row = row - (rows_high * 0.4).floor();
+            } else if row < first + margin {
+                self.position.row = row - margin;
+            } else if row > last - margin {
+                self.position.row = row - rows_high + 1.0 + margin;
+            }
+        }
+        if !display.is_wrapped() {
+            let x = display.x_of(text, head);
+            let width = f32::from(text_width);
+            let margin = if self.is_field() { 0.0 } else { cell * 4.0 };
+            if x < self.position.x + margin {
+                self.position.x = (x - margin).max(0.0);
+            } else if x > self.position.x + width - margin {
+                self.position.x = x - width + margin;
+            }
+        }
+    }
+
+    /// Shapes the text of a row, in parts between tabs.
+    fn shape(
+        &self,
+        document: &mut Document,
+        row: &Row,
+        seen: Range<f32>,
+        skin: &Skin,
+        window: &Window,
+    ) -> Vec<Part> {
+        let Some(measure) = &self.measure else {
+            return Vec::new();
+        };
+        let marks: Vec<Mark> = document
+            .marks()
+            .in_range(row.range.clone())
+            .cloned()
+            .collect();
+        let (highlighter, text) = document.syntax();
+        let line_start = text.line_start(row.line);
+        let tokens = if self.is_field() {
+            [].into()
+        } else {
+            highlighter.tokens(text, row.line)
+        };
+        let shape = |range: Range<usize>, content: &str, x: f32| -> Part {
+            let runs = runs(&range, line_start, &tokens, &marks, &measure.font, skin);
+            let line = window.text_system().shape_line(
+                SharedString::from(content.to_owned()),
+                measure.size,
+                &runs,
+                None,
+            );
+            Part {
+                range,
+                x: px(x),
+                line,
+            }
+        };
+
+        let display = self.editor.display();
+        let mut parts = Vec::new();
+        let mut x = row.indent;
+        if row.range.len() > LONG_ROW {
+            return self.shape_long(text, row, seen, &shape);
+        }
+        let content = text.slice(row.range.clone());
+        for piece in display.pieces(&content) {
+            let range = row.range.start + piece.range.start..row.range.start + piece.range.end;
+            let part = shape(range, &content[piece.range.clone()], x);
+            x += f32::from(part.line.width());
+            parts.push(part);
+            if let Some(stop) = piece.stop {
+                x = display.after_stop(stop, x);
+            }
+        }
+        parts
+    }
+
+    /// The same for a row that is so long that shaping all of it would take
+    /// noticeable time. Cut into stretches, of which only those in view are
+    /// shaped.
+    fn shape_long(
+        &self,
+        text: &Text,
+        row: &Row,
+        seen: Range<f32>,
+        shape: &dyn Fn(Range<usize>, &str, f32) -> Part,
+    ) -> Vec<Part> {
+        let display = self.editor.display();
+        let mut parts = Vec::new();
+        let mut x = row.indent;
+        let mut at = row.range.start;
+        while at < row.range.end {
+            let end = text
+                .clip((at + 512).min(row.range.end), Bias::Left)
+                .max(at + 1);
+            let end = text.clip(end, Bias::Right);
+            let content = text.slice(at..end);
+            let next = display.advance(x, &content);
+            if next >= seen.start && x <= seen.end {
+                for piece in display.pieces(&content) {
+                    let range = at + piece.range.start..at + piece.range.end;
+                    let part = shape(range, &content[piece.range.clone()], x);
+                    x += f32::from(part.line.width());
+                    parts.push(part);
+                    if let Some(stop) = piece.stop {
+                        x = display.after_stop(stop, x);
+                    }
+                }
+            } else if x > seen.end {
+                // One empty part at the very end, so that the caret can be put
+                // there.
+                let width = display.x_of(text, row.range.end);
+                parts.push(shape(row.range.end..row.range.end, "", width));
+                break;
+            }
+            x = next;
+            at = end;
+        }
+        parts
+    }
+
+    // ----- painting -------------------------------------------------------------------
+
+    fn paint(&mut self, frame: &Rc<Frame>, window: &mut Window, cx: &mut Context<Self>) {
+        let skin = cx.skin();
+        if let Kind::Field { placeholder, .. } = &self.kind {
+            let placeholder = placeholder.clone();
+            self.paint_field(frame, placeholder, &skin, window, cx);
+            return;
+        }
+        self.paint_page(frame, &skin, window, cx);
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: frame.text_bounds,
+            }),
+            |window| {
+                self.paint_backgrounds(frame, &skin, window, cx);
+                self.paint_text(frame, &skin, window, cx);
+                self.paint_carets(frame, &skin, window, cx);
+            },
+        );
+        self.paint_gutter(frame, &skin, window, cx);
+        if let Some(bounds) = frame.map_bounds {
+            self.paint_map(bounds, frame, &skin, window, cx);
+        }
+        self.paint_scrollbars(frame, &skin, window);
+    }
+
+    fn paint_field(
+        &mut self,
+        frame: &Frame,
+        placeholder: SharedString,
+        skin: &Skin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.with_content_mask(
+            Some(ContentMask {
+                bounds: frame.bounds.dilate(px(1.0)),
+            }),
+            |window| {
+                let is_empty = self.buffer.read(cx).document.text().is_empty();
+                if is_empty && self.composing.is_none() {
+                    let style = window.text_style();
+                    let run = TextRun {
+                        len: placeholder.len(),
+                        font: style.font(),
+                        color: skin.ink_faint,
+                        background_color: None,
+                        underline: None,
+                        strikethrough: None,
+                    };
+                    let line =
+                        window
+                            .text_system()
+                            .shape_line(placeholder, frame.font_size, &[run], None);
+                    let origin = point(frame.bounds.left(), frame.y_of(0.0));
+                    let _ =
+                        line.paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
+                }
+                self.paint_backgrounds(frame, skin, window, cx);
+                self.paint_text(frame, skin, window, cx);
+                self.paint_carets(frame, skin, window, cx);
+            },
+        );
+    }
+
+    /// What is behind everything: the line with the caret, ruled lines.
+    fn paint_page(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) {
+        let width = frame.text_bounds.right() - frame.bounds.left();
+        let across = |y: Pixels, height: Pixels| {
+            Bounds::new(point(frame.bounds.left(), y), size(width, height))
+        };
+        let pixel = px(1.0 / window.scale_factor()).max(px(0.5));
+        if cx.settings().highlight_current_line {
+            let buffer = self.buffer.read(cx);
+            let text = buffer.document.text();
+            let mut lines: Vec<usize> = self
+                .all_carets()
+                .filter(|selection| selection.is_empty())
+                .map(|selection| text.line_of(selection.head))
+                .collect();
+            lines.dedup();
+            for row in &frame.rows {
+                if !row.row.filler && lines.binary_search(&row.row.line).is_ok() {
+                    window.paint_quad(fill(across(row.y, frame.line_height), skin.current_line));
+                }
+            }
+        }
+        for row in frame.rows.iter().filter(|row| row.row.filler) {
+            window.paint_quad(fill(
+                across(row.y, frame.line_height),
+                pattern_slash(skin.line, 1.0, 6.0),
+            ));
+        }
+        if skin.is_ruled {
+            // Like real paper, the lines go on below the text.
+            let mut y = frame.y_of(frame.top.floor() - 1.0) + frame.line_height;
+            while y < frame.bounds.bottom() {
+                window.paint_quad(fill(across(y - pixel, pixel), skin.rule));
+                y += frame.line_height;
+            }
+        }
+    }
+
+    fn paint_backgrounds(
+        &self,
+        frame: &Frame,
+        skin: &Skin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let on_screen = frame.range();
+        let cell = px(self.cell());
+        let buffer = self.buffer.read(cx);
+        let document = &buffer.document;
+        let text = document.text();
+
+        if !self.is_field() {
+            self.paint_guides(frame, text, skin, window, cx);
+        }
+        for mark in document.marks().in_range(on_screen.clone()) {
+            let pen = skin.pens[usize::from(mark.pen)];
+            paint_range(frame, &mark.range, window, |bounds| fill(bounds, pen));
+        }
+        for range in overlapping(&self.same_words, &on_screen) {
+            let color = skin.ink_faint.opacity(0.2);
+            paint_range(frame, range, window, |bounds| fill(bounds, color));
+        }
+        let found = skin.pens[0].opacity(if skin.is_dark { 0.5 } else { 0.62 });
+        for range in overlapping(&self.matches, &on_screen) {
+            paint_range(frame, range, window, |bounds| fill(bounds, found));
+        }
+
+        let is_active = self.focus.is_focused(window) && window.is_window_active();
+        let color = if is_active {
+            skin.selection
+        } else {
+            skin.sheet.blend(skin.selection.opacity(0.55))
+        };
+        for selection in self.all_carets() {
+            let range = selection.range();
+            if range.is_empty() || range.end < on_screen.start || range.start > on_screen.end {
+                continue;
+            }
+            let areas = areas(frame, &range, cell * 0.6);
+            if let [area] = areas.as_slice() {
+                window.paint_quad(fill(*area, color).corner_radii(px(3.0)));
+                continue;
+            }
+            for shape in region::outline(&areas, px(4.0)) {
+                window.paint_path(shape, color);
+            }
+        }
+        for &offset in self.brackets.iter().flatten() {
+            if let Some(row) = frame.row_of(offset) {
+                let left = frame.origin_x + row.x_of(offset);
+                let right = frame.origin_x + row.x_of(text.next_grapheme(offset));
+                let bounds = Bounds::from_corners(
+                    point(left - px(0.5), row.y + px(1.0)),
+                    point(right + px(0.5), row.y + frame.line_height - px(1.0)),
+                );
+                let border = skin.ink_faint.opacity(0.75);
+                window.paint_quad(
+                    outline(bounds, border, Default::default())
+                        .corner_radii(px(3.0))
+                        .background(skin.ink_faint.opacity(0.12)),
+                );
+            }
+        }
+    }
+
+    /// Thin lines that show how deep a line is indented, and the rulers.
+    fn paint_guides(&self, frame: &Frame, text: &Text, skin: &Skin, window: &mut Window, cx: &App) {
+        let settings = cx.settings();
+        let cell = self.cell();
+        let vertical = |x: f32, from: Pixels, to: Pixels| {
+            let x = (frame.origin_x + px(x)).round();
+            Bounds::from_corners(point(x, from), point(x + px(1.0), to))
+        };
+        for &column in &settings.rulers {
+            let bounds = vertical(
+                column as f32 * cell,
+                frame.bounds.top(),
+                frame.bounds.bottom(),
+            );
+            window.paint_quad(fill(bounds, skin.line.opacity(0.8)));
+        }
+        let display = self.editor.display();
+        if !settings.indent_guides || display.columns().is_some() {
+            return;
+        }
+        let step = display.tab_size();
+        // Empty lines continue the guides of what is around them.
+        let depth = |line: usize| -> Option<usize> {
+            let content = text
+                .slice(text.line_start(line)..text.line_end(line).min(text.line_start(line) + 400));
+            let blank = content.len() - content.trim_start_matches([' ', '\t']).len();
+            if blank == content.len() {
+                return None;
+            }
+            let mut column = 0;
+            for byte in content.bytes().take(blank) {
+                column = if byte == b'\t' {
+                    (column / step + 1) * step
+                } else {
+                    column + 1
+                };
+            }
+            Some(column)
+        };
+        let depths: Vec<Option<usize>> = frame
+            .rows
+            .iter()
+            .map(|row| {
+                if row.row.filler {
+                    Some(0)
+                } else {
+                    depth(row.row.line)
+                }
+            })
+            .collect();
+        for (index, row) in frame.rows.iter().enumerate() {
+            let columns = depths[index].unwrap_or_else(|| {
+                let above = depths[..index].iter().rev().flatten().next();
+                let below = depths[index..].iter().flatten().next();
+                above.copied().unwrap_or(0).min(below.copied().unwrap_or(0))
+            });
+            let mut column = step;
+            while column < columns {
+                let bounds = vertical(column as f32 * cell, row.y, row.y + frame.line_height);
+                window.paint_quad(fill(bounds, skin.line));
+                column += step;
+            }
+        }
+    }
+
+    fn paint_text(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) {
+        for row in &frame.rows {
+            for part in &row.parts {
+                let origin = point(frame.origin_x + part.x, row.y);
+                let _ =
+                    part.line
+                        .paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
+            }
+            if row.row.folded > 0 && row.row.is_last {
+                self.paint_fold(frame, row, skin, window, cx);
+            }
+        }
+        self.paint_invisibles(frame, skin, window, cx);
+        // What an input method is still composing is underlined.
+        for range in self.composing.iter().flatten() {
+            for area in areas(frame, range, px(0.0)) {
+                let line = Bounds::new(
+                    point(area.left(), area.bottom() - px(3.0)),
+                    size(area.size.width, px(1.5)),
+                );
+                window.paint_quad(fill(line, skin.accent));
+            }
+        }
+    }
+
+    /// Where the sign for folded lines is.
+    pub(super) fn fold_sign(frame: &Frame, row: &FrameRow) -> Bounds<Pixels> {
+        let left = frame.origin_x + row.end + px(8.0);
+        let height = (frame.line_height - px(6.0)).round();
+        Bounds::new(
+            point(left, row.y + ((frame.line_height - height) / 2.0).round()),
+            size(px(26.0), height),
+        )
+    }
+
+    fn paint_fold(
+        &self,
+        frame: &Frame,
+        row: &FrameRow,
+        skin: &Skin,
+        window: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        let bounds = Self::fold_sign(frame, row);
+        window.paint_quad(
+            fill(bounds, skin.hover)
+                .corner_radii(bounds.size.height / 2.0)
+                .border_widths(px(1.0))
+                .border_color(skin.line),
+        );
+        for index in -1..=1 {
+            let center = bounds.center() + point(px(index as f32 * 5.0), px(0.0));
+            let dot = Bounds::centered_at(center, size(px(3.0), px(3.0)));
+            window.paint_quad(fill(dot, skin.ink_soft).corner_radii(px(1.5)));
+        }
+    }
+
+    fn paint_invisibles(
+        &self,
+        frame: &Frame,
+        skin: &Skin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use pad_core::settings::Invisibles;
+        let mode = cx.settings().invisibles;
+        if self.is_field()
+            || mode == Invisibles::Never
+            || (mode == Invisibles::Selected && !self.selections().has_ranges())
+        {
+            return;
+        }
+        let color = skin.ink_faint.opacity(0.8);
+        let buffer = self.buffer.clone();
+        let text = buffer.read(cx).document.text().clone();
+        for row in frame.rows.iter().filter(|row| !row.row.filler) {
+            let middle = row.y + frame.line_height / 2.0;
+            for (index, part) in row.parts.iter().enumerate() {
+                let content = text.slice(part.range.clone());
+                for at in memchr::memchr_iter(b' ', content.as_bytes()) {
+                    let offset = part.range.start + at;
+                    if self.shows_invisible(offset, cx) {
+                        let left = frame.origin_x + row.x_of(offset);
+                        let right = frame.origin_x + row.x_of(offset + 1);
+                        let center = point((left + right) / 2.0, middle);
+                        let dot = Bounds::centered_at(center, size(px(2.0), px(2.0)));
+                        window.paint_quad(fill(dot, color).corner_radii(px(1.0)));
+                    }
+                }
+                let Some(next) = row.parts.get(index + 1) else {
+                    continue;
+                };
+                if next.range.start == part.range.end + 1
+                    && self.shows_invisible(part.range.end, cx)
+                {
+                    let left = frame.origin_x + part.x + part.line.width() + px(2.0);
+                    let right = (frame.origin_x + next.x - px(2.0)).max(left + px(3.0));
+                    paint_arrow(left, right, middle, color, window);
+                }
+            }
+            if row.row.is_last
+                && row.row.folded == 0
+                && row.row.line < text.last_line()
+                && self.shows_invisible(row.row.range.end, cx)
+            {
+                let sign = match text.line_ending_str(row.row.line) {
+                    "\r\n" => "↵",
+                    "\r" => "←",
+                    _ => "¬",
+                };
+                let line = self.shape_sign(sign, frame.font_size * 0.9, color, window);
+                let origin = point(frame.origin_x + row.end + px(2.0), row.y);
+                let _ = line.paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
+            }
+        }
+    }
+
+    fn shape_sign(&self, sign: &str, size: Pixels, color: Hsla, window: &Window) -> ShapedLine {
+        let font = self.measure.as_ref().map_or_else(
+            || window.text_style().font(),
+            |measure| measure.font.clone(),
+        );
+        let run = TextRun {
+            len: sign.len(),
+            font,
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window
+            .text_system()
+            .shape_line(SharedString::from(sign.to_owned()), size, &[run], None)
+    }
+
+    fn paint_carets(&self, frame: &Frame, skin: &Skin, window: &mut Window, _: &mut Context<Self>) {
+        let caret = |place: Bounds<Pixels>| {
+            let x = place.left().round();
+            Bounds::new(
+                point(x - px(1.0), place.top() + px(1.0)),
+                size(px(2.0), frame.line_height - px(2.0)),
+            )
+        };
+        if let Some(place) = self.drop_target().and_then(|at| frame.place_of(at)) {
+            window.paint_quad(fill(caret(place), skin.accent.opacity(0.6)));
+        }
+        if !self.caret_shown || !self.focus.is_focused(window) || !window.is_window_active() {
+            return;
+        }
+        let on_screen = frame.range();
+        for selection in self.all_carets() {
+            if selection.head < on_screen.start || selection.head > on_screen.end {
+                continue;
+            }
+            if let Some(place) = frame.place_of(selection.head) {
+                window.paint_quad(fill(caret(place), skin.accent).corner_radii(px(1.0)));
+            }
+        }
+    }
+
+    fn paint_gutter(
+        &self,
+        frame: &Frame,
+        skin: &Skin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let settings = cx.settings();
+        let edge = frame.bounds.left() + frame.gutter;
+        let buffer = self.buffer.clone();
+        let current = {
+            let text = buffer.read(cx).document.text();
+            text.line_of(self.selections().primary().head)
+        };
+        let show_numbers = self.show_line_numbers(cx);
+        let shows_folds = self.hovered_line.is_some();
+        let mut previous = None;
+        for row in frame.rows.iter().filter(|row| !row.row.filler) {
+            let line = row.row.line;
+            // A gap in the numbers says that a filter left lines out.
+            if self.is_filtered()
+                && previous.is_some_and(|previous| previous + 1 < line)
+                && row.row.is_first
+            {
+                let gap = Bounds::new(
+                    point(frame.bounds.left() + px(20.0), row.y),
+                    size(frame.gutter - px(20.0) - px(NUMBER_GAP), px(1.0)),
+                );
+                window.paint_quad(fill(gap, skin.ink_faint.opacity(0.35)));
+            }
+            previous = Some(line);
+
+            if row.row.is_first && show_numbers {
+                let number = match settings.line_numbers {
+                    LineNumbers::Relative if line != current => line.abs_diff(current),
+                    _ => line + 1,
+                };
+                self.paint_number(frame, row, number, line == current, skin, window, cx);
+            }
+            if row.row.is_first && buffer.read(cx).document.is_bookmarked(line) {
+                paint_bookmark(
+                    point(
+                        frame.bounds.left() + px(9.0),
+                        row.y + ((frame.line_height - px(14.0)) / 2.0).round(),
+                    ),
+                    skin.accent,
+                    window,
+                );
+            }
+            if row.row.is_first && (shows_folds || row.row.folded > 0) {
+                let is_foldable = row.row.folded > 0
+                    || buffer.update(cx, |buffer, _| {
+                        let (highlighter, text) = buffer.document.syntax();
+                        highlighter.is_foldable(text, line)
+                    });
+                if is_foldable {
+                    let icon = if row.row.folded > 0 {
+                        Icon::ChevronRight
+                    } else {
+                        Icon::ChevronDown
+                    };
+                    let center = point(edge + px(9.5), row.y + frame.line_height / 2.0);
+                    let color = if self.hovered_line == Some(line) {
+                        skin.ink
+                    } else {
+                        skin.ink_faint
+                    };
+                    icon.paint(
+                        Bounds::centered_at(center, size(px(12.0), px(12.0))),
+                        color,
+                        window,
+                        cx,
+                    );
+                }
+            }
+        }
+
+        if settings.page_margin {
+            let line = |x: Pixels| {
+                Bounds::from_corners(
+                    point(x, frame.bounds.top()),
+                    point(x + px(1.0), frame.bounds.bottom()),
+                )
+            };
+            if skin.margin_style != Margin::None {
+                window.paint_quad(fill(line(edge - px(1.0)), skin.margin));
+            }
+            if skin.margin_style == Margin::Double {
+                window.paint_quad(fill(line(edge + px(3.0)), skin.margin));
+            }
+        }
+        // Over the margin, so that the bars are not cut in half by it.
+        let document = &buffer.read(cx).document;
+        for row in frame.rows.iter().filter(|row| !row.row.filler) {
+            let color = match document.line_status(row.row.line) {
+                Some(LineStatus::Unsaved) => skin.unsaved,
+                Some(LineStatus::Saved) => skin.saved,
+                None => continue,
+            };
+            let bar = Bounds::new(
+                point(edge - px(3.0), row.y),
+                size(px(3.0), frame.line_height),
+            );
+            window.paint_quad(fill(bar, color));
+        }
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "private, called once")]
+    fn paint_number(
+        &self,
+        frame: &Frame,
+        row: &FrameRow,
+        number: usize,
+        is_current: bool,
+        skin: &Skin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(measure) = &self.measure else {
+            return;
+        };
+        let mut font = measure.font.clone();
+        if is_current {
+            font.weight = FontWeight::BOLD;
+        }
+        let label = number.to_string();
+        let run = TextRun {
+            len: label.len(),
+            font,
+            color: if is_current { skin.ink } else { skin.ink_faint },
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let size = measure.size * number_scale();
+        let line = window
+            .text_system()
+            .shape_line(label.into(), size, &[run], None);
+        let x = frame.bounds.left() + frame.gutter - px(NUMBER_GAP) - line.width();
+        let _ = line.paint(
+            point(x, row.y),
+            frame.line_height,
+            TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
+
+    // ----- scrollbars --------------------------------------------------------------------
+
+    /// The vertical thumb, unless the map does its job.
+    pub(super) fn vertical_thumb(frame: &Frame) -> Option<Bounds<Pixels>> {
+        if frame.map_bounds.is_some() || frame.last_position <= 0.0 {
+            return None;
+        }
+        let track = f32::from(frame.bounds.size.height) - 8.0;
+        let rows = f64::from(f32::from(frame.bounds.size.height) / f32::from(frame.line_height));
+        let share = (rows / (frame.last_position + rows)) as f32;
+        let length = (track * share).max(32.0).min(track);
+        let offset = (frame.top / frame.last_position) as f32 * (track - length);
+        Some(Bounds::new(
+            point(
+                frame.bounds.right() - px(11.0),
+                frame.bounds.top() + px(4.0 + offset),
+            ),
+            size(px(7.0), px(length)),
+        ))
+    }
+
+    pub(super) fn horizontal_thumb(&self, frame: &Frame) -> Option<Bounds<Pixels>> {
+        if self.is_field() || frame.widest_scroll <= 0.0 {
+            return None;
+        }
+        let width = f32::from(frame.text_bounds.size.width);
+        let track = width - 20.0;
+        let share = width / (width + frame.widest_scroll);
+        let length = (track * share).max(32.0).min(track);
+        let offset = self.position.x / frame.widest_scroll * (track - length);
+        Some(Bounds::new(
+            point(
+                frame.text_bounds.left() + px(4.0 + offset),
+                frame.bounds.bottom() - px(11.0),
+            ),
+            size(px(length), px(7.0)),
+        ))
+    }
+
+    fn paint_scrollbars(&self, frame: &Frame, skin: &Skin, window: &mut Window) {
+        let mouse = window.mouse_position();
+        for thumb in [Self::vertical_thumb(frame), self.horizontal_thumb(frame)]
+            .into_iter()
+            .flatten()
+        {
+            let is_near = thumb.dilate(px(5.0)).contains(&mouse);
+            let color = skin.ink_faint.opacity(if is_near { 0.7 } else { 0.38 });
+            window.paint_quad(fill(thumb, color).corner_radii(px(3.5)));
+        }
+    }
+}
+
+pub(super) fn number_scale() -> f32 {
+    12.5 / 13.5
+}
+
+/// The parts of sorted ranges that touch what is on screen.
+fn overlapping<'a>(
+    ranges: &'a [Range<usize>],
+    on_screen: &Range<usize>,
+) -> impl Iterator<Item = &'a Range<usize>> + use<'a> {
+    let first = ranges.partition_point(|range| range.end <= on_screen.start);
+    let end = on_screen.end;
+    ranges[first..]
+        .iter()
+        .take_while(move |range| range.start < end)
+}
+
+/// The rectangles that a range covers, row by row. Line endings that are part
+/// of it show as some extra width.
+fn areas(frame: &Frame, range: &Range<usize>, ending: Pixels) -> Vec<Bounds<Pixels>> {
+    let mut areas = Vec::new();
+    for row in frame.rows.iter().filter(|row| !row.row.filler) {
+        let own = &row.row.range;
+        if range.end < own.start || range.start > own.end {
+            continue;
+        }
+        let goes_on = range.end > own.end;
+        if range.start == own.end && !(goes_on && row.row.is_last) && range.start != own.start {
+            continue;
+        }
+        if range.end == own.start && range.start < own.start {
+            continue;
+        }
+        let left = if range.start <= own.start && !row.row.is_first {
+            px(row.row.indent)
+        } else {
+            row.x_of(range.start.max(own.start))
+        };
+        let mut right = row.x_of(range.end.min(own.end));
+        if goes_on && row.row.is_last {
+            right += ending;
+        }
+        if right > left {
+            areas.push(Bounds::from_corners(
+                point(frame.origin_x + left, row.y),
+                point(frame.origin_x + right, row.y + frame.line_height),
+            ));
+        }
+    }
+    areas
+}
+
+/// Paints behind a range, a little lower than the line so that ranges above
+/// each other stay apart.
+fn paint_range(
+    frame: &Frame,
+    range: &Range<usize>,
+    window: &mut Window,
+    quad: impl Fn(Bounds<Pixels>) -> gpui::PaintQuad,
+) {
+    for area in areas(frame, range, px(0.0)) {
+        let bounds = Bounds::from_corners(
+            point(area.left(), area.top() + px(1.0)),
+            point(area.right(), area.bottom() - px(1.0)),
+        );
+        window.paint_quad(quad(bounds).corner_radii(px(3.0)));
+    }
+}
+
+fn paint_arrow(left: Pixels, right: Pixels, y: Pixels, color: Hsla, window: &mut Window) {
+    let mut path = gpui::PathBuilder::stroke(px(1.0));
+    path.move_to(point(left, y));
+    path.line_to(point(right, y));
+    path.move_to(point(right - px(3.0), y - px(2.5)));
+    path.line_to(point(right, y));
+    path.line_to(point(right - px(3.0), y + px(2.5)));
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// A ribbon, 10 points wide and 14 high.
+fn paint_bookmark(origin: Point<Pixels>, color: Hsla, window: &mut Window) {
+    let at = |x: f32, y: f32| origin + point(px(x), px(y));
+    let mut path = gpui::PathBuilder::fill();
+    path.move_to(at(0.0, 1.5));
+    path.curve_to(at(1.5, 0.0), at(0.0, 0.0));
+    path.line_to(at(8.5, 0.0));
+    path.curve_to(at(10.0, 1.5), at(10.0, 0.0));
+    path.line_to(at(10.0, 14.0));
+    path.line_to(at(5.0, 10.0));
+    path.line_to(at(0.0, 14.0));
+    path.close();
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
+}
+
+/// The looks of a stretch of text, from its tokens and what is marked with a
+/// pen.
+fn runs(
+    range: &Range<usize>,
+    line_start: usize,
+    tokens: &[Token],
+    marks: &[Mark],
+    font: &gpui::Font,
+    skin: &Skin,
+) -> Vec<TextRun> {
+    let mut runs: Vec<TextRun> = Vec::new();
+    let mut push = |length: usize, style: TextStyle, is_marked: bool| {
+        if length == 0 {
+            return;
+        }
+        let look = skin.look(style);
+        let color = if is_marked { skin.on_pen } else { look.color };
+        let mut font = font.clone();
+        if look.bold {
+            font.weight = FontWeight::BOLD;
+        }
+        if look.italic {
+            font.style = FontStyle::Italic;
+        }
+        let run = TextRun {
+            len: length,
+            font,
+            color,
+            background_color: None,
+            underline: look.underline.then(|| UnderlineStyle {
+                thickness: px(1.0),
+                color: Some(color.opacity(0.6)),
+                wavy: false,
+            }),
+            strikethrough: (style == TextStyle::Strike).then(|| StrikethroughStyle {
+                thickness: px(1.0),
+                color: Some(color),
+            }),
+        };
+        match runs.last_mut() {
+            Some(last)
+                if last.color == run.color
+                    && last.font == run.font
+                    && last.underline == run.underline
+                    && last.strikethrough == run.strikethrough =>
+            {
+                last.len += length;
+            }
+            _ => runs.push(run),
+        }
+    };
+    let mut at = range.start;
+    let mut token = tokens.partition_point(|token| line_start + token.end as usize <= at);
+    while at < range.end {
+        let (style, token_end) = match tokens.get(token) {
+            Some(token) if line_start + token.start as usize <= at => {
+                (token.style, line_start + token.end as usize)
+            }
+            Some(token) => (TextStyle::Text, line_start + token.start as usize),
+            None => (TextStyle::Text, range.end),
+        };
+        let mark = marks.iter().find(|mark| mark.range.end > at);
+        let (is_marked, mark_end) = match mark {
+            Some(mark) if mark.range.start <= at => (true, mark.range.end),
+            Some(mark) => (false, mark.range.start),
+            None => (false, range.end),
+        };
+        let end = token_end.min(mark_end).min(range.end).max(at + 1);
+        push(end - at, style, is_marked);
+        at = end;
+        while tokens
+            .get(token)
+            .is_some_and(|token| line_start + token.end as usize <= at)
+        {
+            token += 1;
+        }
+    }
+    runs
+}
