@@ -352,6 +352,16 @@ impl Render for Picker {
                 )
             });
         let close = cx.listener(|this, _, window, cx| this.close(window, cx));
-        ui::popup(panel, self.position, Anchor::TopRight, close, window)
+        // There is room for all choices, so that nothing moves while typing
+        // leaves fewer and fewer of them.
+        let above = if has_many {
+            2.0 * (PAD + 3.0) + ui::FIELD
+        } else {
+            PAD
+        };
+        let highest = above + self.choices.len().min(10) as f32 * ROW + PAD;
+        let lowest = ui::room_to_float(window).bottom() - px(highest);
+        let position = point(self.position.x, self.position.y.min(lowest));
+        ui::popup(panel, position, Anchor::TopRight, close, window)
     }
 }

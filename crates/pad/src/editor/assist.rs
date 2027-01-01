@@ -5,9 +5,9 @@
 use std::{ops::Range, sync::Arc};
 
 use gpui::{
-    Anchor, AnyElement, AppContext, Context, FontWeight, HighlightStyle, IntoElement, Role,
-    ScrollStrategy, SharedString, StyledText, UniformListScrollHandle, Window, anchored, deferred,
-    div, point, prelude::*, px, uniform_list,
+    AnyElement, AppContext, Bounds, Context, FontWeight, HighlightStyle, IntoElement, Role,
+    ScrollStrategy, SharedString, StyledText, UniformListScrollHandle, Window, deferred, div,
+    point, prelude::*, px, uniform_list,
 };
 use pad_core::{
     Bias, Edit, Selection, Selections, Text,
@@ -20,7 +20,6 @@ use pad_core::{
 
 use super::{EditorView, ViewEvent};
 use crate::{
-    frame,
     macros::{self, Step},
     skin::ActiveSkin,
     state::AppState,
@@ -612,14 +611,6 @@ impl EditorView {
             .unwrap_or(0);
         let width = (longest as f32 * 8.0 + 44.0).clamp(180.0, 440.0);
         let rows = offers.list.len().min(8) as f32;
-        let height = rows * ROW + 10.0;
-        // Above the line if there is no room below it.
-        let room = f32::from(frame::corner(window).y - place.bottom()) - 12.0;
-        let (anchor, y) = if room < height && f32::from(place.top()) > height {
-            (Anchor::BottomLeft, place.top() - px(5.0))
-        } else {
-            (Anchor::TopLeft, place.bottom() + px(5.0))
-        };
         let list = uniform_list(
             "words",
             offers.list.len(),
@@ -697,17 +688,25 @@ impl EditorView {
             .text_size(px(13.0))
             .shadow(ui::floating(&skin))
             .child(list);
-        Some(
-            deferred(
-                anchored()
-                    .anchor(anchor)
-                    .position(point(place.left() - px(14.0), y))
-                    .snap_to_window_with_margin(px(8.0) + frame::inset(window).x)
-                    .child(popup),
-            )
-            .with_priority(1)
-            .into_any_element(),
-        )
+        let (view, start) = (cx.entity(), offers.word.start);
+        let popup = ui::placed(popup, move |_, needed, room, cx| {
+            // By now the text has its new place.
+            let frame = view.read(cx).frame.as_ref();
+            let word = frame.and_then(|frame| frame.place_of(start));
+            let word = word.unwrap_or(place);
+            let below = word.bottom() + px(5.0);
+            let above = word.top() - px(5.0) - needed.height;
+            let is_low = below + needed.height > room.bottom();
+            let y = if is_low && above >= room.top() {
+                above
+            } else {
+                below
+            };
+            let origin = point(word.left() - px(14.0), y);
+            ui::within(Bounds::new(origin, needed), room)
+        });
+        let popup = popup.absolute().inset_0().size_full();
+        Some(deferred(popup).with_priority(1).into_any_element())
     }
 }
 

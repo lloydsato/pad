@@ -503,7 +503,7 @@ pub fn button(
         .flex_none()
         .items_center()
         .justify_center()
-        .h(px(34.0))
+        .h(px(FIELD))
         .px(px(13.0))
         .rounded(px(9.0))
         .border_1()
@@ -699,7 +699,7 @@ pub fn field_box(
         .flex_shrink_0()
         .items_center()
         .gap(px(9.0))
-        .h(px(34.0))
+        .h(px(FIELD))
         .px(px(10.0))
         .rounded(px(9.0))
         .border_1()
@@ -848,6 +848,9 @@ pub fn paint_corner(
 /// How far up menus and lists are.
 pub const POPUP: usize = 3;
 
+/// How high a field for text is.
+pub const FIELD: f32 = 34.0;
+
 /// The key context of what has the focus while it is open, and covers the rest.
 pub const IN_POPUP: &str = "Popup";
 
@@ -860,11 +863,9 @@ pub fn popup(
     close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     window: &Window,
 ) -> impl IntoElement {
-    let panel = anchored()
-        .position(position)
-        .anchor(anchor)
-        .snap_to_window_with_margin(px(8.0) + frame::inset(window).x)
-        .child(panel);
+    let panel = placed(panel, move |_, needed, room, _| {
+        within(Bounds::from_anchor_and_size(anchor, position, needed), room)
+    });
     let whole = window.viewport_size();
     let everything = div()
         .w(whole.width)
@@ -877,30 +878,48 @@ pub fn popup(
     deferred(anchored().position(origin).child(everything)).with_priority(POPUP)
 }
 
+/// Something that floats, and is put in its place once its size is known. The
+/// place can depend on where the canvas itself is, and on how much room there
+/// is, which is what is inside of the frame without a margin along the edges.
+pub fn placed(
+    element: impl IntoElement,
+    place: impl FnOnce(Bounds<Pixels>, Size<Pixels>, Bounds<Pixels>, &App) -> Point<Pixels> + 'static,
+) -> gpui::Canvas<AnyElement> {
+    let mut element = element.into_any_element();
+    let put = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let any = AvailableSpace::MaxContent;
+        let needed = element.layout_as_root(gpui::size(any, any), window, cx);
+        let origin = place(bounds, needed, room_to_float(window), cx);
+        element.prepaint_at(origin, window, cx);
+        element
+    };
+    canvas(put, |_, mut element, window, cx| element.paint(window, cx))
+}
+
+/// Where things can float: inside of the frame, but not right at its edges.
+pub fn room_to_float(window: &Window) -> Bounds<Pixels> {
+    Bounds::new(frame::inset(window), frame::size(window)).inset(px(8.0))
+}
+
+/// The place nearest to where something should be that is all in the room.
+pub fn within(wished: Bounds<Pixels>, room: Bounds<Pixels>) -> Point<Pixels> {
+    let most = room.bottom_right() - point(wished.size.width, wished.size.height);
+    wished.origin.min(&most).max(&room.origin)
+}
+
 /// Opens a submenu for the line of a menu that it is put into.
 pub fn submenu(menu: impl IntoElement) -> impl IntoElement {
-    let mut menu = menu.into_any_element();
-    let place = move |line: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
-        let any = AvailableSpace::MaxContent;
-        let needed = menu.layout_as_root(gpui::size(any, any), window, cx);
-        let room = Bounds::new(frame::inset(window), frame::size(window));
-        let origin = beside(line, needed, room.inset(px(8.0)));
-        menu.prepaint_at(origin, window, cx);
-        menu
-    };
-    let paint = |_, mut menu: AnyElement, window: &mut Window, cx: &mut App| menu.paint(window, cx);
-    let whole = canvas(place, paint).absolute().inset_0().size_full();
+    let menu = placed(menu, |line, needed, room, _| beside(line, needed, room));
     // Above the lines that come after this one.
-    deferred(whole).with_priority(POPUP)
+    deferred(menu.absolute().inset_0().size_full()).with_priority(POPUP)
 }
 
 /// Where a submenu goes: to the right of its line, or to the left if there is
 /// no room for it. If there is none there either, it lies over its menu, but not
 /// over the line that the pointer is on.
 fn beside(line: Bounds<Pixels>, needed: Size<Pixels>, room: Bounds<Pixels>) -> Point<Pixels> {
-    let within = |at: Pixels, from: Pixels, to: Pixels| at.min(to).max(from);
     let (lowest, highest) = (room.bottom() - needed.height, room.top());
-    let level = within(line.top() - px(5.0), highest, lowest);
+    let level = (line.top() - px(5.0)).min(lowest).max(highest);
     let (right, left) = (line.right() + px(3.0), line.left() - px(3.0) - needed.width);
     if right + needed.width <= room.right() {
         return point(right, level);

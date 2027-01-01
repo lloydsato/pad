@@ -1678,9 +1678,7 @@ fn check_restart(mut bench: Bench) {
     let mut lost: Vec<_> = everything_open(&bench.cx).into_iter().flatten().collect();
     if !comes_back {
         // Then it is what is in no file yet, all in one window.
-        lost.retain(|page| unsaved.contains(page));
-        lost.sort();
-        lost.dedup();
+        lost = unsaved;
     }
     println!("restart");
     let mut bench = bench.restart();

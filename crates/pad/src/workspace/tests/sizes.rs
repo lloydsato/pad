@@ -62,7 +62,15 @@ impl Bench {
         let draw = |_: gpui::AnyView, window: &mut Window, cx: &mut App| {
             names::take_places();
             window.draw(cx).clear(cx);
-            names::take_places()
+            // Nothing can be seen outside of the frame.
+            let (origin, size) = (crate::frame::inset(window), crate::frame::size(window));
+            let mut places = names::take_places();
+            // The field of a short list has no height: it only takes the keys.
+            places.retain(|place| place.opening.size.height > px(0.0));
+            for place in &mut places {
+                place.opening = place.opening.intersect(&Bounds::new(origin, size));
+            }
+            places
         };
         self.cx.update_window(window, draw).unwrap()
     }
@@ -87,8 +95,12 @@ impl Bench {
         self.scroll(window, opening.center(), by);
         let places = self.places(window);
         self.scroll(window, opening.center(), -by);
-        let found = places.iter().filter(|found| found.name == place.name);
-        let found: Vec<&Place> = found.collect();
+        // A list can have the same name as what it is in.
+        let is_same = |found: &&Place| {
+            let other = found.bounds.size - place.bounds.size;
+            found.name == place.name && other.width.abs() <= SLACK && other.height.abs() <= SLACK
+        };
+        let found: Vec<&Place> = places.iter().filter(is_same).collect();
         let is_shown = found.iter().any(|place| !is_cut_above_or_below(place));
         if !is_shown {
             println!("scrolled by {by:?}, it goes from {place:?} to {found:?}");
@@ -597,4 +609,43 @@ fn with_borders_of_its_own(cx: &mut TestAppContext) {
     gallery.bench.keys("escape");
     gallery.bench.run(A::CloseTab);
     gallery.walk("a question");
+}
+
+/// Lists that open at the bottom of a window with borders of its own. The
+/// system says that there is room where the shadow of the window is.
+#[gpui::test]
+fn lists_at_the_bottom(cx: &mut TestAppContext) {
+    const LIST: &str = "Show as";
+    let mut bench = Bench::with_long_names(cx);
+    let borders = Decorations::Client {
+        tiling: Tiling::default(),
+    };
+    bench.run(A::Settings);
+    let window: AnyWindowHandle = bench.settings_window().unwrap().into();
+    bench.cx.simulate_window_decorations_change(window, borders);
+    bench
+        .cx
+        .update(|cx| crate::preferences::open(Section::Languages, cx));
+    let mut gallery = Gallery::new(bench);
+    (gallery.window, gallery.least) = (window, (740, 440));
+    for height in (440..900).step_by(20) {
+        gallery.resize((880.0, height as f32));
+        let bench = &mut gallery.bench;
+        bench.scroll(window, point(px(500.0), px(300.0)), px(-900.0));
+        bench.settle();
+        let list = bench.place_of(LIST, window).expect("there is no list");
+        bench.click_in(window, list.center(), MouseButton::Left, 1);
+        bench.settle();
+        let place = bench.place_of(LIST, window).unwrap();
+        let (faults, _) = bench.look_at(window);
+        assert!(faults.is_empty(), "{height}: {faults:#?}");
+        // Nothing moves while typing leaves fewer choices.
+        bench.cx.simulate_input(window, "ini");
+        bench.settle();
+        let (faults, _) = bench.look_at(window);
+        assert!(faults.is_empty(), "{height}: {faults:#?}");
+        assert_eq!(bench.place_of(LIST, window).unwrap().origin, place.origin);
+        bench.cx.simulate_keystrokes(window, "escape escape");
+        bench.settle();
+    }
 }

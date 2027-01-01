@@ -1306,10 +1306,11 @@ fn readable_time(time: std::time::SystemTime) -> String {
 }
 
 pub fn readable_size(bytes: u64) -> String {
+    let in_tenths = |unit: f64| (bytes as f64 / unit * 10.0).round() / 10.0;
     match bytes {
         0..1_000 => count(bytes as usize, "byte", "bytes"),
-        1_000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1e3),
-        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+        1_000..999_950 => format!("{} KB", in_tenths(1e3)),
+        _ => format!("{} MB", in_tenths(1e6)),
     }
 }
 
@@ -1470,7 +1471,9 @@ mod tests {
         assert_eq!(readable_size(1), "1 byte");
         assert_eq!(readable_size(900), "900 bytes");
         assert_eq!(readable_size(1536), "1.5 KB");
-        assert_eq!(readable_size(3_040_000), "3.0 MB");
+        assert_eq!(readable_size(4_012), "4 KB");
+        assert_eq!(readable_size(999_960), "1 MB");
+        assert_eq!(readable_size(3_140_000), "3.1 MB");
     }
 
     #[test]
