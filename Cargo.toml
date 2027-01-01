@@ -32,6 +32,13 @@ chardetng = "1.0"
 smallvec = "1.15"
 rustc-hash = "2.1"
 
+# Conversions
+base64 = "0.23"
+md-5 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+unicode-normalization = "0.1"
+
 # Files and data
 anyhow = "1.0"
 ignore = "0.4"
@@ -48,6 +55,8 @@ unused_must_use = "deny"
 [workspace.lints.clippy]
 dbg_macro = "deny"
 todo = "deny"
+# A list with one range in it is usually exactly what was meant here.
+single_range_in_vec_init = "allow"
 
 # Dependencies are optimised even in debug builds: an unoptimised renderer makes
 # the editor feel nothing like the real thing while you work on it.

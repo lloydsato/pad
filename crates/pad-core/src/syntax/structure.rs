@@ -55,6 +55,23 @@ impl Highlighter {
         brackets(&content, &tokens).collect()
     }
 
+    /// Whether a bracket opened within the first `upto` bytes of a line is still
+    /// open there.
+    pub fn has_open_bracket(&mut self, text: &Text, line: usize, upto: usize) -> bool {
+        let mut depth = 0usize;
+        for (column, bracket) in self.brackets_on(text, line) {
+            if column >= upto {
+                break;
+            }
+            depth = if is_open(bracket) {
+                depth + 1
+            } else {
+                depth.saturating_sub(1)
+            };
+        }
+        depth > 0
+    }
+
     /// Finds the next bracket after `from` that closes more than is opened in
     /// between.
     fn find_close(&mut self, text: &Text, from: usize) -> Option<(usize, u8)> {

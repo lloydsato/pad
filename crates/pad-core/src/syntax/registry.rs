@@ -140,9 +140,13 @@ impl Registry {
 
     /// Finds a language by id, name, alias or extension.
     pub fn by_name(&self, name: &str) -> Option<Arc<Language>> {
+        let lower = name.to_lowercase();
+        if matches!(&*lower, "text" | "plain" | "plain text" | "txt") {
+            return Some(Language::plain());
+        }
         let index = match self.names.get(name) {
             Some(&index) => index,
-            None => *self.names.get(&name.to_lowercase())?,
+            None => *self.names.get(&lower)?,
         };
         self.compile(index).ok()
     }

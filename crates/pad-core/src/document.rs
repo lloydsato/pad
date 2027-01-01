@@ -79,7 +79,8 @@ impl Indent {
                 spaces += 1;
             }
             let step = width.abs_diff(previous);
-            if (2..=8).contains(&step) {
+            // Nobody indents by five or six on purpose.
+            if matches!(step, 2 | 3 | 4 | 8) {
                 steps[step] += 1;
             }
             previous = width;
@@ -189,21 +190,33 @@ impl Document {
 
     // ----- editing -------------------------------------------------------------
 
-    /// Applies an edit and remembers how to undo it.
+    /// Applies an edit and remembers how to undo it. `after` says what is
+    /// selected once it is done, which redoing it goes back to.
     pub fn edit(
         &mut self,
         transaction: Transaction,
         before: Selections,
-        after: Selections,
         kind: EditKind,
         now: Duration,
-    ) {
+        after: impl FnOnce(&Text, &ChangeSet) -> Selections,
+    ) -> Selections {
         if transaction.is_empty() {
-            return;
+            return after(&self.text, &ChangeSet::default());
         }
         let undo = self.apply(&transaction);
+        let changes = self.last_changes();
+        let after = after(&self.text, &changes);
         self.history
-            .record(transaction, undo, before, after, kind, now);
+            .record(transaction, undo, before, after.clone(), kind, now);
+        after
+    }
+
+    fn last_changes(&self) -> Arc<ChangeSet> {
+        self.recent
+            .back()
+            .expect("something was just applied")
+            .changes
+            .clone()
     }
 
     fn apply(&mut self, transaction: &Transaction) -> Transaction {
@@ -299,19 +312,13 @@ impl Document {
     pub fn reload(&mut self, text: Text, selections: &Selections, now: Duration) {
         let transaction = difference(&self.text, &text);
         self.history.seal();
-        if !transaction.is_empty() {
-            let undo = self.apply(&transaction);
-            let changes = self.recent.back().expect("just applied").changes.clone();
-            let after = selections.mapped(&changes);
-            self.history.record(
-                transaction,
-                undo,
-                selections.clone(),
-                after,
-                EditKind::Other,
-                now,
-            );
-        }
+        self.edit(
+            transaction,
+            selections.clone(),
+            EditKind::Other,
+            now,
+            |_, changes| selections.mapped(changes),
+        );
         self.history.mark_saved();
         self.unsaved = DiffTracker::same(self.text.clone());
         self.format_changed = false;
@@ -529,9 +536,9 @@ mod tests {
         document.edit(
             Transaction::single(at..at, text),
             caret(at),
-            caret(at + text.len()),
             EditKind::Other,
             Duration::ZERO,
+            |_, _| caret(at + text.len()),
         );
     }
 

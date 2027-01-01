@@ -127,45 +127,57 @@ impl DiffTracker {
         if changes.is_empty() {
             return;
         }
-        let lines = changes.lines();
-        // The edit in old line numbers, widened to take in every hunk it
-        // touches.
-        let mut edited = lines.first..lines.old_last + 1;
-        let first = self
-            .hunks
-            .partition_point(|hunk| hunk.current.end < edited.start);
-        let mut last = first;
-        while let Some(hunk) = self.hunks.get(last)
-            && hunk.current.start <= edited.end
-        {
-            edited.start = edited.start.min(hunk.current.start);
-            edited.end = edited.end.max(hunk.current.end);
-            last += 1;
-        }
+        let old = std::mem::take(&mut self.hunks);
+        let mut hunks = Vec::with_capacity(old.len() + changes.spans().len());
+        let mut old = old.into_iter().peekable();
+        let mut spans = changes.spans().iter().peekable();
+        // Outside hunks the base and the old text run side by side, and so do
+        // the old and the new text outside spans. These say how far apart.
+        let (mut to_base, mut to_new) = (0isize, 0isize);
+        loop {
+            let Some(span) = spans.peek() else {
+                hunks.extend(old.map(|hunk| Hunk {
+                    current: shift(&hunk.current, to_new, to_new),
+                    ..hunk
+                }));
+                break;
+            };
+            if let Some(hunk) = old.next_if(|hunk| hunk.current.end < span.old.start) {
+                to_base = hunk.base.end as isize - hunk.current.end as isize;
+                hunks.push(Hunk {
+                    current: shift(&hunk.current, to_new, to_new),
+                    ..hunk
+                });
+                continue;
+            }
 
-        // Where that is in the base: outside hunks the two advance together.
-        let offset_before = match first.checked_sub(1).map(|index| &self.hunks[index]) {
-            Some(hunk) => hunk.base.end as isize - hunk.current.end as isize,
-            None => 0,
-        };
-        let offset_after = match last.checked_sub(1).map(|index| &self.hunks[index]) {
-            Some(hunk) => hunk.base.end as isize - hunk.current.end as isize,
-            None => 0,
-        };
-        let base = edited.start.strict_add_signed(offset_before)
-            ..edited.end.strict_add_signed(offset_after);
-        let current = edited.start..edited.end.strict_add_signed(lines.delta());
-
-        for hunk in &mut self.hunks[last..] {
-            hunk.current.start = hunk.current.start.strict_add_signed(lines.delta());
-            hunk.current.end = hunk.current.end.strict_add_signed(lines.delta());
+            // Take in everything that touches this edit, then compare what is
+            // left again.
+            let mut edited = span.old.clone();
+            let (base_before, new_before) = (to_base, to_new);
+            to_new = span.shift_after();
+            spans.next();
+            loop {
+                if let Some(hunk) = old.next_if(|hunk| hunk.current.start <= edited.end) {
+                    edited.start = edited.start.min(hunk.current.start);
+                    edited.end = edited.end.max(hunk.current.end);
+                    to_base = hunk.base.end as isize - hunk.current.end as isize;
+                } else if let Some(span) = spans.next_if(|span| span.old.start <= edited.end) {
+                    edited.end = edited.end.max(span.old.end);
+                    to_new = span.shift_after();
+                } else {
+                    break;
+                }
+            }
+            let base = shift(&edited, base_before, to_base);
+            let current = shift(&edited, new_before, to_new);
+            if base.len().max(current.len()) > REFINE_LIMIT {
+                hunks.push(Hunk { base, current });
+            } else {
+                hunks.extend(hunks_within(&self.base, base, text, current));
+            }
         }
-        let refined = if base.len().max(current.len()) > REFINE_LIMIT {
-            vec![Hunk { base, current }]
-        } else {
-            hunks_within(&self.base, base, text, current)
-        };
-        self.hunks.splice(first..last, refined);
+        self.hunks = hunks;
     }
 
     /// The hunk covering a line, or a removal right above it.
@@ -177,6 +189,10 @@ impl DiffTracker {
             .get(index)
             .filter(|hunk| hunk.current.contains(&line) || hunk.current.start == line)
     }
+}
+
+fn shift(range: &Range<usize>, start: isize, end: isize) -> Range<usize> {
+    range.start.strict_add_signed(start)..range.end.strict_add_signed(end)
 }
 
 /// Parts of two lines that differ, by byte range. Compares words, which reads

@@ -10,21 +10,25 @@
 pub mod change;
 pub mod chars;
 mod codepages;
+pub mod command;
 pub mod diff;
 pub mod display;
 pub mod document;
+pub mod editor;
 pub mod encoding;
 pub mod history;
 pub mod line_ending;
 pub mod marks;
+pub mod search;
 pub mod selection;
 pub mod syntax;
 pub mod text;
+pub mod transform;
 
 #[cfg(test)]
 mod testing;
 
-pub use change::{Change, ChangeSet, Edit, LineChange, Transaction};
+pub use change::{Change, ChangeSet, Edit, LineSpan, Transaction};
 pub use display::{CellMetrics, DisplayMap, Fold, Metrics, Row, WrapIndent};
 pub use encoding::Encoding;
 pub use line_ending::{LineEnding, LineEndingCounts};

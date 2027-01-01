@@ -6,13 +6,16 @@
 //! `/*` at the top of a large file, the rest is worked out in the background
 //! a piece at a time.
 
-use std::sync::Arc;
+use std::{collections::VecDeque, ops::Range, sync::Arc};
 
 use super::{
-    Language, Registry,
+    Language, Registry, Style,
     lexer::{Lexer, LineInfo, StateId, StateTable, Token, bracket_balance},
 };
-use crate::{change::ChangeSet, text::Text};
+use crate::{
+    change::{ChangeSet, LineSpan},
+    text::Text,
+};
 
 pub struct Highlighter {
     registry: Arc<Registry>,
@@ -20,13 +23,9 @@ pub struct Highlighter {
     table: StateTable,
     lexer: Lexer,
     lines: Vec<LineInfo>,
-    /// Lines before this one are done, and this one's state is right.
-    frontier: usize,
-    /// Lines up to and including this one were edited since they were done.
-    dirty_end: usize,
-    /// Lines before this one were done before the last edits. They still are if
-    /// the state after `dirty_end` turns out not to have changed.
-    done_before: usize,
+    /// Lines that still have to be looked at. All others are right, as long as
+    /// the line after each of these ranges turns out to start as it did.
+    todo: VecDeque<Range<usize>>,
     revision: u64,
     cache: Vec<(usize, StateId, Arc<[Token]>)>,
     scratch: Vec<Token>,
@@ -40,9 +39,7 @@ impl Highlighter {
             language,
             lexer: Lexer::default(),
             lines: vec![LineInfo::default(); text.line_count()],
-            frontier: 0,
-            dirty_end: 0,
-            done_before: 0,
+            todo: [0..text.line_count()].into(),
             revision: 0,
             cache: Vec::new(),
             scratch: Vec::new(),
@@ -71,12 +68,14 @@ impl Highlighter {
     }
 
     pub fn is_done(&self) -> bool {
-        self.frontier >= self.lines.len()
+        self.todo.is_empty()
     }
 
     /// The first line that has not been looked at since the last change.
     pub fn frontier(&self) -> usize {
-        self.frontier
+        self.todo
+            .front()
+            .map_or(self.lines.len(), |range| range.start)
     }
 
     pub fn info(&self, line: usize) -> LineInfo {
@@ -90,39 +89,56 @@ impl Highlighter {
         }
         self.revision += 1;
         self.cache.clear();
-        let lines = changes.lines();
-        let (first, old_last, new_last) = (lines.first, lines.old_last, lines.new_last);
-        // The first changed line still starts the way it did. New lines borrow
-        // its state until they are looked at, so they are not drawn in plain
-        // text for a moment in the middle of a comment.
-        let state = self.info(first).state;
-        self.lines.splice(
-            first + 1..old_last + 1,
-            std::iter::repeat_n(
-                LineInfo {
-                    state,
-                    ..LineInfo::default()
-                },
-                new_last - first,
-            ),
-        );
-
-        let shift = |line: usize| line.strict_add_signed(lines.delta());
-        let pending = self.done_before > self.frontier;
-        let done_before = self.done_before.max(self.frontier);
-        if first >= done_before {
-            return;
+        let spans = changes.spans();
+        let moves = spans.iter().any(|span| span.delta() != 0);
+        // The first line of a span still starts the way it did. New lines
+        // borrow its state until they are looked at, so they are not drawn in
+        // plain text for a moment in the middle of a comment.
+        let fill = |lines: &[LineInfo], span: &LineSpan| {
+            let info = LineInfo {
+                state: lines[span.old.start].state,
+                ..LineInfo::default()
+            };
+            std::iter::repeat_n(info, span.new.len())
+        };
+        match spans {
+            _ if !moves => {}
+            [span] => {
+                let fill = fill(&self.lines, span);
+                self.lines.splice(span.old.clone(), fill);
+            }
+            _ => {
+                let length = self.lines.len() as isize;
+                let delta = spans.last().map_or(0, LineSpan::shift_after);
+                let mut lines = Vec::with_capacity((length + delta) as usize);
+                let mut done = 0;
+                for span in spans {
+                    lines.extend_from_slice(&self.lines[done..span.old.start]);
+                    lines.extend(fill(&self.lines, span));
+                    done = span.old.end;
+                }
+                lines.extend_from_slice(&self.lines[done..]);
+                self.lines = lines;
+            }
         }
-        self.done_before = if done_before > old_last {
-            shift(done_before)
-        } else {
-            first
-        };
-        self.dirty_end = match pending {
-            true if self.dirty_end > old_last => shift(self.dirty_end),
-            _ => new_last,
-        };
-        self.frontier = self.frontier.min(first);
+
+        let waiting = self.todo.iter().map(|range| {
+            // The last line of an unfinished range may have moved with a span
+            // that ends there, or the span may have swallowed the range.
+            let start = changes.map_line(range.start);
+            start..(changes.map_line(range.end - 1) + 1).max(start + 1)
+        });
+        let mut todo: Vec<_> = waiting
+            .chain(spans.iter().map(|span| span.new.clone()))
+            .collect();
+        todo.sort_unstable_by_key(|range| range.start);
+        self.todo.clear();
+        for range in todo {
+            match self.todo.back_mut() {
+                Some(last) if range.start <= last.end => last.end = last.end.max(range.end),
+                _ => self.todo.push_back(range),
+            }
+        }
     }
 
     /// Works forward until `line` is done or about `budget` bytes have been
@@ -130,27 +146,28 @@ impl Highlighter {
     pub fn advance(&mut self, text: &Text, line: usize, budget: usize) -> bool {
         debug_assert_eq!(self.lines.len(), text.line_count());
         let mut spent = 0;
-        let end = line.saturating_add(1).min(self.lines.len());
-        if self.frontier >= end {
+        let mut next = self.frontier();
+        if next > line || self.is_done() {
             return self.is_done();
         }
-        let mut contents = text.lines_from(self.frontier);
-        let mut next = self.frontier;
-        while self.frontier < end && spent < budget {
-            if self.frontier != next {
-                // It caught up with work done earlier and skipped ahead.
-                contents = text.lines_from(self.frontier);
-                next = self.frontier;
+        let mut contents = text.lines_from(next);
+        while let Some(range) = self.todo.front()
+            && range.start <= line
+            && spent < budget
+        {
+            let current = range.start;
+            if current != next {
+                contents = text.lines_from(current);
+                next = current;
             }
             let content = contents.next().unwrap_or_default();
             next += 1;
             spent += content.len() + 16;
-            let state = self.lines[self.frontier].state;
             let after = self.lexer.line(
                 &mut self.table,
                 &self.registry,
                 &content,
-                state,
+                self.lines[current].state,
                 &mut self.scratch,
             );
             let (closes, opens) = bracket_balance(&content, &self.scratch);
@@ -159,22 +176,34 @@ impl Highlighter {
         self.is_done()
     }
 
+    /// Notes what the first line still to do turned out to be.
     fn finish_line(&mut self, closes: u16, opens: u16, after: StateId) {
-        let info = &mut self.lines[self.frontier];
-        info.closes = closes;
-        info.opens = opens;
-        self.frontier += 1;
-        let Some(next) = self.lines.get_mut(self.frontier) else {
+        let Some(range) = self.todo.front_mut() else {
             return;
         };
-        let same = next.state == after;
-        next.state = after;
-        if same && self.frontier > self.dirty_end && self.frontier < self.done_before {
-            self.frontier = self.done_before;
+        let info = &mut self.lines[range.start];
+        info.closes = closes;
+        info.opens = opens;
+        range.start += 1;
+        let next = range.start;
+        let waits = range.start < range.end;
+        let Some(info) = self.lines.get_mut(next) else {
+            self.todo.pop_front();
+            return;
+        };
+        let changed = info.state != after;
+        info.state = after;
+        if waits {
+            return;
         }
-        if self.frontier >= self.done_before {
-            self.done_before = 0;
-            self.dirty_end = 0;
+        // The edit has been caught up with. If the next line starts as before,
+        // so does everything up to the next edit.
+        self.todo.pop_front();
+        if changed {
+            match self.todo.front_mut() {
+                Some(range) if range.start <= next => {}
+                _ => self.todo.push_front(next..next + 1),
+            }
         }
     }
 
@@ -203,14 +232,36 @@ impl Highlighter {
         tokens
     }
 
+    /// How something typed at `offset` would be coloured. Right after a closing
+    /// quote that is not as a string, although the string ends there.
+    pub fn style_when_typed(&mut self, text: &Text, offset: usize) -> Style {
+        let line = text.line_of(offset);
+        let mut before = text.slice(text.line_start(line)..offset).into_owned();
+        let at = before.len() as u32;
+        before.push('x');
+        let state = self.info(line).state;
+        self.lexer.line(
+            &mut self.table,
+            &self.registry,
+            &before,
+            state,
+            &mut self.scratch,
+        );
+        self.scratch
+            .iter()
+            .find(|token| token.start <= at && at < token.end)
+            .map_or_else(|| self.table.style(state), |token| token.style)
+    }
+
     /// Takes a piece of the remaining work to do elsewhere.
     pub fn job(&self, text: &Text, budget: usize) -> Option<LexJob> {
-        (!self.is_done()).then(|| LexJob {
+        let first = self.todo.front()?.start;
+        Some(LexJob {
             registry: self.registry.clone(),
             table: self.table.clone(),
             text: text.clone(),
-            first: self.frontier,
-            state: self.lines[self.frontier].state,
+            first,
+            state: self.lines[first].state,
             revision: self.revision,
             budget,
         })
@@ -219,14 +270,14 @@ impl Highlighter {
     /// Adds the outcome of a job. Ignored if the document changed meanwhile:
     /// the next job starts from where things stand now.
     pub fn accept(&mut self, result: LexResult) -> bool {
-        if result.revision != self.revision || result.first != self.frontier {
+        if result.revision != self.revision || self.is_done() || result.first != self.frontier() {
             return false;
         }
         let renamed = self.table.absorb(&result.table);
         let rename = |state: StateId| renamed[state.index()];
-        let first = self.frontier;
+        let first = self.frontier();
         for (offset, line) in result.lines.iter().enumerate() {
-            if self.frontier != first + offset || self.is_done() {
+            if self.is_done() || self.frontier() != first + offset {
                 // Caught up with earlier work.
                 break;
             }

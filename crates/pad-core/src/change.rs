@@ -79,13 +79,7 @@ impl Transaction {
             });
         }
 
-        let old_line_count = text.line_count();
-        let old_lines = match (self.edits.first(), self.edits.last()) {
-            (Some(first), Some(last)) => {
-                text.line_of(first.range.start)..text.line_of(last.range.end)
-            }
-            _ => 0..0,
-        };
+        let old_lines = lines_of(text, &self.edits);
 
         // Editing a rope in place costs a few hundred nanoseconds per edit, so
         // past a certain count it is cheaper to stream the whole document.
@@ -101,28 +95,51 @@ impl Transaction {
             }
         }
 
-        let lines = match (changes.first(), changes.last()) {
-            (Some(first), Some(last)) => {
-                // Removing the text between a `\r` and a `\n` joins them into a
-                // single line ending, which reaches one line further back.
-                let first_line = old_lines.start.min(text.line_of(first.new.start));
-                LineChange {
-                    first: first_line,
-                    old_last: old_lines.end,
-                    new_last: text.line_of(last.new.end),
-                }
-            }
-            _ => LineChange::default(),
-        };
-        debug_assert_eq!(
-            old_line_count - lines.old_last,
-            text.line_count() - lines.new_last,
-        );
-
+        let spans = line_spans(text, &changes, &old_lines);
         // Edits are sorted and disjoint, so their inverses are too.
         let inverse = Transaction { edits: inverse };
-        (inverse, ChangeSet { changes, lines })
+        (inverse, ChangeSet { changes, spans })
     }
+}
+
+/// The first and last line each edit touches.
+fn lines_of(text: &Text, edits: &[Edit]) -> Vec<(usize, usize)> {
+    // Edits come in order and often share a line, so look lines up only when
+    // leaving the last one.
+    let (mut line, mut end) = (0, None);
+    let mut line_of = |offset: usize| {
+        if end.is_none_or(|end| offset > end) {
+            line = text.line_of(offset);
+            end = Some(text.line_end(line));
+        }
+        line
+    };
+    edits
+        .iter()
+        .map(|edit| (line_of(edit.range.start), line_of(edit.range.end)))
+        .collect()
+}
+
+/// Works out which lines became which. `text` is the document afterwards.
+fn line_spans(text: &Text, changes: &[Change], old_lines: &[(usize, usize)]) -> Vec<LineSpan> {
+    let mut spans: Vec<LineSpan> = Vec::new();
+    for (change, &(first, last)) in changes.iter().zip(old_lines) {
+        let delta = spans.last().map_or(0, LineSpan::shift_after);
+        let expected = first.strict_add_signed(delta);
+        // Removing what stood between a `\r` and a `\n` joins them into a single
+        // line ending, which reaches one line further back.
+        let back = expected.saturating_sub(text.line_of(change.new.start));
+        let old = first - back..last + 1;
+        let new = expected - back..text.line_of(change.new.end) + 1;
+        match spans.last_mut() {
+            Some(span) if old.start < span.old.end => {
+                span.old.end = span.old.end.max(old.end);
+                span.new.end = span.new.end.max(new.end);
+            }
+            _ => spans.push(LineSpan { old, new }),
+        }
+    }
+    spans
 }
 
 /// One replaced range, in the coordinates before and after the transaction.
@@ -132,18 +149,21 @@ pub struct Change {
     pub new: Range<usize>,
 }
 
-/// The lines touched by a transaction: old lines `first..=old_last` became new
-/// lines `first..=new_last`. Everything after them only shifted.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct LineChange {
-    pub first: usize,
-    pub old_last: usize,
-    pub new_last: usize,
+/// Old lines `old` became new lines `new`. Neither is ever empty.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineSpan {
+    pub old: Range<usize>,
+    pub new: Range<usize>,
 }
 
-impl LineChange {
+impl LineSpan {
     pub fn delta(&self) -> isize {
-        self.new_last as isize - self.old_last as isize
+        self.new.len() as isize - self.old.len() as isize
+    }
+
+    /// How far the lines after this one moved, counting every span before it.
+    pub fn shift_after(&self) -> isize {
+        self.new.end as isize - self.old.end as isize
     }
 }
 
@@ -152,7 +172,7 @@ impl LineChange {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ChangeSet {
     changes: Vec<Change>,
-    lines: LineChange,
+    spans: Vec<LineSpan>,
 }
 
 impl ChangeSet {
@@ -160,8 +180,26 @@ impl ChangeSet {
         &self.changes
     }
 
-    pub fn lines(&self) -> LineChange {
-        self.lines
+    /// The lines that were touched, in order and apart from each other. All
+    /// other lines are as they were, but may have moved.
+    pub fn spans(&self) -> &[LineSpan] {
+        &self.spans
+    }
+
+    /// Where a line ended up. Lines inside a span keep their distance from its
+    /// end, so the last line an edit touched stays next to what follows it.
+    pub fn map_line(&self, line: usize) -> usize {
+        let index = self.spans.partition_point(|span| span.old.end <= line);
+        match self.spans.get(index) {
+            Some(span) if span.old.start <= line => {
+                let from_end = span.old.end - line;
+                (span.new.end - from_end.min(span.new.len())).max(span.new.start)
+            }
+            _ => match index.checked_sub(1) {
+                Some(index) => line.strict_add_signed(self.spans[index].shift_after()),
+                None => line,
+            },
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -277,12 +315,11 @@ mod tests {
         let (text, _, changes) = apply("a\rX\nb", vec![Edit::delete(2..3)]);
         assert_eq!(text.line_count(), 2);
         assert_eq!(
-            changes.lines(),
-            LineChange {
-                first: 0,
-                old_last: 1,
-                new_last: 0
-            }
+            changes.spans(),
+            [LineSpan {
+                old: 0..2,
+                new: 0..1
+            }]
         );
     }
 
@@ -328,13 +365,24 @@ mod tests {
             let (inverse, changes) = Transaction::new(edits).apply(&mut text);
             assert_eq!(text, expected.as_str());
 
-            let lines = changes.lines();
-            for line in 0..lines.first {
-                assert_eq!(old.line(line), text.line(line));
+            // Every line outside the spans is unchanged and where they say.
+            let (mut old_line, mut new_line) = (0, 0);
+            for span in changes.spans() {
+                assert!(!span.old.is_empty() && !span.new.is_empty());
+                assert_eq!(span.old.start - old_line, span.new.start - new_line);
+                while old_line < span.old.start {
+                    assert_eq!(old.line(old_line), text.line(new_line));
+                    assert_eq!(changes.map_line(old_line), new_line);
+                    (old_line, new_line) = (old_line + 1, new_line + 1);
+                }
+                (old_line, new_line) = (span.old.end, span.new.end);
+                assert_eq!(changes.map_line(old_line - 1), new_line - 1);
             }
-            for line in lines.old_last + 1..old.line_count() {
-                let moved = line.strict_add_signed(lines.delta());
-                assert_eq!(old.line(line), text.line(moved));
+            assert_eq!(old.line_count() - old_line, text.line_count() - new_line);
+            while old_line < old.line_count() {
+                assert_eq!(old.line(old_line), text.line(new_line));
+                assert_eq!(changes.map_line(old_line), new_line);
+                (old_line, new_line) = (old_line + 1, new_line + 1);
             }
 
             inverse.apply(&mut text);

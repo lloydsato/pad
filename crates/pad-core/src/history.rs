@@ -133,7 +133,6 @@ impl History {
         }
     }
 
-    #[expect(clippy::too_many_arguments)]
     pub fn record(
         &mut self,
         redo: Transaction,
