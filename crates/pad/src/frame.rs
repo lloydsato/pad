@@ -1,0 +1,187 @@
+//! The edge of a window where the system leaves drawing it to the app, which is
+//! the case on most Linux desktops: round corners, a shadow, and borders to get
+//! hold of.
+
+use gpui::{
+    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, HitboxBehavior, MouseButton,
+    Pixels, Point, ResizeEdge, Size, Tiling, Window, WindowBackgroundAppearance, canvas, div,
+    point, prelude::*, px,
+};
+
+use crate::skin::ActiveSkin;
+
+/// Room around the window for its shadow, and to get hold of its border.
+const MARGIN: f32 = 12.0;
+const RADIUS: f32 = 12.0;
+
+/// What the window has to be for the corners outside of the frame to be clear.
+pub fn background() -> WindowBackgroundAppearance {
+    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        WindowBackgroundAppearance::Transparent
+    } else {
+        WindowBackgroundAppearance::Opaque
+    }
+}
+
+fn tiling(window: &Window) -> Option<Tiling> {
+    match window.window_decorations() {
+        Decorations::Server => None,
+        Decorations::Client { tiling } => Some(tiling),
+    }
+}
+
+/// Whether the app has to draw buttons for closing the window and so on.
+pub fn has_own_buttons(window: &Window) -> bool {
+    cfg!(windows) || tiling(window).is_some()
+}
+
+/// How far the contents are from the edge of what the system calls the window.
+pub fn inset(window: &Window) -> Point<Pixels> {
+    let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(MARGIN) };
+    match tiling(window) {
+        Some(tiling) if !window.is_maximized() && !window.is_fullscreen() => {
+            point(margin(tiling.left), margin(tiling.top))
+        }
+        _ => point(px(0.0), px(0.0)),
+    }
+}
+
+/// Puts the contents of a window into its frame. They have to paint their own
+/// background.
+pub fn framed(
+    contents: impl Styled + InteractiveElement + IntoElement,
+    window: &mut Window,
+    cx: &App,
+) -> AnyElement {
+    let tiling = tiling(window);
+    window.set_client_inset(px(if tiling.is_some() { MARGIN } else { 0.0 }));
+    let Some(tiling) = tiling.filter(|_| !window.is_maximized() && !window.is_fullscreen()) else {
+        return contents.size_full().into_any_element();
+    };
+    let skin = cx.skin();
+    let radius = |is_square: bool| px(if is_square { 0.0 } else { RADIUS });
+    let border = if skin.is_dark {
+        gpui::white().opacity(0.14)
+    } else {
+        gpui::black().opacity(0.16)
+    };
+    let contents = contents
+        .size_full()
+        .rounded_tl(radius(tiling.top || tiling.left))
+        .rounded_tr(radius(tiling.top || tiling.right))
+        .rounded_bl(radius(tiling.bottom || tiling.left))
+        .rounded_br(radius(tiling.bottom || tiling.right))
+        .shadow(vec![
+            BoxShadow {
+                color: gpui::black().opacity(0.28),
+                offset: point(px(0.0), px(2.0)),
+                blur_radius: px(10.0),
+                spread_radius: px(0.0),
+                inset: false,
+            },
+            BoxShadow {
+                color: border,
+                offset: point(px(0.0), px(0.0)),
+                blur_radius: px(0.0),
+                spread_radius: px(1.0),
+                inset: false,
+            },
+        ])
+        // What happens inside is none of the border's business.
+        .on_mouse_move(|_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
+    div()
+        .size_full()
+        .when(!tiling.top, |this| this.pt(px(MARGIN)))
+        .when(!tiling.bottom, |this| this.pb(px(MARGIN)))
+        .when(!tiling.left, |this| this.pl(px(MARGIN)))
+        .when(!tiling.right, |this| this.pr(px(MARGIN)))
+        .on_mouse_move(|_, window, _| window.refresh())
+        .on_mouse_down(MouseButton::Left, move |event, window, _| {
+            let size = window.viewport_size();
+            if let Some(edge) = edge_at(event.position, size, tiling) {
+                window.start_window_resize(edge);
+            }
+        })
+        .child(
+            canvas(
+                |bounds: Bounds<Pixels>, window, _| {
+                    window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                },
+                move |_, hitbox, window, _| {
+                    let size = window.viewport_size();
+                    if let Some(edge) = edge_at(window.mouse_position(), size, tiling) {
+                        window.set_cursor_style(cursor_for(edge), &hitbox);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+            .size_full(),
+        )
+        .child(contents)
+        .into_any_element()
+}
+
+/// Which border is at a place, if any.
+fn edge_at(position: Point<Pixels>, size: Size<Pixels>, tiling: Tiling) -> Option<ResizeEdge> {
+    // Corners reach further than the borders between them.
+    const CORNER: f32 = MARGIN + 10.0;
+    let (x, y) = (f32::from(position.x), f32::from(position.y));
+    let (width, height) = (f32::from(size.width), f32::from(size.height));
+    let on_left = x < MARGIN && !tiling.left;
+    let on_right = x > width - MARGIN && !tiling.right;
+    let on_top = y < MARGIN && !tiling.top;
+    let on_bottom = y > height - MARGIN && !tiling.bottom;
+    if !(on_left || on_right || on_top || on_bottom) {
+        return None;
+    }
+    let near_left = x < CORNER && !tiling.left;
+    let near_right = x > width - CORNER && !tiling.right;
+    let near_top = y < CORNER && !tiling.top;
+    let near_bottom = y > height - CORNER && !tiling.bottom;
+    Some(match () {
+        () if near_top && near_left => ResizeEdge::TopLeft,
+        () if near_top && near_right => ResizeEdge::TopRight,
+        () if near_bottom && near_left => ResizeEdge::BottomLeft,
+        () if near_bottom && near_right => ResizeEdge::BottomRight,
+        () if on_top => ResizeEdge::Top,
+        () if on_bottom => ResizeEdge::Bottom,
+        () if on_left => ResizeEdge::Left,
+        () => ResizeEdge::Right,
+    })
+}
+
+fn cursor_for(edge: ResizeEdge) -> CursorStyle {
+    match edge {
+        ResizeEdge::Top | ResizeEdge::Bottom => CursorStyle::ResizeUpDown,
+        ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
+        ResizeEdge::TopLeft | ResizeEdge::BottomRight => CursorStyle::ResizeUpLeftDownRight,
+        ResizeEdge::TopRight | ResizeEdge::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::size;
+
+    use super::*;
+
+    #[test]
+    fn borders_to_get_hold_of() {
+        let window = size(px(400.0), px(300.0));
+        let free = Tiling::default();
+        let at = |x: f32, y: f32| edge_at(point(px(x), px(y)), window, free);
+        assert_eq!(at(200.0, 150.0), None);
+        assert_eq!(at(200.0, 3.0), Some(ResizeEdge::Top));
+        assert_eq!(at(3.0, 150.0), Some(ResizeEdge::Left));
+        assert_eq!(at(3.0, 18.0), Some(ResizeEdge::TopLeft));
+        assert_eq!(at(390.0, 285.0), Some(ResizeEdge::BottomRight));
+        // Next to another window there is nothing to pull at.
+        let tiled = Tiling {
+            left: true,
+            ..Tiling::default()
+        };
+        assert_eq!(edge_at(point(px(3.0), px(150.0)), window, tiled), None);
+    }
+}

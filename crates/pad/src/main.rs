@@ -8,11 +8,13 @@ mod cli;
 mod commands;
 mod compare;
 mod editor;
+mod frame;
 mod instance;
 mod macros;
 mod menu;
 mod metrics;
 mod palette;
+mod picker;
 mod preferences;
 mod skin;
 mod state;
@@ -39,6 +41,8 @@ use crate::{
 };
 
 const WEBSITE: &str = "https://github.com/lloydsato/pad";
+/// The name that systems know the app by.
+const APP_ID: &str = "io.github.lloydsato.pad";
 
 fn main() -> ExitCode {
     let here = std::env::current_dir().unwrap_or_default();
@@ -184,7 +188,7 @@ fn answer(mut incoming: mpsc::UnboundedReceiver<Incoming>, cx: &mut App) {
                 if request.new_window {
                     workspace::open_new_window(wishes, cx);
                 } else {
-                    workspace::open_files(wishes, cx);
+                    workspace::open_from_outside(wishes, cx);
                 }
                 if let Some(text) = request.text {
                     workspace::open_text(text, waiting, cx);
@@ -202,7 +206,7 @@ fn open_what_the_system_sends(mut opened: mpsc::UnboundedReceiver<Vec<String>>, 
             let files = urls.iter().filter_map(|url| path_of(url));
             let wishes: Vec<Wish> = files.map(Wish::from).collect();
             if !wishes.is_empty() {
-                cx.update(|cx| workspace::open_files(wishes, cx));
+                cx.update(|cx| workspace::open_from_outside(wishes, cx));
             }
         }
     })

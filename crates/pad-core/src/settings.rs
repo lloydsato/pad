@@ -70,6 +70,8 @@ pub struct Settings {
     pub ligatures: bool,
     pub line_numbers: LineNumbers,
     pub page_margin: bool,
+    /// Lines under the text, in themes without them too.
+    pub ruled_paper: bool,
     pub document_map: bool,
     pub highlight_current_line: bool,
     pub indent_guides: bool,
@@ -159,6 +161,7 @@ impl Default for Settings {
             ligatures: true,
             line_numbers: LineNumbers::On,
             page_margin: true,
+            ruled_paper: false,
             document_map: true,
             highlight_current_line: true,
             indent_guides: true,
@@ -306,6 +309,7 @@ impl Settings {
             auto_indent: self.auto_indent,
             continue_lists: self.continue_lists,
             copy_whole_line: self.copy_whole_line,
+            line_length: self.wrap_column,
             ..Options::default()
         }
     }
@@ -382,9 +386,12 @@ fn set(table: &mut Table, key: &str, item: &Item) {
             set(table, key, &Item::Table(new.clone().into_table()));
         }
         Item::Table(new) => {
-            let entry = table
-                .entry(key)
-                .or_insert_with(|| Item::Table(Table::new()));
+            let entry = table.entry(key).or_insert_with(|| {
+                let mut table = Table::new();
+                // No heading for what has nothing but tables in it.
+                table.set_implicit(true);
+                Item::Table(table)
+            });
             let Some(old) = entry.as_table_mut() else {
                 *entry = item.clone();
                 return;

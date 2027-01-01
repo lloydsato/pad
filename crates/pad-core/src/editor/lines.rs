@@ -365,12 +365,13 @@ impl Editor {
                 (edits.concat(), Some((number, "Changed", "line")))
             }
             LineOperation::Wrap(width) => {
+                let width = width.unwrap_or(cx.options.line_length);
                 let ending = document.line_ending().as_str();
                 let edits = rewrite_lines(text, &lines, &borrowed, |line| {
-                    if columns(line, indent.width) <= *width {
+                    if columns(line, indent.width) <= width {
                         return line.into();
                     }
-                    wrap_lines(line, *width).join(ending).into()
+                    wrap_lines(line, width).join(ending).into()
                 });
                 let number = edits.len();
                 (edits.concat(), Some((number, "Wrapped", "line")))

@@ -41,6 +41,8 @@ pub struct Options {
     pub word_stop: WordStop,
     /// Copying with nothing selected takes the whole line.
     pub copy_whole_line: bool,
+    /// How many columns a line should have at most.
+    pub line_length: usize,
 }
 
 impl Default for Options {
@@ -55,6 +57,7 @@ impl Default for Options {
                 WordStop::Start
             },
             copy_whole_line: true,
+            line_length: 80,
         }
     }
 }

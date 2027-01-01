@@ -34,9 +34,7 @@ fn shape(rows: &[Bounds<Pixels>], radius: Pixels) -> Option<Path> {
         corners.push(point(row.left(), row.top()));
     }
     // Rows meet exactly, whatever rounding did to their edges.
-    for pair in corners.chunks_exact_mut(2).collect::<Vec<_>>().windows(2) {
-        debug_assert_eq!(pair[0][1].x, pair[0][0].x);
-    }
+    debug_assert!(corners.as_chunks::<2>().0.iter().all(|[a, b]| a.x == b.x));
     straighten(&mut corners);
     if corners.len() < 4 {
         return None;

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFE98F"/>
+      <stop offset="1" stop-color="#FFD54A"/>
+    </linearGradient>
+    <linearGradient id="binding" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2F63F0"/>
+      <stop offset="1" stop-color="#1B45BF"/>
+    </linearGradient>
+    <clipPath id="pad"><rect x="100" y="100" width="824" height="824" rx="186"/></clipPath>
+  </defs>
+  <rect x="100" y="112" width="824" height="824" rx="186" opacity=".18"/>
+  <g clip-path="url(#pad)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#paper)"/>
+    <path d="M100 455h824M100 660h824M100 865h824" stroke="#6E9BCB" stroke-opacity=".55" stroke-width="12"/>
+    <path d="M262 250v680M300 250v680" stroke="#E5605A" stroke-width="12"/>
+    <path d="M100 100h824v158H100z" fill="url(#binding)"/>
+    <path d="M100 258h824v16H100z" fill="#8C6A00" opacity=".28"/>
+    <path d="M402 398h350M402 603h150" stroke="#1E2A4A" stroke-width="72" stroke-linecap="round"/>
+    <path d="M712 500v250M652 500h120M652 750h120" stroke="#1F4FD8" stroke-width="56" stroke-linecap="round"/>
+  </g>
+</svg>

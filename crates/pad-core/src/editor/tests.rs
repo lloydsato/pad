@@ -563,7 +563,7 @@ fn sorting_and_tidying_lines() {
     );
     check(
         "aa bb cc|",
-        Command::Lines(LineOperation::Wrap(5)),
+        Command::Lines(LineOperation::Wrap(Some(5))),
         "aa bb\ncc|",
     );
     let mut bench = Bench::new("a\nb|");
@@ -844,7 +844,7 @@ fn random_commands_hold_together() {
         Command::Lines(L::TabsToSpaces {
             leading_only: false,
         }),
-        Command::Lines(L::Wrap(6)),
+        Command::Lines(L::Wrap(Some(6))),
         Command::ConvertLineEndings(LineEnding::CrLf),
         Command::ConvertLineEndings(LineEnding::Cr),
         Command::ChangeCase(Case::Invert),

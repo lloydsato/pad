@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, AssetSource, Bounds, Div, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled,
-    TransformationMatrix, Window, canvas, div, px,
+    App, AssetSource, Bounds, Div, Hsla, Img, IntoElement, ParentElement, Pixels, SharedString,
+    Styled, TransformationMatrix, Window, canvas, div, img, px,
 };
 
 macro_rules! icons {
@@ -33,7 +33,6 @@ macro_rules! icons {
 }
 
 icons! {
-    AlignColumns = "align-vertical-justify-start",
     ArrowDown = "arrow-down",
     ArrowLeft = "arrow-left",
     ArrowRight = "arrow-right",
@@ -42,9 +41,7 @@ icons! {
     CaseSensitive = "case-sensitive",
     Check = "check",
     ChevronDown = "chevron-down",
-    ChevronLeft = "chevron-left",
     ChevronRight = "chevron-right",
-    ChevronUp = "chevron-up",
     Alert = "circle-alert",
     Copy = "copy",
     File = "file",
@@ -56,7 +53,6 @@ icons! {
     Filter = "list-filter",
     Folder = "folder",
     FolderOpen = "folder-open",
-    FolderPlus = "folder-plus",
     History = "history",
     Info = "info",
     Keyboard = "keyboard",
@@ -66,7 +62,6 @@ icons! {
     Map = "map",
     Menu = "menu",
     Minus = "minus",
-    Macro = "circle-dot",
     Highlighter = "highlighter",
     More = "ellipsis",
     Notebook = "notebook-pen",
@@ -82,12 +77,10 @@ icons! {
     Search = "search",
     Selection = "text-select",
     Settings = "settings",
-    Sliders = "sliders-horizontal",
     Space = "space",
     Split = "columns-2",
     Square = "square",
     Terminal = "square-terminal",
-    Trash = "trash-2",
     Type = "type",
     WholeWord = "whole-word",
     Close = "x",
@@ -133,10 +126,20 @@ impl IntoElement for Icon {
     }
 }
 
+const LOGO: &str = "logo.svg";
+
+/// The icon of the app itself.
+pub fn logo(size: f32) -> Img {
+    img(LOGO).flex_none().size(px(size))
+}
+
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
+        if path == LOGO {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/logo.svg"))));
+        }
         Ok(ICONS
             .iter()
             .find(|(name, _)| *name == path)

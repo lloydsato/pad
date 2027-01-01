@@ -318,10 +318,33 @@ impl Versions {
     }
 
     pub fn forget(&self, path: &Path) -> io::Result<()> {
-        match fs::remove_dir_all(self.folder(path)) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            result => result,
-        }
+        remove_folder(&self.folder(path))
+    }
+
+    /// How much room all of them take up, in bytes.
+    pub fn size(&self) -> u64 {
+        let files = |folder: &Path| fs::read_dir(folder).into_iter().flatten().flatten();
+        files(&self.root)
+            .flat_map(|folder| files(&folder.path()))
+            .filter(|file| {
+                file.path()
+                    .extension()
+                    .is_some_and(|ending| ending == "version")
+            })
+            .filter_map(|file| Some(file.metadata().ok()?.len()))
+            .sum()
+    }
+
+    /// Deletes every version of every file.
+    pub fn clear(&self) -> io::Result<()> {
+        remove_folder(&self.root)
+    }
+}
+
+fn remove_folder(folder: &Path) -> io::Result<()> {
+    match fs::remove_dir_all(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
     }
 }
 

@@ -499,10 +499,6 @@ impl Buffer {
         cx.notify();
     }
 
-    pub fn is_saving(&self) -> bool {
-        self.saving
-    }
-
     /// Looks whether the file on disk is still the one that was read. Without
     /// unsaved changes the new contents simply replace the old ones, as one step
     /// that can be undone.

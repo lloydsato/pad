@@ -24,7 +24,9 @@ use pad_core::{
 };
 
 pub use files::{GoTo, open_windows, prepare_to_quit, quit, schedule_session_save};
-pub use restore::{Wish, act_in_front, open_files, open_new_window, open_text, restore};
+pub use restore::{
+    Wish, act_in_front, open_files, open_from_outside, open_new_window, open_text, restore,
+};
 pub use sidebar::file_icon;
 
 use crate::{

@@ -305,7 +305,8 @@ impl EditorView {
             return Outcome::default();
         }
         let settings = cx.settings();
-        let options = settings.options();
+        let mut options = settings.options();
+        options.line_length = self.line_length(cx);
         let pastes = matches!(
             command,
             Command::Paste | Command::PastePlain | Command::CopyAppend
@@ -776,6 +777,12 @@ impl EditorView {
         self.metrics.as_ref().map_or(8.0, |metrics| metrics.cell)
     }
 
+    /// How long lines should be at most: what the project says, or what is set.
+    fn line_length(&self, cx: &gpui::App) -> usize {
+        let wished = self.buffer.read(cx).line_length();
+        wished.unwrap_or(cx.settings().wrap_column)
+    }
+
     /// Wraps lines to a width, if they are wrapped.
     fn rewrap(&mut self, text_width: Pixels, is_new: bool, cx: &mut Context<Self>) {
         let cell = self.cell();
@@ -783,7 +790,7 @@ impl EditorView {
         let wrap_width = match self.wrap(cx) {
             Wrap::Off => None,
             Wrap::Window => Some(width),
-            Wrap::Column => Some((cell * cx.settings().wrap_column as f32).min(width)),
+            Wrap::Column => Some((cell * self.line_length(cx) as f32).min(width)),
         }
         .map(|width| width.max(cell * 8.0));
         let top = self.top_line(cx);

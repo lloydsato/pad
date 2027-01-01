@@ -25,7 +25,7 @@ impl EditorView {
         text.to_utf16(range.start)..text.to_utf16(range.end)
     }
 
-    fn from_utf16(&self, range: &Range<usize>, cx: &gpui::App) -> Range<usize> {
+    fn range_of_utf16(&self, range: &Range<usize>, cx: &gpui::App) -> Range<usize> {
         let text = self.buffer.read(cx).document.text();
         let start = text.from_utf16(range.start);
         start..text.from_utf16(range.end).max(start)
@@ -41,7 +41,7 @@ impl EditorView {
     ) {
         let target = match (range, &self.composing) {
             (Some(range), _) => {
-                let range = self.from_utf16(&range, cx);
+                let range = self.range_of_utf16(&range, cx);
                 let primary = match &self.composing {
                     Some(composing) => composing.get(self.selections().primary_index()).cloned(),
                     None => Some(self.selections().primary().range()),
@@ -83,7 +83,7 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<String> {
-        let range = self.from_utf16(&range, cx);
+        let range = self.range_of_utf16(&range, cx);
         adjusted.replace(self.to_utf16(range.clone(), cx));
         let text = self.buffer.read(cx).document.text();
         Some(text.slice(range).into_owned())
@@ -111,7 +111,7 @@ impl EntityInputHandler for EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let range = self.from_utf16(&range, cx);
+        let range = self.range_of_utf16(&range, cx);
         let selection = Selection::new(range.start, range.end);
         self.select(Selections::single(selection), window, cx);
         self.follow = pad_core::editor::Scroll::Jump;
@@ -225,7 +225,7 @@ impl EntityInputHandler for EditorView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
-        let range = self.from_utf16(&range, cx);
+        let range = self.range_of_utf16(&range, cx);
         let frame = self.frame.as_ref()?;
         let start = frame.place_of(range.start)?;
         let end = frame

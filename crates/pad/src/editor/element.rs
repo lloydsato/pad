@@ -562,10 +562,10 @@ impl EditorView {
             |window| {
                 let is_empty = self.buffer.read(cx).document.text().is_empty();
                 if is_empty && self.composing.is_none() {
-                    let style = window.text_style();
+                    let (font, ..) = self.font(window, cx);
                     let run = TextRun {
                         len: placeholder.len(),
-                        font: style.font(),
+                        font,
                         color: skin.ink_faint,
                         background_color: None,
                         underline: None,
@@ -744,7 +744,13 @@ impl EditorView {
             let x = (frame.origin_x + px(x)).round();
             Bounds::from_corners(point(x, from), point(x + px(1.0), to))
         };
-        for &column in &settings.rulers {
+        // What a project wants takes the place of what is set here.
+        let wished = self.buffer.read(cx).line_length();
+        let rulers = match &wished {
+            Some(column) if !settings.rulers.is_empty() => std::slice::from_ref(column),
+            _ => settings.rulers.as_slice(),
+        };
+        for &column in rulers {
             let bounds = vertical(
                 column as f32 * cell,
                 frame.bounds.top(),

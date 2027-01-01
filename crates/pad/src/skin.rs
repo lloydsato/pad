@@ -63,7 +63,8 @@ pub fn hsla(color: Color) -> Hsla {
 }
 
 impl Skin {
-    pub fn new(theme: &Theme) -> Self {
+    /// `is_ruled` is for lines on themes that have none of their own.
+    pub fn new(theme: &Theme, is_ruled: bool) -> Self {
         let c = &theme.colors;
         let ink = hsla(c.ink);
         let looks = Style::ALL
@@ -81,7 +82,7 @@ impl Skin {
         Self {
             name: theme.name.clone().into(),
             is_dark: theme.is_dark,
-            is_ruled: theme.is_ruled,
+            is_ruled: theme.is_ruled || is_ruled,
             margin_style: theme.margin,
             desk: hsla(c.desk),
             sheet: hsla(c.sheet),

@@ -17,9 +17,12 @@ const CHARACTER: f32 = 1.1;
 /// Characters after this many do not fit.
 const LONGEST: usize = 64;
 
+/// The strokes that words are drawn as.
+type Strokes = Rc<[(Bounds<Pixels>, Hsla)]>;
+
 #[derive(Default)]
 pub struct Map {
-    drawn: Option<(Key, Rc<[(Bounds<Pixels>, Hsla)]>)>,
+    drawn: Option<(Key, Strokes)>,
 }
 
 /// What a drawing of the map depends on.

@@ -874,7 +874,8 @@ impl Palette {
             let state = cx.state();
             let theme = state.themes.iter().find(|theme| theme.name == *item.title);
             if let Some(theme) = theme.cloned() {
-                skin::set(skin::Skin::new(&theme), cx);
+                let is_ruled = cx.settings().ruled_paper;
+                skin::set(skin::Skin::new(&theme, is_ruled), cx);
                 cx.refresh_windows();
             }
         } else if goes_somewhere && let Some(view) = self.view(cx) {
@@ -1241,7 +1242,7 @@ fn readable_time(time: std::time::SystemTime) -> String {
     format!("{}, {clock}", then.strftime("%-d %B %Y"))
 }
 
-fn readable_size(bytes: u64) -> String {
+pub fn readable_size(bytes: u64) -> String {
     match bytes {
         0..1_000 => count(bytes as usize, "byte", "bytes"),
         1_000..1_000_000 => format!("{:.1} KB", bytes as f64 / 1e3),

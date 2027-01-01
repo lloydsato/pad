@@ -14,7 +14,7 @@ use crate::{
     buffer::{Buffer, Conflict},
     commands::{self, AppCommand, Do},
     editor::EditorView,
-    macros,
+    frame, macros,
     menu::Line,
     skin::{ActiveSkin, Skin},
     state::AppState,
@@ -114,7 +114,7 @@ impl Workspace {
                                 Line::command("quit", cx),
                             ])
                             .collect();
-                        let position = point(px(12.0), px(TITLE_BAR));
+                        let position = frame::inset(window) + point(px(12.0), px(TITLE_BAR));
                         this.open_menu(lines, position, Anchor::TopLeft, window, cx);
                     }))
                     .into_any_element()
@@ -166,7 +166,9 @@ impl Workspace {
                         has_map,
                         cx,
                     ))
-                    .when(!IS_MAC, |this| this.child(window_buttons(window, cx))),
+                    .when(frame::has_own_buttons(window), |this| {
+                        this.child(window_buttons(window, cx))
+                    }),
             )
     }
 
@@ -211,7 +213,7 @@ impl Workspace {
                     .child(ui::command_button("new-note", Icon::Plus, 26.0, false, cx)),
             )
             .child(
-                // The empty rest of the bar: a double click makes a new note.
+                // The empty rest of the bar, to drop a tab at the end.
                 div()
                     .id("tab-space")
                     .flex_1()
@@ -545,14 +547,14 @@ impl Workspace {
     fn drag_edge(
         &mut self,
         event: &gpui::DragMoveEvent<Edge>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let position = event.event.position;
         let edge = *event.drag(cx);
         match edge {
             Edge::Sidebar => {
-                let width = f32::from(position.x);
+                let width = f32::from(position.x - frame::inset(window).x);
                 // Dragging it almost shut closes it.
                 self.sidebar_open = width > 110.0;
                 self.sidebar_width = width.clamp(180.0, 520.0);
@@ -619,21 +621,18 @@ impl Workspace {
         let (parts, symbols) = {
             let buffer = buffer.read(cx);
             let mut parts: Vec<String> = match &buffer.path {
-                Some(path) => {
-                    let shown = self
-                        .folders
-                        .iter()
-                        .find_map(|folder| {
-                            let rest = path.strip_prefix(folder).ok()?;
-                            let name = folder.file_name()?.to_string_lossy().into_owned();
-                            Some(std::iter::once(name).chain(parts_of(rest)).collect())
-                        })
-                        .unwrap_or_else(|| {
-                            let short = readable_path(path);
-                            parts_of(std::path::Path::new(&short)).collect::<Vec<_>>()
-                        });
-                    shown
-                }
+                Some(path) => self
+                    .folders
+                    .iter()
+                    .find_map(|folder| {
+                        let rest = path.strip_prefix(folder).ok()?;
+                        let name = folder.file_name()?.to_string_lossy().into_owned();
+                        Some(std::iter::once(name).chain(parts_of(rest)).collect())
+                    })
+                    .unwrap_or_else(|| {
+                        let short = readable_path(path);
+                        parts_of(std::path::Path::new(&short)).collect()
+                    }),
                 None => vec!["Notes".to_owned(), buffer.name().to_string()],
             };
             // The last few say the most.
@@ -1255,7 +1254,7 @@ fn window_buttons(window: &Window, cx: &App) -> Div {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
-        div()
+        let root = div()
             .id("window")
             .key_context("Workspace")
             .track_focus(&self.focus)
@@ -1304,6 +1303,7 @@ impl Render for Workspace {
             )
             .child(self.status_bar(&skin, cx))
             .children(self.palette.as_ref().map(|(palette, _)| palette.clone()))
-            .children(self.menu.as_ref().map(|(menu, _)| menu.clone()))
+            .children(self.menu.as_ref().map(|(menu, _)| menu.clone()));
+        frame::framed(root, window, cx)
     }
 }

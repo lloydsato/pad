@@ -164,7 +164,7 @@ pub fn apply_theme(system: WindowAppearance, cx: &mut App) {
     } else {
         &state.settings.light_theme
     };
-    let skin = skin::Skin::new(state.themes.get(name, dark));
+    let skin = skin::Skin::new(state.themes.get(name, dark), state.settings.ruled_paper);
     skin::set(skin, cx);
     cx.refresh_windows();
 }

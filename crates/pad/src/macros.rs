@@ -237,6 +237,27 @@ pub fn script_title(name: &str) -> String {
         .map_or(name.to_owned(), |stem| stem.to_string_lossy().into_owned())
 }
 
+/// What a script says about itself: its first line with a comment.
+pub fn about_script(name: &str, cx: &App) -> Option<String> {
+    let mut start = Vec::new();
+    let file = std::fs::File::open(scripts_folder(cx).join(name)).ok()?;
+    file.take(2048).read_to_end(&mut start).ok()?;
+    first_comment(&String::from_utf8_lossy(&start))
+}
+
+fn first_comment(source: &str) -> Option<String> {
+    source
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with("#!"))
+        .find_map(|line| {
+            let signs = ["#", "//", "--", ";", "REM ", "::"];
+            let text = signs.iter().find_map(|sign| line.strip_prefix(sign))?;
+            let text = text.trim().trim_end_matches('.');
+            (!text.is_empty()).then(|| text.to_owned())
+        })
+}
+
 /// Makes the folder for scripts, with a word about how they work in it.
 pub fn prepare_scripts_folder(cx: &App) -> std::io::Result<PathBuf> {
     let folder = scripts_folder(cx);
@@ -246,6 +267,45 @@ pub fn prepare_scripts_folder(cx: &App) -> std::io::Result<PathBuf> {
     }
     Ok(folder)
 }
+
+/// Puts a few scripts to start from into the folder, without touching any that
+/// are there. Says how many were added.
+pub fn add_examples(cx: &App) -> std::io::Result<usize> {
+    let folder = prepare_scripts_folder(cx)?;
+    let mut number = 0;
+    for (name, source) in EXAMPLES {
+        let path = folder.join(name);
+        if path.exists() {
+            continue;
+        }
+        std::fs::write(&path, source)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755))?;
+        }
+        number += 1;
+    }
+    Ok(number)
+}
+
+const EXAMPLES: [(&str, &str); 3] = [
+    (
+        "Number Lines.sh",
+        "#!/bin/sh\n# Puts its number in front of each line.\nexec awk '{ printf \"%d\\t%s\\n\", NR, $0 }'\n",
+    ),
+    (
+        "Count Words.sh",
+        "#!/bin/sh\n# Lists every word with how often it is there, the most frequent first.\n\
+         tr '[:upper:]' '[:lower:]' | tr -cs '[:alnum:]' '\\n' | grep . |\n  \
+         sort | uniq -c | sort -rn | sed 's/^ *//'\n",
+    ),
+    (
+        "Add File and Line.sh",
+        "#!/bin/sh\n# Writes where the text is from in front of it.\n\
+         printf '%s:%s\\n' \"${PAD_FILE:-Note}\" \"$PAD_LINE\"\nexec cat\n",
+    ),
+];
 
 const ABOUT_SCRIPTS: &str = "\
 Every program in this folder is in the menu under Tools > Scripts.
@@ -317,6 +377,7 @@ pub fn run_script(folder: &Path, name: &str, input: &ScriptInput) -> Result<Vec<
 
 fn run(program: &Path, text: &str, input: &ScriptInput) -> Result<String, String> {
     let title = script_title(&program.file_name().unwrap_or_default().to_string_lossy());
+    let is_open_ended = !text.ends_with('\n');
     let mut process = Process::new(program);
     process
         .env("PAD_LINE", input.line.to_string())
@@ -387,7 +448,13 @@ fn run(program: &Path, text: &str, input: &ScriptInput) -> Result<String, String
     if output.len() as u64 >= OUTPUT_LIMIT {
         return Err(format!("{title} wrote far too much"));
     }
-    String::from_utf8(output).map_err(|_| format!("{title} wrote something that is not text"))
+    let mut output = String::from_utf8(output)
+        .map_err(|_| format!("{title} wrote something that is not text"))?;
+    // Most tools end the last line too, even if it was not before.
+    if is_open_ended && output.ends_with('\n') {
+        output.pop();
+    }
+    Ok(output)
 }
 
 #[cfg(test)]
@@ -458,6 +525,40 @@ mod tests {
         let all = ScriptInput::new(&text, &Selections::default(), None);
         let edits = run_script(folder.path(), "upper.sh", &all).unwrap();
         assert_eq!(edits, [Edit::new(0..13, "ONE TWO THREE")]);
+    }
+
+    #[test]
+    fn scripts_say_what_they_are() {
+        let about = |source| first_comment(source);
+        assert_eq!(
+            about("#!/bin/sh\n\n#\n# Sorts it.\nsort\n").as_deref(),
+            Some("Sorts it")
+        );
+        assert_eq!(about("// One\n// Two").as_deref(), Some("One"));
+        assert_eq!(about("#!/bin/sh\nsort"), None);
+        for (name, source) in EXAMPLES {
+            assert!(about(source).is_some(), "{name}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn examples_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let run = |name: &str, text: &str| {
+            let (_, source) = EXAMPLES.iter().find(|(known, _)| *known == name).unwrap();
+            script(folder.path(), name, source);
+            let path = Some(PathBuf::from("/notes/a.txt"));
+            let input = ScriptInput::new(&Text::from(text), &Selections::default(), path);
+            let edits = run_script(folder.path(), name, &input).unwrap();
+            edits.into_iter().next().unwrap().text
+        };
+        assert_eq!(run("Number Lines.sh", "a\nb"), "1\ta\n2\tb");
+        assert_eq!(
+            run("Count Words.sh", "To be, or to\n"),
+            "2 to\n1 or\n1 be\n"
+        );
+        assert_eq!(run("Add File and Line.sh", "x\n"), "/notes/a.txt:1\nx\n");
     }
 
     #[cfg(unix)]

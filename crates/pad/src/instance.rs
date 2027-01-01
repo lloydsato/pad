@@ -171,7 +171,8 @@ pub fn hand_over_soon(folder: &Path, request: &Request, patience: Duration) -> i
 
 /// Starts the app on its own, so that the terminal is free again.
 pub fn launch() -> io::Result<()> {
-    let program = std::env::current_exe()?;
+    // Behind a link there is nothing around it that makes it an app.
+    let program = std::env::current_exe()?.canonicalize()?;
     let bundle = program
         .ancestors()
         .find(|above| above.extension().is_some_and(|ending| ending == "app"));
@@ -199,6 +200,107 @@ pub fn launch() -> io::Result<()> {
         command.process_group(0);
     }
     command.spawn().map(drop)
+}
+
+// ----- the command for terminals ---------------------------------------------------
+
+/// Where terminals look for commands.
+#[cfg(unix)]
+const COMMAND: &str = "/usr/local/bin/pad";
+
+/// Makes `pad` work in a terminal. Blocks while it asks for a password.
+#[cfg(unix)]
+pub fn install_command() -> Result<String, String> {
+    let explain = |error: io::Error| pad_core::storage::explain(&error);
+    let program = std::env::current_exe().and_then(|program| program.canonicalize());
+    let program = program.map_err(explain)?;
+    // Where the system runs an app that was never moved out of its download.
+    if program
+        .components()
+        .any(|part| part.as_os_str() == "AppTranslocation")
+    {
+        return Err("Move Pad to the Applications folder first, and open it from there".to_owned());
+    }
+    let place = Path::new(COMMAND);
+    match link_command(&program, place) {
+        Ok(()) => {}
+        Err(LinkError::Taken) => {
+            return Err(format!(
+                "{COMMAND} is another program, so it was left alone"
+            ));
+        }
+        Err(LinkError::Failed(error))
+            if error.kind() == io::ErrorKind::PermissionDenied && cfg!(target_os = "macos") =>
+        {
+            link_command_as_administrator(&program)?;
+        }
+        Err(LinkError::Failed(error)) => return Err(explain(error)),
+    }
+    Ok("You can use “pad” in the Terminal now".to_owned())
+}
+
+#[cfg(not(unix))]
+pub fn install_command() -> Result<String, String> {
+    Err("This is for macOS and Linux only".to_owned())
+}
+
+#[cfg(unix)]
+#[derive(Debug)]
+enum LinkError {
+    /// Something that is not ours has the name.
+    Taken,
+    Failed(io::Error),
+}
+
+#[cfg(unix)]
+fn link_command(program: &Path, place: &Path) -> Result<(), LinkError> {
+    match std::fs::symlink_metadata(place) {
+        Ok(there) if !there.is_symlink() => return Err(LinkError::Taken),
+        Ok(_) => {
+            let target = std::fs::read_link(place).map_err(LinkError::Failed)?;
+            if target == program {
+                return Ok(());
+            }
+            // One from before the app was moved may go, but nothing else.
+            if target.file_name() != program.file_name() {
+                return Err(LinkError::Taken);
+            }
+            std::fs::remove_file(place).map_err(LinkError::Failed)?;
+        }
+        Err(_) => {
+            if let Some(folder) = place.parent() {
+                std::fs::create_dir_all(folder).map_err(LinkError::Failed)?;
+            }
+        }
+    }
+    std::os::unix::fs::symlink(program, place).map_err(LinkError::Failed)
+}
+
+/// Has the system ask for a password, and makes the link with it.
+#[cfg(unix)]
+fn link_command_as_administrator(program: &Path) -> Result<(), String> {
+    const SCRIPT: [&str; 4] = [
+        "on run arguments",
+        "set target to quoted form of item 1 of arguments",
+        "do shell script \"mkdir -p /usr/local/bin && ln -sfn \" & target & \
+         \" /usr/local/bin/pad\" with administrator privileges",
+        "end run",
+    ];
+    let mut command = Command::new("/usr/bin/osascript");
+    for line in SCRIPT {
+        command.arg("-e").arg(line);
+    }
+    let output = command.arg(program).output();
+    let output = output.map_err(|error| pad_core::storage::explain(&error))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let said = String::from_utf8_lossy(&output.stderr).into_owned();
+    Err(if said.contains("-128") {
+        "The command was not installed".to_owned()
+    } else {
+        format!("The command could not be installed: {}", said.trim())
+    })
 }
 
 #[cfg(test)]
@@ -243,6 +345,27 @@ mod tests {
             drop(incoming.done);
             asking.join().unwrap().unwrap();
         });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_command_takes_nobody_elses_place() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let (old, new, place) = (at("old/pad"), at("new/pad"), at("bin/pad"));
+        link_command(&old, &place).unwrap();
+        assert_eq!(std::fs::read_link(&place).unwrap(), old);
+        link_command(&new, &place).unwrap();
+        link_command(&new, &place).unwrap();
+        assert_eq!(std::fs::read_link(&place).unwrap(), new);
+
+        std::fs::remove_file(&place).unwrap();
+        std::os::unix::fs::symlink(at("other"), &place).unwrap();
+        assert!(matches!(link_command(&new, &place), Err(LinkError::Taken)));
+        std::fs::remove_file(&place).unwrap();
+        std::fs::write(&place, "a program").unwrap();
+        assert!(matches!(link_command(&new, &place), Err(LinkError::Taken)));
+        assert_eq!(std::fs::read_to_string(&place).unwrap(), "a program");
     }
 
     #[test]

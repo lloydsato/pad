@@ -2,12 +2,15 @@
 //! shortcuts and the shortcut settings are all made from it, so they cannot
 //! disagree with each other.
 
-use std::{collections::HashMap, sync::OnceLock};
+use std::{collections::HashMap, rc::Rc, sync::OnceLock};
 
-use gpui::{Action, App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType};
+use gpui::{
+    Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem,
+    OperatingSystem, OsAction, SystemMenuType,
+};
 use pad_core::{
     command::{Arrangement, Command, LineAction, LineOperation, Motion, Sequence},
-    settings::Settings,
+    settings::{Settings, Shortcut},
     transform::{Blanks, Case, Convert, Digest, Sort, SortKey},
 };
 
@@ -205,6 +208,8 @@ const TEXT: Option<&str> = Some("Editor || Field");
 const PAGE: Option<&str> = Some("Editor");
 const ANYWHERE: Option<&str> = None;
 
+// One command, one line: this is a table, and long tables read best that way.
+#[rustfmt::skip]
 fn build() -> Vec<Entry> {
     use AppCommand as A;
     use Command as C;
@@ -251,13 +256,7 @@ fn build() -> Vec<Entry> {
     app!("new-note", "New Note", A::NewNote, "cmd-n, cmd-t", "=");
     app!("new-window", "New Window", A::NewWindow, "cmd-shift-n", "=");
     app!("open", "Open…", A::Open, "cmd-o", "=");
-    app!(
-        "open-folder",
-        "Open Folder…",
-        A::OpenFolder,
-        "cmd-alt-o",
-        "="
-    );
+    app!("open-folder", "Open Folder…", A::OpenFolder, "cmd-alt-o", "=");
     app!("close-folder", "Close Folder", A::CloseFolder, "", "");
     app!("save", "Save", A::Save, "cmd-s", "=");
     app!("save-as", "Save As…", A::SaveAs, "cmd-shift-s", "=");
@@ -265,35 +264,11 @@ fn build() -> Vec<Entry> {
     app!("reload", "Reload from Disk", A::Reload, "", "");
     app!("rename", "Rename…", A::Rename, "", "");
     app!("close-tab", "Close Tab", A::CloseTab, "cmd-w", "=");
-    app!(
-        "close-other-tabs",
-        "Close Other Tabs",
-        A::CloseOtherTabs,
-        "cmd-alt-w",
-        "="
-    );
-    app!(
-        "close-tabs-right",
-        "Close Tabs to the Right",
-        A::CloseTabsToTheRight,
-        "",
-        ""
-    );
+    app!("close-other-tabs", "Close Other Tabs", A::CloseOtherTabs, "cmd-alt-w", "=");
+    app!("close-tabs-right", "Close Tabs to the Right", A::CloseTabsToTheRight, "", "");
     app!("close-all-tabs", "Close All Tabs", A::CloseAllTabs, "", "");
-    app!(
-        "close-window",
-        "Close Window",
-        A::CloseWindow,
-        "cmd-shift-w",
-        "="
-    );
-    app!(
-        "reopen-closed",
-        "Reopen Closed Tab",
-        A::ReopenClosed,
-        "cmd-shift-t",
-        "="
-    );
+    app!("close-window", "Close Window", A::CloseWindow, "cmd-shift-w", "=");
+    app!("reopen-closed", "Reopen Closed Tab", A::ReopenClosed, "cmd-shift-t", "=");
     if cfg!(target_os = "macos") {
         app!("reveal", "Show in Finder", A::Reveal, "", "");
     } else {
@@ -307,545 +282,131 @@ fn build() -> Vec<Entry> {
 
     group = "Edit";
     text!("undo", "Undo", C::Undo, "cmd-z", "=");
-    text!(
-        "redo",
-        "Redo",
-        C::Redo,
-        "cmd-shift-z",
-        "ctrl-y, ctrl-shift-z"
-    );
+    text!("redo", "Redo", C::Redo, "cmd-shift-z", "ctrl-y, ctrl-shift-z");
     text!("cut", "Cut", C::Cut, "cmd-x", "ctrl-x, shift-delete");
     text!("copy", "Copy", C::Copy, "cmd-c", "ctrl-c, ctrl-insert");
-    text!(
-        "copy-append",
-        "Copy and Append",
-        C::CopyAppend,
-        "cmd-shift-c",
-        "="
-    );
+    text!("copy-append", "Copy and Append", C::CopyAppend, "cmd-shift-c", "=");
     text!("paste", "Paste", C::Paste, "cmd-v", "ctrl-v, shift-insert");
-    text!(
-        "paste-plain",
-        "Paste as Typed Text",
-        C::PastePlain,
-        "cmd-shift-v",
-        "="
-    );
-    page!(
-        "new-line-below",
-        "Insert Line Below",
-        C::NewLineBelow,
-        "cmd-enter",
-        "="
-    );
-    page!(
-        "new-line-above",
-        "Insert Line Above",
-        C::NewLineAbove,
-        "cmd-shift-enter",
-        "="
-    );
-    page!(
-        "new-line-plain",
-        "Line Break Without Indent",
-        C::NewLinePlain,
-        "shift-enter",
-        "shift-enter"
-    );
+    text!("paste-plain", "Paste as Typed Text", C::PastePlain, "cmd-shift-v", "=");
+    page!("new-line-below", "Insert Line Below", C::NewLineBelow, "cmd-enter", "=");
+    page!("new-line-above", "Insert Line Above", C::NewLineAbove, "cmd-shift-enter", "=");
+    page!("new-line-plain", "Line Break Without Indent", C::NewLinePlain, "shift-enter", "shift-enter");
     page!("indent", "Indent", C::Indent, "cmd-]", "=");
     page!("outdent", "Outdent", C::Outdent, "cmd-[, shift-tab", "=");
-    text!(
-        "transpose",
-        "Transpose Characters",
-        C::Transpose,
-        "ctrl-t",
-        ""
-    );
-    page!(
-        "toggle-comment",
-        "Toggle Comment",
-        C::ToggleLineComment,
-        "cmd-/",
-        "="
-    );
-    page!(
-        "toggle-block-comment",
-        "Toggle Block Comment",
-        C::ToggleBlockComment,
-        "cmd-alt-/",
-        "ctrl-shift-/"
-    );
-    app!(
-        "insert-date",
-        "Insert Date and Time",
-        A::InsertDate,
-        "",
-        "f5"
-    );
-    app!(
-        "insert-snippet",
-        "Insert Snippet…",
-        A::InsertSnippet,
-        "",
-        ""
-    );
-    app!(
-        "complete",
-        "Complete Word",
-        A::Complete,
-        "ctrl-space, alt-escape",
-        "ctrl-space"
-    );
+    text!("transpose", "Transpose Characters", C::Transpose, "ctrl-t", "");
+    page!("toggle-comment", "Toggle Comment", C::ToggleLineComment, "cmd-/", "=");
+    page!("toggle-block-comment", "Toggle Block Comment", C::ToggleBlockComment, "cmd-alt-/", "ctrl-shift-/");
+    app!("insert-date", "Insert Date and Time", A::InsertDate, "", "f5");
+    app!("insert-snippet", "Insert Snippet…", A::InsertSnippet, "", "");
+    app!("complete", "Complete Word", A::Complete, "ctrl-space, alt-escape", "ctrl-space");
 
     group = "Lines";
-    page!(
-        "duplicate-lines",
-        "Duplicate Lines",
-        C::DuplicateLines,
-        "cmd-shift-d",
-        "="
-    );
-    page!(
-        "delete-lines",
-        "Delete Lines",
-        C::DeleteLines,
-        "cmd-shift-k",
-        "ctrl-shift-k"
-    );
-    page!(
-        "move-lines-up",
-        "Move Lines Up",
-        C::MoveLinesUp,
-        "alt-up",
-        "alt-up"
-    );
-    page!(
-        "move-lines-down",
-        "Move Lines Down",
-        C::MoveLinesDown,
-        "alt-down",
-        "alt-down"
-    );
+    page!("duplicate-lines", "Duplicate Lines", C::DuplicateLines, "cmd-shift-d", "=");
+    page!("delete-lines", "Delete Lines", C::DeleteLines, "cmd-shift-k", "ctrl-shift-k");
+    page!("move-lines-up", "Move Lines Up", C::MoveLinesUp, "alt-up", "alt-up");
+    page!("move-lines-down", "Move Lines Down", C::MoveLinesDown, "alt-down", "alt-down");
     page!("join-lines", "Join Lines", C::JoinLines, "ctrl-j", "ctrl-j");
     let sort = |key, descending| C::Lines(LineOperation::Sort(Sort { key, descending }));
     page!("sort-lines", "Sort Lines", sort(SortKey::Natural, false));
-    page!(
-        "sort-lines-descending",
-        "Sort Lines, Last First",
-        sort(SortKey::Natural, true)
-    );
-    page!(
-        "sort-lines-exact",
-        "Sort Lines by Exact Characters",
-        sort(SortKey::Exact, false)
-    );
-    page!(
-        "sort-lines-number",
-        "Sort Lines by Number",
-        sort(SortKey::Number, false)
-    );
-    page!(
-        "sort-lines-number-descending",
-        "Sort Lines by Number, Largest First",
-        sort(SortKey::Number, true)
-    );
-    page!(
-        "sort-lines-length",
-        "Sort Lines by Length",
-        sort(SortKey::Length, false)
-    );
-    page!(
-        "reverse-lines",
-        "Reverse Lines",
-        C::Lines(LineOperation::Reverse)
-    );
-    page!(
-        "shuffle-lines",
-        "Shuffle Lines",
-        C::Lines(LineOperation::Shuffle)
-    );
-    page!(
-        "unique-lines",
-        "Remove Duplicate Lines",
-        C::Lines(LineOperation::RemoveDuplicates)
-    );
-    page!(
-        "unique-neighbours",
-        "Remove Repeated Lines",
-        C::Lines(LineOperation::RemoveConsecutiveDuplicates)
-    );
-    page!(
-        "remove-empty-lines",
-        "Remove Empty Lines",
-        C::Lines(LineOperation::RemoveEmpty)
-    );
-    page!(
-        "collapse-empty-lines",
-        "Collapse Empty Lines",
-        C::Lines(LineOperation::CollapseEmpty)
-    );
-    page!(
-        "trim-trailing",
-        "Remove Trailing Blanks",
-        C::Lines(LineOperation::Trim(Blanks::Trailing))
-    );
-    page!(
-        "trim-leading",
-        "Remove Leading Blanks",
-        C::Lines(LineOperation::Trim(Blanks::Leading))
-    );
-    page!(
-        "trim-both",
-        "Remove Leading and Trailing Blanks",
-        C::Lines(LineOperation::Trim(Blanks::Both))
-    );
-    page!(
-        "trim-inner",
-        "Collapse Blanks Between Words",
-        C::Lines(LineOperation::Trim(Blanks::Inner))
-    );
-    page!(
-        "tabs-to-spaces",
-        "Turn Tabs into Spaces",
-        C::Lines(LineOperation::TabsToSpaces {
-            leading_only: false
-        })
-    );
-    page!(
-        "spaces-to-tabs",
-        "Turn Indentation into Tabs",
-        C::Lines(LineOperation::SpacesToTabs)
-    );
-    page!(
-        "wrap-lines",
-        "Break Lines at 80 Characters",
-        C::Lines(LineOperation::Wrap(80))
-    );
+    page!("sort-lines-descending", "Sort Lines, Last First", sort(SortKey::Natural, true));
+    page!("sort-lines-exact", "Sort Lines by Exact Characters", sort(SortKey::Exact, false));
+    page!("sort-lines-number", "Sort Lines by Number", sort(SortKey::Number, false));
+    page!("sort-lines-number-descending", "Sort Lines by Number, Largest First", sort(SortKey::Number, true));
+    page!("sort-lines-length", "Sort Lines by Length", sort(SortKey::Length, false));
+    page!("reverse-lines", "Reverse Lines", C::Lines(LineOperation::Reverse));
+    page!("shuffle-lines", "Shuffle Lines", C::Lines(LineOperation::Shuffle));
+    page!("unique-lines", "Remove Duplicate Lines", C::Lines(LineOperation::RemoveDuplicates));
+    page!("unique-neighbours", "Remove Repeated Lines", C::Lines(LineOperation::RemoveConsecutiveDuplicates));
+    page!("remove-empty-lines", "Remove Empty Lines", C::Lines(LineOperation::RemoveEmpty));
+    page!("collapse-empty-lines", "Collapse Empty Lines", C::Lines(LineOperation::CollapseEmpty));
+    page!("trim-trailing", "Remove Trailing Blanks", C::Lines(LineOperation::Trim(Blanks::Trailing)));
+    page!("trim-leading", "Remove Leading Blanks", C::Lines(LineOperation::Trim(Blanks::Leading)));
+    page!("trim-both", "Remove Leading and Trailing Blanks", C::Lines(LineOperation::Trim(Blanks::Both)));
+    page!("trim-inner", "Collapse Blanks Between Words", C::Lines(LineOperation::Trim(Blanks::Inner)));
+    page!("tabs-to-spaces", "Turn Tabs into Spaces", C::Lines(LineOperation::TabsToSpaces { leading_only: false }));
+    page!("spaces-to-tabs", "Turn Indentation into Tabs", C::Lines(LineOperation::SpacesToTabs));
+    page!("wrap-lines", "Break Long Lines", C::Lines(LineOperation::Wrap(None)));
 
     group = "Text";
-    page!(
-        "upper-case",
-        "UPPER CASE",
-        C::ChangeCase(Case::Upper),
-        "cmd-k cmd-u",
-        "="
-    );
-    page!(
-        "lower-case",
-        "lower case",
-        C::ChangeCase(Case::Lower),
-        "cmd-k cmd-l",
-        "="
-    );
+    page!("upper-case", "UPPER CASE", C::ChangeCase(Case::Upper), "cmd-k cmd-u", "=");
+    page!("lower-case", "lower case", C::ChangeCase(Case::Lower), "cmd-k cmd-l", "=");
     page!("title-case", "Title Case", C::ChangeCase(Case::Title));
-    page!(
-        "sentence-case",
-        "Sentence case",
-        C::ChangeCase(Case::Sentence)
-    );
+    page!("sentence-case", "Sentence case", C::ChangeCase(Case::Sentence));
     page!("invert-case", "iNVERT cASE", C::ChangeCase(Case::Invert));
     page!("camel-case", "camelCase", C::ChangeCase(Case::Camel));
     page!("pascal-case", "PascalCase", C::ChangeCase(Case::Pascal));
     page!("snake-case", "snake_case", C::ChangeCase(Case::Snake));
     page!("kebab-case", "kebab-case", C::ChangeCase(Case::Kebab));
-    page!(
-        "constant-case",
-        "CONSTANT_CASE",
-        C::ChangeCase(Case::Constant)
-    );
+    page!("constant-case", "CONSTANT_CASE", C::ChangeCase(Case::Constant));
 
     group = "Convert";
-    page!(
-        "format-json",
-        "Format JSON",
-        C::Convert(Convert::JsonFormat)
-    );
-    page!(
-        "minify-json",
-        "Minify JSON",
-        C::Convert(Convert::JsonMinify)
-    );
+    page!("format-json", "Format JSON", C::Convert(Convert::JsonFormat));
+    page!("minify-json", "Minify JSON", C::Convert(Convert::JsonMinify));
     page!("format-xml", "Format XML", C::Convert(Convert::XmlFormat));
     page!("minify-xml", "Minify XML", C::Convert(Convert::XmlMinify));
-    page!(
-        "base64-encode",
-        "Base64 Encode",
-        C::Convert(Convert::Base64Encode)
-    );
-    page!(
-        "base64-decode",
-        "Base64 Decode",
-        C::Convert(Convert::Base64Decode)
-    );
+    page!("base64-encode", "Base64 Encode", C::Convert(Convert::Base64Encode));
+    page!("base64-decode", "Base64 Decode", C::Convert(Convert::Base64Decode));
     page!("url-encode", "URL Encode", C::Convert(Convert::UrlEncode));
     page!("url-decode", "URL Decode", C::Convert(Convert::UrlDecode));
-    page!(
-        "html-encode",
-        "Escape HTML",
-        C::Convert(Convert::HtmlEncode)
-    );
-    page!(
-        "html-decode",
-        "Unescape HTML",
-        C::Convert(Convert::HtmlDecode)
-    );
-    page!(
-        "json-escape",
-        "Escape as JSON String",
-        C::Convert(Convert::JsonEscape)
-    );
-    page!(
-        "json-unescape",
-        "Unescape JSON String",
-        C::Convert(Convert::JsonUnescape)
-    );
+    page!("html-encode", "Escape HTML", C::Convert(Convert::HtmlEncode));
+    page!("html-decode", "Unescape HTML", C::Convert(Convert::HtmlDecode));
+    page!("json-escape", "Escape as JSON String", C::Convert(Convert::JsonEscape));
+    page!("json-unescape", "Unescape JSON String", C::Convert(Convert::JsonUnescape));
     page!("hex-encode", "Text to Hex", C::Convert(Convert::HexEncode));
     page!("hex-decode", "Hex to Text", C::Convert(Convert::HexDecode));
-    page!(
-        "unicode-compose",
-        "Compose Accents (NFC)",
-        C::Convert(Convert::UnicodeCompose)
-    );
-    page!(
-        "unicode-decompose",
-        "Decompose Accents (NFD)",
-        C::Convert(Convert::UnicodeDecompose)
-    );
+    page!("unicode-compose", "Compose Accents (NFC)", C::Convert(Convert::UnicodeCompose));
+    page!("unicode-decompose", "Decompose Accents (NFD)", C::Convert(Convert::UnicodeDecompose));
     page!("hash-md5", "Replace with MD5", C::Hash(Digest::Md5));
     page!("hash-sha1", "Replace with SHA-1", C::Hash(Digest::Sha1));
-    page!(
-        "hash-sha256",
-        "Replace with SHA-256",
-        C::Hash(Digest::Sha256)
-    );
-    page!(
-        "hash-sha512",
-        "Replace with SHA-512",
-        C::Hash(Digest::Sha512)
-    );
+    page!("hash-sha256", "Replace with SHA-256", C::Hash(Digest::Sha256));
+    page!("hash-sha512", "Replace with SHA-512", C::Hash(Digest::Sha512));
 
     group = "Selection";
     text!("select-all", "Select All", C::SelectAll, "cmd-a", "=");
     page!("select-line", "Select Line", C::SelectLine, "cmd-l", "=");
     page!("select-word", "Select Word", C::SelectWord, "", "");
     page!("select-paragraph", "Select Paragraph", C::SelectParagraph);
-    page!(
-        "select-brackets",
-        "Select Between Brackets",
-        C::SelectBrackets,
-        "cmd-shift-b",
-        "="
-    );
-    page!(
-        "expand-selection",
-        "Expand Selection",
-        C::Expand,
-        "ctrl-shift-right",
-        "alt-shift-right"
-    );
-    page!(
-        "shrink-selection",
-        "Shrink Selection",
-        C::Shrink,
-        "ctrl-shift-left",
-        "alt-shift-left"
-    );
-    page!(
-        "select-next",
-        "Select Next Occurrence",
-        C::SelectNext,
-        "cmd-d",
-        "="
-    );
-    page!(
-        "select-previous",
-        "Select Previous Occurrence",
-        C::SelectPrevious,
-        "ctrl-cmd-d",
-        ""
-    );
-    page!(
-        "skip-next",
-        "Skip to Next Occurrence",
-        C::SkipNext,
-        "cmd-k cmd-d",
-        "="
-    );
-    page!(
-        "select-all-occurrences",
-        "Select All Occurrences",
-        C::SelectAllOccurrences,
-        "cmd-shift-l",
-        "="
-    );
-    page!(
-        "remove-last-caret",
-        "Undo Last Cursor",
-        C::RemoveLastCaret,
-        "cmd-u",
-        "="
-    );
-    page!(
-        "add-caret-above",
-        "Add Cursor Above",
-        C::AddCaretAbove,
-        "cmd-alt-up",
-        "ctrl-alt-up"
-    );
-    page!(
-        "add-caret-below",
-        "Add Cursor Below",
-        C::AddCaretBelow,
-        "cmd-alt-down",
-        "ctrl-alt-down"
-    );
-    page!(
-        "split-into-lines",
-        "Split Selection into Lines",
-        C::SplitIntoLines,
-        "alt-shift-i",
-        "alt-shift-i"
-    );
+    page!("select-brackets", "Select Between Brackets", C::SelectBrackets, "cmd-shift-b", "=");
+    page!("expand-selection", "Expand Selection", C::Expand, "ctrl-shift-right", "alt-shift-right");
+    page!("shrink-selection", "Shrink Selection", C::Shrink, "ctrl-shift-left", "alt-shift-left");
+    page!("select-next", "Select Next Occurrence", C::SelectNext, "cmd-d", "=");
+    page!("select-previous", "Select Previous Occurrence", C::SelectPrevious, "ctrl-cmd-d", "");
+    page!("skip-next", "Skip to Next Occurrence", C::SkipNext, "cmd-k cmd-d", "=");
+    page!("select-all-occurrences", "Select All Occurrences", C::SelectAllOccurrences, "cmd-shift-l", "=");
+    page!("remove-last-caret", "Undo Last Cursor", C::RemoveLastCaret, "cmd-u", "=");
+    page!("add-caret-above", "Add Cursor Above", C::AddCaretAbove, "cmd-alt-up", "ctrl-alt-up");
+    page!("add-caret-below", "Add Cursor Below", C::AddCaretBelow, "cmd-alt-down", "ctrl-alt-down");
+    page!("split-into-lines", "Split Selection into Lines", C::SplitIntoLines, "alt-shift-i", "alt-shift-i");
     page!("align-carets", "Align Cursors", C::AlignCarets);
-    page!(
-        "insert-numbers",
-        "Number the Cursors",
-        C::InsertSequence(Sequence::default())
-    );
-    page!(
-        "rotate-selections",
-        "Rotate Selected Texts",
-        C::Arrange(Arrangement::RotateForward)
-    );
-    page!(
-        "rotate-selections-back",
-        "Rotate Selected Texts Backwards",
-        C::Arrange(Arrangement::RotateBackward)
-    );
-    page!(
-        "sort-selections",
-        "Sort Selected Texts",
-        C::Arrange(Arrangement::Sort(Sort::default()))
-    );
-    page!(
-        "reverse-selections",
-        "Reverse Selected Texts",
-        C::Arrange(Arrangement::Reverse)
-    );
+    page!("insert-numbers", "Number the Cursors", C::InsertSequence(Sequence::default()));
+    page!("rotate-selections", "Rotate Selected Texts", C::Arrange(Arrangement::RotateForward));
+    page!("rotate-selections-back", "Rotate Selected Texts Backwards", C::Arrange(Arrangement::RotateBackward));
+    page!("sort-selections", "Sort Selected Texts", C::Arrange(Arrangement::Sort(Sort::default())));
+    page!("reverse-selections", "Reverse Selected Texts", C::Arrange(Arrangement::Reverse));
     page!("swap-ends", "Go to Other End of Selection", C::SwapEnds);
     text!("cancel", "Cancel", C::Cancel, "escape", "escape");
 
     group = "Find";
     app!("find", "Find…", A::Find, "cmd-f", "=");
-    app!(
-        "replace",
-        "Find and Replace…",
-        A::Replace,
-        "cmd-alt-f",
-        "ctrl-h"
-    );
-    app!(
-        "find-next",
-        "Find Next",
-        A::FindNext,
-        "cmd-g, f3",
-        "f3, ctrl-g"
-    );
-    app!(
-        "find-previous",
-        "Find Previous",
-        A::FindPrevious,
-        "cmd-shift-g, shift-f3",
-        "shift-f3, ctrl-shift-g"
-    );
-    app!(
-        "use-selection-for-find",
-        "Use Selection for Find",
-        A::UseSelectionForFind,
-        "cmd-e",
-        "="
-    );
-    app!(
-        "find-in-files",
-        "Find in Files…",
-        A::FindInFiles,
-        "cmd-shift-f",
-        "="
-    );
-    app!(
-        "filter-lines",
-        "Filter Lines…",
-        A::FilterLines,
-        "cmd-alt-l",
-        "="
-    );
+    app!("replace", "Find and Replace…", A::Replace, "cmd-alt-f", "ctrl-h");
+    app!("find-next", "Find Next", A::FindNext, "cmd-g, f3", "f3, ctrl-g");
+    app!("find-previous", "Find Previous", A::FindPrevious, "cmd-shift-g, shift-f3", "shift-f3, ctrl-shift-g");
+    app!("use-selection-for-find", "Use Selection for Find", A::UseSelectionForFind, "cmd-e", "=");
+    app!("find-in-files", "Find in Files…", A::FindInFiles, "cmd-shift-f", "=");
+    app!("filter-lines", "Filter Lines…", A::FilterLines, "cmd-alt-l", "=");
 
     group = "Go";
-    app!(
-        "command-palette",
-        "Command Palette…",
-        A::Palette,
-        "cmd-shift-p",
-        "ctrl-shift-p, f1"
-    );
+    app!("command-palette", "Command Palette…", A::Palette, "cmd-shift-p", "ctrl-shift-p, f1");
     app!("go-to-file", "Go to File…", A::GoToFile, "cmd-p", "=");
-    app!(
-        "go-to-line",
-        "Go to Line…",
-        A::GoToLine,
-        "ctrl-g",
-        "ctrl-alt-g"
-    );
-    app!(
-        "go-to-symbol",
-        "Go to Symbol…",
-        A::GoToSymbol,
-        "cmd-shift-o",
-        "="
-    );
+    app!("go-to-line", "Go to Line…", A::GoToLine, "ctrl-g", "ctrl-alt-g");
+    app!("go-to-symbol", "Go to Symbol…", A::GoToSymbol, "cmd-shift-o", "=");
     app!("go-back", "Back", A::GoBack, "ctrl--", "alt-left");
-    app!(
-        "go-forward",
-        "Forward",
-        A::GoForward,
-        "ctrl-shift--",
-        "alt-right"
-    );
-    page!(
-        "matching-bracket",
-        "Matching Bracket",
-        C::Move(M::MatchingBracket),
-        "ctrl-m",
-        "ctrl-m"
-    );
-    page!(
-        "next-change",
-        "Next Change",
-        C::Move(M::NextChange),
-        "ctrl-alt-down",
-        "alt-f5"
-    );
-    page!(
-        "previous-change",
-        "Previous Change",
-        C::Move(M::PreviousChange),
-        "ctrl-alt-up",
-        "alt-shift-f5"
-    );
-    app!(
-        "next-tab",
-        "Next Tab",
-        A::NextTab,
-        "ctrl-tab, cmd-shift-]",
-        "ctrl-tab, ctrl-pagedown"
-    );
-    app!(
-        "previous-tab",
-        "Previous Tab",
-        A::PreviousTab,
-        "ctrl-shift-tab, cmd-shift-[",
-        "ctrl-shift-tab, ctrl-pageup"
-    );
+    app!("go-forward", "Forward", A::GoForward, "ctrl-shift--", "alt-right");
+    page!("matching-bracket", "Matching Bracket", C::Move(M::MatchingBracket), "ctrl-m", "ctrl-m");
+    page!("next-change", "Next Change", C::Move(M::NextChange), "ctrl-alt-down", "alt-f5");
+    page!("previous-change", "Previous Change", C::Move(M::PreviousChange), "ctrl-alt-up", "alt-shift-f5");
+    app!("next-tab", "Next Tab", A::NextTab, "ctrl-tab, cmd-shift-]", "ctrl-tab, ctrl-pagedown");
+    app!("previous-tab", "Previous Tab", A::PreviousTab, "ctrl-shift-tab, cmd-shift-[", "ctrl-shift-tab, ctrl-pageup");
     app!("other-side", "Other Side", A::OtherSide, "ctrl-`", "ctrl-`");
     app!("tab-1", "Tab 1", A::Tab(1), "cmd-1", "alt-1");
     app!("tab-2", "Tab 2", A::Tab(2), "cmd-2", "alt-2");
@@ -858,105 +419,23 @@ fn build() -> Vec<Entry> {
     app!("tab-last", "Last Tab", A::Tab(0), "cmd-9", "alt-9");
 
     group = "Marks";
-    page!(
-        "toggle-bookmark",
-        "Toggle Bookmark",
-        C::ToggleBookmark,
-        "cmd-f2, cmd-shift-m",
-        "="
-    );
-    page!(
-        "next-bookmark",
-        "Next Bookmark",
-        C::Move(M::NextBookmark),
-        "f2",
-        "f2"
-    );
-    page!(
-        "previous-bookmark",
-        "Previous Bookmark",
-        C::Move(M::PreviousBookmark),
-        "shift-f2",
-        "shift-f2"
-    );
+    page!("toggle-bookmark", "Toggle Bookmark", C::ToggleBookmark, "cmd-f2, cmd-shift-m", "=");
+    page!("next-bookmark", "Next Bookmark", C::Move(M::NextBookmark), "f2", "f2");
+    page!("previous-bookmark", "Previous Bookmark", C::Move(M::PreviousBookmark), "shift-f2", "shift-f2");
     page!("clear-bookmarks", "Remove All Bookmarks", C::ClearBookmarks);
     page!("invert-bookmarks", "Invert Bookmarks", C::InvertBookmarks);
-    page!(
-        "copy-bookmarked",
-        "Copy Bookmarked Lines",
-        C::BookmarkedLines(LineAction::Copy)
-    );
-    page!(
-        "cut-bookmarked",
-        "Cut Bookmarked Lines",
-        C::BookmarkedLines(LineAction::Cut)
-    );
-    page!(
-        "remove-bookmarked",
-        "Delete Bookmarked Lines",
-        C::BookmarkedLines(LineAction::Remove)
-    );
-    page!(
-        "keep-bookmarked",
-        "Keep Only Bookmarked Lines",
-        C::BookmarkedLines(LineAction::Keep)
-    );
-    page!(
-        "mark-yellow",
-        "Highlight in Yellow",
-        C::ToggleMark(0),
-        "ctrl-1",
-        "ctrl-1"
-    );
-    page!(
-        "mark-green",
-        "Highlight in Green",
-        C::ToggleMark(1),
-        "ctrl-2",
-        "ctrl-2"
-    );
-    page!(
-        "mark-pink",
-        "Highlight in Pink",
-        C::ToggleMark(2),
-        "ctrl-3",
-        "ctrl-3"
-    );
-    page!(
-        "mark-blue",
-        "Highlight in Blue",
-        C::ToggleMark(3),
-        "ctrl-4",
-        "ctrl-4"
-    );
-    page!(
-        "mark-orange",
-        "Highlight in Orange",
-        C::ToggleMark(4),
-        "ctrl-5",
-        "ctrl-5"
-    );
-    page!(
-        "clear-marks",
-        "Remove All Highlights",
-        C::ClearMarks(None),
-        "ctrl-0",
-        "ctrl-6"
-    );
-    page!(
-        "next-mark",
-        "Next Highlight",
-        C::Move(M::NextMark(None)),
-        "alt-f2",
-        "alt-f2"
-    );
-    page!(
-        "previous-mark",
-        "Previous Highlight",
-        C::Move(M::PreviousMark(None)),
-        "alt-shift-f2",
-        "alt-shift-f2"
-    );
+    page!("copy-bookmarked", "Copy Bookmarked Lines", C::BookmarkedLines(LineAction::Copy));
+    page!("cut-bookmarked", "Cut Bookmarked Lines", C::BookmarkedLines(LineAction::Cut));
+    page!("remove-bookmarked", "Delete Bookmarked Lines", C::BookmarkedLines(LineAction::Remove));
+    page!("keep-bookmarked", "Keep Only Bookmarked Lines", C::BookmarkedLines(LineAction::Keep));
+    page!("mark-yellow", "Highlight in Yellow", C::ToggleMark(0), "ctrl-1", "ctrl-1");
+    page!("mark-green", "Highlight in Green", C::ToggleMark(1), "ctrl-2", "ctrl-2");
+    page!("mark-pink", "Highlight in Pink", C::ToggleMark(2), "ctrl-3", "ctrl-3");
+    page!("mark-blue", "Highlight in Blue", C::ToggleMark(3), "ctrl-4", "ctrl-4");
+    page!("mark-orange", "Highlight in Orange", C::ToggleMark(4), "ctrl-5", "ctrl-5");
+    page!("clear-marks", "Remove All Highlights", C::ClearMarks(None), "ctrl-0", "ctrl-6");
+    page!("next-mark", "Next Highlight", C::Move(M::NextMark(None)), "alt-f2", "alt-f2");
+    page!("previous-mark", "Previous Highlight", C::Move(M::PreviousMark(None)), "alt-shift-f2", "alt-shift-f2");
 
     group = "View";
     app!("toggle-sidebar", "Sidebar", A::ToggleSidebar, "cmd-b", "=");
@@ -965,181 +444,49 @@ fn build() -> Vec<Entry> {
     app!("show-bookmarks", "Bookmarks", A::ShowBookmarks, "", "");
     app!("toggle-map", "Document Map", A::ToggleMap, "", "");
     app!("toggle-wrap", "Wrap Lines", A::ToggleWrap, "alt-z", "alt-z");
-    app!(
-        "toggle-invisibles",
-        "Invisible Characters",
-        A::ToggleInvisibles,
-        "cmd-alt-i",
-        "="
-    );
-    app!(
-        "toggle-line-numbers",
-        "Line Numbers",
-        A::ToggleLineNumbers,
-        "",
-        ""
-    );
-    app!(
-        "toggle-ruler",
-        "Ruler at 80 Characters",
-        A::ToggleRuler,
-        "",
-        ""
-    );
+    app!("toggle-invisibles", "Invisible Characters", A::ToggleInvisibles, "cmd-alt-i", "=");
+    app!("toggle-line-numbers", "Line Numbers", A::ToggleLineNumbers, "", "");
+    app!("toggle-ruler", "Ruler at 80 Characters", A::ToggleRuler, "", "");
     app!("zoom-in", "Larger Text", A::ZoomIn, "cmd-=, cmd-+", "=");
     app!("zoom-out", "Smaller Text", A::ZoomOut, "cmd--", "=");
     app!("zoom-reset", "Normal Text Size", A::ZoomReset, "cmd-0", "=");
-    app!(
-        "split-right",
-        "Split Side by Side",
-        A::SplitRight,
-        "cmd-\\",
-        "="
-    );
-    app!(
-        "split-down",
-        "Split Above and Below",
-        A::SplitDown,
-        "cmd-shift-\\",
-        "="
-    );
+    app!("split-right", "Split Side by Side", A::SplitRight, "cmd-\\", "=");
+    app!("split-down", "Split Above and Below", A::SplitDown, "cmd-shift-\\", "=");
     app!("close-split", "Close Split", A::CloseSplit, "", "");
-    app!(
-        "full-screen",
-        "Full Screen",
-        A::FullScreen,
-        "ctrl-cmd-f",
-        "f11"
-    );
+    app!("full-screen", "Full Screen", A::FullScreen, "ctrl-cmd-f", "f11");
     page!("fold", "Fold", C::Fold, "cmd-alt-[", "ctrl-shift-[");
     page!("unfold", "Unfold", C::Unfold, "cmd-alt-]", "ctrl-shift-]");
     page!("fold-all", "Fold All", C::FoldAll, "cmd-k cmd-0", "=");
     page!("unfold-all", "Unfold All", C::UnfoldAll, "cmd-k cmd-j", "=");
-    page!(
-        "fold-level-1",
-        "Fold Level 1",
-        C::FoldLevel(1),
-        "cmd-k cmd-1",
-        "="
-    );
-    page!(
-        "fold-level-2",
-        "Fold Level 2",
-        C::FoldLevel(2),
-        "cmd-k cmd-2",
-        "="
-    );
-    page!(
-        "fold-level-3",
-        "Fold Level 3",
-        C::FoldLevel(3),
-        "cmd-k cmd-3",
-        "="
-    );
+    page!("fold-level-1", "Fold Level 1", C::FoldLevel(1), "cmd-k cmd-1", "=");
+    page!("fold-level-2", "Fold Level 2", C::FoldLevel(2), "cmd-k cmd-2", "=");
+    page!("fold-level-3", "Fold Level 3", C::FoldLevel(3), "cmd-k cmd-3", "=");
     app!("follow-file", "Follow New Lines", A::FollowFile, "", "");
     app!("toggle-read-only", "Read-Only", A::ToggleReadOnly, "", "");
 
     group = "Compare";
-    app!(
-        "compare-with-saved",
-        "Compare with Saved File",
-        A::CompareWithSaved,
-        "",
-        ""
-    );
-    app!(
-        "compare-with-file",
-        "Compare with File…",
-        A::CompareWithFile,
-        "",
-        ""
-    );
-    app!(
-        "compare-with-clipboard",
-        "Compare with Clipboard",
-        A::CompareWithClipboard,
-        "",
-        ""
-    );
-    app!(
-        "compare-sides",
-        "Compare Both Sides",
-        A::CompareSides,
-        "",
-        ""
-    );
+    app!("compare-with-saved", "Compare with Saved File", A::CompareWithSaved, "", "");
+    app!("compare-with-file", "Compare with File…", A::CompareWithFile, "", "");
+    app!("compare-with-clipboard", "Compare with Clipboard", A::CompareWithClipboard, "", "");
+    app!("compare-sides", "Compare Both Sides", A::CompareSides, "", "");
     app!("versions", "Older Versions…", A::Versions, "", "");
     page!("revert-change", "Revert This Change", C::RevertChange);
 
     group = "Tools";
     app!("statistics", "Statistics", A::Statistics, "", "");
-    app!(
-        "inspect-characters",
-        "Inspect Characters",
-        A::InspectCharacters,
-        "",
-        ""
-    );
-    app!(
-        "copy-data-path",
-        "Copy Path of This Value",
-        A::CopyDataPath,
-        "",
-        ""
-    );
-    app!(
-        "align-table",
-        "Line Up Table Columns",
-        A::AlignTable,
-        "",
-        ""
-    );
+    app!("inspect-characters", "Inspect Characters", A::InspectCharacters, "", "");
+    app!("copy-data-path", "Copy Path of This Value", A::CopyDataPath, "", "");
+    app!("align-table", "Line Up Table Columns", A::AlignTable, "", "");
     app!("choose-language", "Language…", A::ChooseLanguage, "", "");
-    app!(
-        "choose-encoding",
-        "Text Encoding…",
-        A::ChooseEncoding,
-        "",
-        ""
-    );
-    app!(
-        "choose-line-ending",
-        "Line Endings…",
-        A::ChooseLineEnding,
-        "",
-        ""
-    );
+    app!("choose-encoding", "Text Encoding…", A::ChooseEncoding, "", "");
+    app!("choose-line-ending", "Line Endings…", A::ChooseLineEnding, "", "");
     app!("choose-indent", "Indentation…", A::ChooseIndent, "", "");
-    app!(
-        "open-scripts",
-        "Open Scripts Folder",
-        A::OpenScripts,
-        "",
-        ""
-    );
+    app!("open-scripts", "Open Scripts Folder", A::OpenScripts, "", "");
 
     group = "Macro";
-    app!(
-        "record-macro",
-        "Record Macro",
-        A::RecordMacro,
-        "ctrl-cmd-r",
-        "ctrl-shift-r"
-    );
-    app!(
-        "play-macro",
-        "Play Macro",
-        A::PlayMacro,
-        "ctrl-cmd-p",
-        "ctrl-alt-p"
-    );
-    app!(
-        "play-macro-many",
-        "Play Macro Many Times…",
-        A::PlayMacroMany,
-        "",
-        ""
-    );
+    app!("record-macro", "Record Macro", A::RecordMacro, "ctrl-cmd-r", "ctrl-shift-r");
+    app!("play-macro", "Play Macro", A::PlayMacro, "ctrl-cmd-p", "ctrl-alt-p");
+    app!("play-macro-many", "Play Macro Many Times…", A::PlayMacroMany, "", "");
     app!("save-macro", "Save Macro…", A::SaveMacro, "", "");
 
     group = "Pad";
@@ -1147,13 +494,7 @@ fn build() -> Vec<Entry> {
     app!("settings", "Settings…", A::Settings, "cmd-,", "=");
     app!("choose-theme", "Theme…", A::ChooseTheme, "", "");
     app!("shortcuts", "Keyboard Shortcuts…", A::Shortcuts, "", "");
-    app!(
-        "open-settings-file",
-        "Open Settings File",
-        A::OpenSettingsFile,
-        "",
-        ""
-    );
+    app!("open-settings-file", "Open Settings File", A::OpenSettingsFile, "", "");
     app!("website", "Pad on GitHub", A::Website, "", "");
     if cfg!(target_os = "macos") {
         app!("minimize", "Minimize", A::Minimize, "cmd-m", "");
@@ -1162,7 +503,6 @@ fn build() -> Vec<Entry> {
         app!("hide-others", "Hide Others", A::HideOthers, "cmd-alt-h", "");
         app!("show-all", "Show All", A::ShowAll, "", "");
     }
-    let _ = group;
     list
 }
 
@@ -1273,33 +613,151 @@ fn fixed_bindings() -> Vec<(&'static str, Command, Option<&'static str>)> {
     list
 }
 
-/// Whether a name of keys such as `ctrl-shift-k` means anything.
-pub fn is_keystroke(name: &str) -> bool {
-    gpui::Keystroke::parse_with_os(name, gpui::OperatingSystem::Unknown).is_ok()
+// ----- shortcuts ---------------------------------------------------------------
+
+/// What a keyboard reports for a key press. Shift with a sign on the key is the
+/// sign above it and nothing else: `cmd-shift-[` arrives as `cmd-{`.
+fn as_typed(stroke: &str) -> Option<Keystroke> {
+    const PLAIN: &str = "`1234567890-=[]\\;',./";
+    const SHIFTED: &str = "~!@#$%^&*()_+{}|:\"<>?";
+    let mut stroke = Keystroke::parse_with_os(stroke, OperatingSystem::Unknown).ok()?;
+    if stroke.modifiers.shift
+        && stroke.key.len() == 1
+        && let Some(at) = PLAIN.find(&stroke.key)
+    {
+        stroke.key = SHIFTED[at..=at].to_owned();
+        stroke.modifiers.shift = false;
+    }
+    Some(stroke)
+}
+
+/// A shortcut in one certain spelling, so that two can be compared. Nothing if
+/// it is not one.
+pub fn canonical(keys: &str) -> Option<String> {
+    let strokes: Option<Vec<String>> = keys
+        .split_whitespace()
+        .map(|stroke| Some(spelled(&as_typed(stroke)?)))
+        .collect();
+    strokes
+        .filter(|strokes| !strokes.is_empty())
+        .map(|strokes| strokes.join(" "))
+}
+
+/// The name of a key press, as it is in settings files.
+pub fn spelled(stroke: &Keystroke) -> String {
+    stroke.unparse(OperatingSystem::Mac)
+}
+
+/// The shortcuts of a command, or of a macro or script such as `macro:Tidy`.
+pub fn keys_of(id: &str, settings: &Settings) -> Vec<String> {
+    match (find(id), settings.shortcuts.get(id)) {
+        (Some(entry), _) => entry.keys(settings),
+        (None, Some(shortcut)) => shortcut.keys().into_iter().map(str::to_owned).collect(),
+        (None, None) => Vec::new(),
+    }
+}
+
+/// What to call a command, macro or script.
+pub fn title_of(id: &str) -> String {
+    match (find(id), id.split_once(':')) {
+        (Some(entry), _) => entry.title.trim_end_matches('…').to_owned(),
+        (None, Some(("script", name))) => crate::macros::script_title(name),
+        (None, Some((_, name))) => name.to_owned(),
+        (None, None) => id.to_owned(),
+    }
+}
+
+/// Gives a command other shortcuts. The usual ones need no entry of their own.
+pub fn set_keys(id: &str, keys: Vec<String>, settings: &mut Settings) {
+    let usual = find(id).map(Entry::default_keys).unwrap_or_default();
+    let same = |one: &[String], other: &[String]| {
+        let canonical =
+            |keys: &[String]| -> Vec<_> { keys.iter().map(|keys| canonical(keys)).collect() };
+        canonical(one) == canonical(other)
+    };
+    if same(&keys, &usual) {
+        settings.shortcuts.remove(id);
+        return;
+    }
+    let shortcut = match <[String; 1]>::try_from(keys) {
+        Ok([only]) => Shortcut::One(only),
+        Err(keys) if keys.is_empty() => Shortcut::One(String::new()),
+        Err(keys) => Shortcut::Several(keys),
+    };
+    settings.shortcuts.insert(id.to_owned(), shortcut);
+}
+
+/// Why a shortcut cannot simply be used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Clash {
+    /// It moves the cursor or types something.
+    Fixed,
+    /// A command has exactly this one.
+    Same(String),
+    /// Longer ones start with it, such as those that begin with ⌘K.
+    StartOf(String),
+    /// A command has the first part of it for itself.
+    StartsWith(String),
+}
+
+pub fn clash(keys: &str, id: &str, settings: &Settings) -> Option<Clash> {
+    let keys = canonical(keys)?;
+    let is_start = |short: &str, long: &str| {
+        long.strip_prefix(short)
+            .is_some_and(|rest| rest.starts_with(' '))
+    };
+    for (fixed, ..) in fixed_bindings() {
+        let fixed = canonical(fixed)?;
+        if fixed == keys || is_start(&fixed, &keys) {
+            return Some(Clash::Fixed);
+        }
+    }
+    let known = catalog().iter().map(|entry| entry.id);
+    let others = settings.shortcuts.keys().map(String::as_str);
+    let others = others.filter(|id| find(id).is_none());
+    let mut found = None;
+    for other in known.chain(others).filter(|other| *other != id) {
+        for taken in keys_of(other, settings) {
+            let Some(taken) = canonical(&taken) else {
+                continue;
+            };
+            if taken == keys {
+                return Some(Clash::Same(other.to_owned()));
+            }
+            if is_start(&keys, &taken) {
+                found.get_or_insert(Clash::StartOf(other.to_owned()));
+            } else if is_start(&taken, &keys) {
+                found.get_or_insert(Clash::StartsWith(other.to_owned()));
+            }
+        }
+    }
+    found
 }
 
 /// Binds every shortcut anew. Returns what is wrong with the ones that are set.
 pub fn bind_keys(cx: &mut App) -> Vec<String> {
     let settings = cx.settings();
     let mut problems = Vec::new();
-    let mut bindings: Vec<KeyBinding> = fixed_bindings()
-        .into_iter()
-        .map(|(keys, command, context)| KeyBinding::new(keys, Run(command), context))
-        .collect();
-    let mut bind = |keys: &str, what: &What, context: Option<&'static str>| -> bool {
-        let valid = keys.split_whitespace().all(is_keystroke);
-        if valid && !keys.trim().is_empty() {
-            let keys: &'static str = keys.to_owned().leak();
-            bindings.push(match what {
-                What::Edit(command) => KeyBinding::new(keys, Run(command.clone()), context),
-                What::App(command) => KeyBinding::new(keys, Do(command.clone()), context),
-            });
-        }
-        valid
+    let mut bindings = Vec::new();
+    let mut bind = |keys: &str, action: Box<dyn Action>, context: Option<&str>, is_own: bool| {
+        let Some(keys) = canonical(keys) else {
+            return false;
+        };
+        let context = context.and_then(|context| KeyBindingContextPredicate::parse(context).ok());
+        // The usual shortcuts are written for an American keyboard. On others
+        // the key in the same place is meant. What someone typed is meant as it
+        // is.
+        let binding = KeyBinding::load(&keys, action, context.map(Rc::new), !is_own, None, cx);
+        bindings.extend(binding.ok());
+        true
     };
+    for (keys, command, context) in fixed_bindings() {
+        bind(keys, Box::new(Run(command)), context, false);
+    }
     for entry in catalog() {
+        let is_own = settings.shortcuts.contains_key(entry.id);
         for keys in entry.keys(&settings) {
-            if !bind(&keys, &entry.what, entry.context) {
+            if !bind(&keys, entry.what.action(), entry.context, is_own) {
                 problems.push(format!(
                     "“{keys}” is not a shortcut, so “{}” has none",
                     entry.title
@@ -1307,19 +765,18 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
             }
         }
     }
-    for id in settings.shortcuts.keys() {
-        if find(id).is_none() && !id.starts_with("macro:") && !id.starts_with("script:") {
-            problems.push(format!("There is no command called “{id}”"));
-        }
-    }
     for (id, shortcut) in &settings.shortcuts {
         let what = match id.split_once(':') {
-            Some(("macro", name)) => What::App(AppCommand::RunMacro(name.to_owned())),
-            Some(("script", name)) => What::App(AppCommand::RunScript(name.to_owned())),
-            _ => continue,
+            Some(("macro", name)) => AppCommand::RunMacro(name.to_owned()),
+            Some(("script", name)) => AppCommand::RunScript(name.to_owned()),
+            _ if find(id).is_some() => continue,
+            _ => {
+                problems.push(format!("There is no command called “{id}”"));
+                continue;
+            }
         };
         for keys in shortcut.keys() {
-            bind(keys, &what, ANYWHERE);
+            bind(keys, Box::new(Do(what.clone())), ANYWHERE, true);
         }
     }
     cx.clear_key_bindings();
@@ -1331,294 +788,92 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
 /// with a colon starts a submenu that goes on until the matching `.`.
 pub type Layout = (&'static str, &'static [&'static str]);
 
+#[rustfmt::skip]
 pub const MENUS: &[Layout] = &[
     (
         "File",
         &[
-            "new-note",
-            "new-window",
-            "open",
-            "open-folder",
-            "Open Recent:",
-            "recent",
-            ".",
-            "-",
-            "close-tab",
-            "reopen-closed",
-            "Close:",
-            "close-other-tabs",
-            "close-tabs-right",
-            "close-all-tabs",
-            ".",
-            "close-folder",
-            "-",
-            "save",
-            "save-as",
-            "save-all",
-            "rename",
-            "reload",
-            "-",
-            "versions",
-            "Compare:",
-            "compare-with-saved",
-            "compare-with-file",
-            "compare-with-clipboard",
-            "compare-sides",
-            ".",
-            "-",
-            "reveal",
-            "copy-path",
-            "export",
+            "new-note", "new-window", "open", "open-folder", "Open Recent:", "recent", ".",
+            "-", "close-tab", "reopen-closed", "Close:", "close-other-tabs", "close-tabs-right",
+            "close-all-tabs", ".", "close-folder", "-", "save", "save-as", "save-all", "rename",
+            "reload", "-", "versions", "Compare:", "compare-with-saved", "compare-with-file",
+            "compare-with-clipboard", "compare-sides", ".", "-", "reveal", "copy-path", "export",
             "print",
         ],
     ),
     (
         "Edit",
         &[
-            "undo",
-            "redo",
-            "-",
-            "cut",
-            "copy",
-            "copy-append",
-            "paste",
-            "paste-plain",
-            "-",
-            "indent",
-            "outdent",
-            "toggle-comment",
-            "toggle-block-comment",
-            "-",
-            "Lines:",
-            "duplicate-lines",
-            "delete-lines",
-            "move-lines-up",
-            "move-lines-down",
-            "join-lines",
-            "new-line-below",
-            "new-line-above",
-            "-",
-            "reverse-lines",
-            "shuffle-lines",
-            "unique-lines",
-            "unique-neighbours",
-            "remove-empty-lines",
-            "collapse-empty-lines",
-            "wrap-lines",
-            ".",
-            "Sort:",
-            "sort-lines",
-            "sort-lines-descending",
-            "sort-lines-number",
-            "sort-lines-number-descending",
-            "sort-lines-length",
-            "sort-lines-exact",
-            ".",
-            "Blanks:",
-            "trim-trailing",
-            "trim-leading",
-            "trim-both",
-            "trim-inner",
-            "-",
-            "tabs-to-spaces",
-            "spaces-to-tabs",
-            ".",
-            "Case:",
-            "upper-case",
-            "lower-case",
-            "title-case",
-            "sentence-case",
-            "invert-case",
-            "-",
-            "camel-case",
-            "pascal-case",
-            "snake-case",
-            "kebab-case",
-            "constant-case",
-            ".",
-            "Convert:",
-            "format-json",
-            "minify-json",
-            "format-xml",
-            "minify-xml",
-            "-",
-            "base64-encode",
-            "base64-decode",
-            "url-encode",
-            "url-decode",
-            "html-encode",
-            "html-decode",
-            "json-escape",
-            "json-unescape",
-            "hex-encode",
-            "hex-decode",
-            "-",
-            "unicode-compose",
-            "unicode-decompose",
-            "-",
-            "hash-md5",
-            "hash-sha1",
-            "hash-sha256",
-            "hash-sha512",
-            ".",
-            "-",
-            "insert-date",
-            "insert-snippet",
-            "complete",
-            "revert-change",
+            "undo", "redo", "-", "cut", "copy", "copy-append", "paste", "paste-plain", "-",
+            "indent", "outdent", "toggle-comment", "toggle-block-comment", "-",
+            "Lines:", "duplicate-lines", "delete-lines", "move-lines-up", "move-lines-down",
+            "join-lines", "new-line-below", "new-line-above", "-", "reverse-lines",
+            "shuffle-lines", "unique-lines", "unique-neighbours", "remove-empty-lines",
+            "collapse-empty-lines", "wrap-lines", ".",
+            "Sort:", "sort-lines", "sort-lines-descending", "sort-lines-number",
+            "sort-lines-number-descending", "sort-lines-length", "sort-lines-exact", ".",
+            "Blanks:", "trim-trailing", "trim-leading", "trim-both", "trim-inner", "-",
+            "tabs-to-spaces", "spaces-to-tabs", ".",
+            "Case:", "upper-case", "lower-case", "title-case", "sentence-case", "invert-case",
+            "-", "camel-case", "pascal-case", "snake-case", "kebab-case", "constant-case", ".",
+            "Convert:", "format-json", "minify-json", "format-xml", "minify-xml", "-",
+            "base64-encode", "base64-decode", "url-encode", "url-decode", "html-encode",
+            "html-decode", "json-escape", "json-unescape", "hex-encode", "hex-decode", "-",
+            "unicode-compose", "unicode-decompose", "-", "hash-md5", "hash-sha1", "hash-sha256",
+            "hash-sha512", ".",
+            "-", "insert-date", "insert-snippet", "complete", "revert-change",
         ],
     ),
     (
         "Selection",
         &[
-            "select-all",
-            "select-line",
-            "select-word",
-            "select-paragraph",
-            "select-brackets",
-            "expand-selection",
-            "shrink-selection",
-            "-",
-            "select-next",
-            "select-previous",
-            "skip-next",
-            "select-all-occurrences",
-            "remove-last-caret",
-            "-",
-            "add-caret-above",
-            "add-caret-below",
-            "split-into-lines",
-            "align-carets",
-            "insert-numbers",
-            "-",
-            "rotate-selections",
-            "rotate-selections-back",
-            "sort-selections",
+            "select-all", "select-line", "select-word", "select-paragraph", "select-brackets",
+            "expand-selection", "shrink-selection", "-", "select-next", "select-previous",
+            "skip-next", "select-all-occurrences", "remove-last-caret", "-", "add-caret-above",
+            "add-caret-below", "split-into-lines", "align-carets", "insert-numbers", "-",
+            "rotate-selections", "rotate-selections-back", "sort-selections",
             "reverse-selections",
         ],
     ),
     (
         "Find",
         &[
-            "find",
-            "replace",
-            "find-next",
-            "find-previous",
-            "use-selection-for-find",
-            "-",
-            "find-in-files",
-            "filter-lines",
-            "-",
-            "Bookmarks:",
-            "toggle-bookmark",
-            "next-bookmark",
-            "previous-bookmark",
-            "-",
-            "copy-bookmarked",
-            "cut-bookmarked",
-            "remove-bookmarked",
-            "keep-bookmarked",
-            "invert-bookmarks",
-            "-",
-            "clear-bookmarks",
-            ".",
-            "Highlighters:",
-            "mark-yellow",
-            "mark-green",
-            "mark-pink",
-            "mark-blue",
-            "mark-orange",
-            "-",
-            "next-mark",
-            "previous-mark",
-            "-",
-            "clear-marks",
-            ".",
+            "find", "replace", "find-next", "find-previous", "use-selection-for-find", "-",
+            "find-in-files", "filter-lines", "-",
+            "Bookmarks:", "toggle-bookmark", "next-bookmark", "previous-bookmark", "-",
+            "copy-bookmarked", "cut-bookmarked", "remove-bookmarked", "keep-bookmarked",
+            "invert-bookmarks", "-", "clear-bookmarks", ".",
+            "Highlighters:", "mark-yellow", "mark-green", "mark-pink", "mark-blue",
+            "mark-orange", "-", "next-mark", "previous-mark", "-", "clear-marks", ".",
         ],
     ),
     (
         "View",
         &[
-            "toggle-sidebar",
-            "show-files",
-            "show-symbols",
-            "show-bookmarks",
-            "-",
-            "toggle-map",
-            "toggle-wrap",
-            "toggle-line-numbers",
-            "toggle-invisibles",
-            "toggle-ruler",
-            "-",
-            "zoom-in",
-            "zoom-out",
-            "zoom-reset",
-            "choose-theme",
-            "-",
-            "split-right",
-            "split-down",
-            "close-split",
-            "-",
-            "Folding:",
-            "fold",
-            "unfold",
-            "fold-all",
-            "unfold-all",
-            "-",
-            "fold-level-1",
-            "fold-level-2",
-            "fold-level-3",
-            ".",
-            "follow-file",
-            "toggle-read-only",
-            "-",
-            "full-screen",
+            "toggle-sidebar", "show-files", "show-symbols", "show-bookmarks", "-", "toggle-map",
+            "toggle-wrap", "toggle-line-numbers", "toggle-invisibles", "toggle-ruler", "-",
+            "zoom-in", "zoom-out", "zoom-reset", "choose-theme", "-", "split-right",
+            "split-down", "close-split", "-",
+            "Folding:", "fold", "unfold", "fold-all", "unfold-all", "-", "fold-level-1",
+            "fold-level-2", "fold-level-3", ".",
+            "follow-file", "toggle-read-only", "-", "full-screen",
         ],
     ),
     (
         "Go",
         &[
-            "command-palette",
-            "go-to-file",
-            "go-to-symbol",
-            "go-to-line",
-            "-",
-            "go-back",
-            "go-forward",
-            "-",
-            "matching-bracket",
-            "next-change",
-            "previous-change",
-            "-",
-            "next-tab",
-            "previous-tab",
-            "other-side",
+            "command-palette", "go-to-file", "go-to-symbol", "go-to-line", "-", "go-back",
+            "go-forward", "-", "matching-bracket", "next-change", "previous-change", "-",
+            "next-tab", "previous-tab", "other-side",
         ],
     ),
     (
         "Tools",
         &[
-            "choose-language",
-            "choose-encoding",
-            "choose-line-ending",
-            "choose-indent",
-            "-",
-            "statistics",
-            "inspect-characters",
-            "copy-data-path",
-            "align-table",
-            "-",
-            "record-macro",
-            "play-macro",
-            "play-macro-many",
-            "save-macro",
-            "Saved Macros:",
-            "macros",
-            ".",
-            "-",
-            "Scripts:",
-            "scripts",
-            ".",
+            "choose-language", "choose-encoding", "choose-line-ending", "choose-indent", "-",
+            "statistics", "inspect-characters", "copy-data-path", "align-table", "-",
+            "record-macro", "play-macro", "play-macro-many", "save-macro", "Saved Macros:",
+            "macros", ".", "-", "Scripts:", "scripts", ".",
         ],
     ),
 ];
@@ -1782,10 +1037,10 @@ mod tests {
             for entry in catalog() {
                 let keys = if is_mac { entry.mac } else { entry.other };
                 for keys in split_keys(keys, entry.mac) {
-                    for stroke in keys.split_whitespace() {
-                        assert!(is_keystroke(stroke), "{}: {stroke}", entry.id);
-                        assert!(is_mac || !stroke.contains("cmd"), "{}: {stroke}", entry.id);
-                    }
+                    assert!(is_mac || !keys.contains("cmd"), "{}: {keys}", entry.id);
+                    let Some(keys) = canonical(&keys) else {
+                        panic!("{}: {keys}", entry.id);
+                    };
                     if let Some(other) = taken.insert(keys.clone(), entry.id) {
                         panic!("{keys} is both {other} and {} (Mac: {is_mac})", entry.id);
                     }
@@ -1798,5 +1053,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn shift_with_a_sign_is_the_sign_above_it() {
+        let canonical = |keys| canonical(keys).unwrap();
+        assert_eq!(canonical("cmd-shift-["), "cmd-{");
+        assert_eq!(canonical("ctrl-shift--"), "ctrl-_");
+        assert_eq!(canonical("shift-cmd-K"), canonical("cmd-shift-k"));
+        assert_eq!(canonical("cmd-shift-up"), canonical("shift-cmd-up"));
+        assert_eq!(canonical("cmd-k  cmd-shift-1"), "cmd-k cmd-!");
+        assert_eq!(super::canonical(""), None);
+        assert_eq!(super::canonical("cmd-nonsense-k"), None);
+    }
+
+    #[test]
+    fn changing_shortcuts() {
+        let mut settings = Settings::default();
+        let usual = keys_of("duplicate-lines", &settings);
+        set_keys("duplicate-lines", vec!["ctrl-alt-9".into()], &mut settings);
+        assert_eq!(keys_of("duplicate-lines", &settings), ["ctrl-alt-9"]);
+        set_keys("duplicate-lines", Vec::new(), &mut settings);
+        assert!(keys_of("duplicate-lines", &settings).is_empty());
+        set_keys("duplicate-lines", usual, &mut settings);
+        assert!(settings.shortcuts.is_empty());
+
+        set_keys("macro:Tidy", vec!["ctrl-alt-9".into()], &mut settings);
+        let clash = |keys| clash(keys, "fold", &settings);
+        assert_eq!(clash("alt-ctrl-9"), Some(Clash::Same("macro:Tidy".into())));
+        assert_eq!(clash("ctrl-alt-shift-9"), None);
+        assert_eq!(clash("shift-left"), Some(Clash::Fixed));
+        let chord = if cfg!(target_os = "macos") {
+            "cmd-k"
+        } else {
+            "ctrl-k"
+        };
+        assert!(matches!(clash(chord), Some(Clash::StartOf(_))));
+        assert_eq!(
+            clash("ctrl-alt-9 a"),
+            Some(Clash::StartsWith("macro:Tidy".into()))
+        );
     }
 }

@@ -229,10 +229,10 @@ impl FileSearch {
                 cx.background_executor().timer(pause).await;
                 pause = Duration::from_millis(80);
                 let found = take();
-                let _ = results.update(cx, |results, cx| results.add_files(found, cx));
+                results.update(cx, |results, cx| results.add_files(found, cx));
             }
             let (summary, in_buffers) = work.await;
-            let _ = results.update(cx, |results, cx| {
+            results.update(cx, |results, cx| {
                 results.add_files(take(), cx);
                 for ((buffer, _), lines) in others.iter().zip(in_buffers) {
                     results.add_buffer(buffer, lines, cx);

@@ -70,8 +70,8 @@ pub enum LineOperation {
         leading_only: bool,
     },
     SpacesToTabs,
-    /// Breaks lines longer than this many columns.
-    Wrap(usize),
+    /// Breaks lines longer than this many columns, or than what is set.
+    Wrap(Option<usize>),
 }
 
 /// What happens to lines that match a search, or that have a bookmark.

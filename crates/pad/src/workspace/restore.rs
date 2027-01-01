@@ -18,6 +18,7 @@ use crate::{
     buffer::{Buffer, Conflict},
     commands::{AppCommand, Do},
     editor::EditorView,
+    frame,
     instance::Done,
     state::{AppState, State},
 };
@@ -378,8 +379,22 @@ pub(super) fn until_closed(buffer: &Entity<Buffer>, waiting: Option<Rc<Done>>, c
     .detach();
 }
 
-/// Opens files as they come from the system or from the command line, in the
-/// window that is in front.
+/// Opens files that come from the system or the command line: in the window in
+/// front or in one of their own, depending on the settings.
+pub fn open_from_outside(wishes: Vec<Wish>, cx: &mut App) {
+    let goes_apart = !cx.settings().open_in_tabs && !wishes.is_empty();
+    // A window that has nothing but an untouched note in it may as well be used.
+    let is_free = |window: WindowHandle<Workspace>| {
+        window.read(cx).is_ok_and(|window| window.is_untouched(cx))
+    };
+    if goes_apart && !front_window(cx).is_some_and(is_free) {
+        open_new_window(wishes, cx);
+    } else {
+        open_files(wishes, cx);
+    }
+}
+
+/// Opens files in the window that is in front.
 pub fn open_files(wishes: Vec<Wish>, cx: &mut App) {
     if cx.state().restoring > 0 {
         cx.update_global(|state: &mut State, _| state.wishes.extend(wishes));
@@ -464,7 +479,8 @@ pub fn open_window(
         // The title bar is drawn by the window itself.
         app_owns_titlebar_drag: true,
         window_decorations: Some(WindowDecorations::Client),
-        app_id: Some("io.github.lloydsato.pad".to_owned()),
+        window_background: frame::background(),
+        app_id: Some(crate::APP_ID.to_owned()),
         ..WindowOptions::default()
     };
     cx.open_window(options, |window, cx| {
@@ -642,6 +658,15 @@ impl Workspace {
                 self.grant_file(wish, window, cx);
             }
         }
+    }
+
+    /// Whether there is nothing here but an empty note.
+    fn is_untouched(&self, cx: &App) -> bool {
+        let is_empty_note = |tab: &super::Tab| {
+            let buffer = tab.buffer().map(|buffer| buffer.read(cx));
+            buffer.is_some_and(|buffer| buffer.is_note() && buffer.document.text().is_empty())
+        };
+        self.folders.is_empty() && self.tabs.iter().all(is_empty_note)
     }
 
     /// A window that is opened without anything to show gets an empty note.

@@ -4,8 +4,8 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, BoxShadow, Context, Div, ElementId, Entity, Hsla,
-    IntoElement, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window, canvas, div,
-    point, prelude::*, px,
+    IntoElement, KeyDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window,
+    canvas, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -46,6 +46,7 @@ fn readable_stroke(stroke: &str) -> String {
         "pageup" => "Page Up".to_owned(),
         "pagedown" => "Page Down".to_owned(),
         "space" => "Space".to_owned(),
+        "backspace" => "Backspace".to_owned(),
         key => {
             let mut letters = key.chars();
             letters
@@ -55,7 +56,13 @@ fn readable_stroke(stroke: &str) -> String {
         }
     };
     if is_mac {
-        let signs = [("ctrl", "⌃"), ("alt", "⌥"), ("shift", "⇧"), ("cmd", "⌘")];
+        let signs = [
+            ("fn", "fn "),
+            ("ctrl", "⌃"),
+            ("alt", "⌥"),
+            ("shift", "⇧"),
+            ("cmd", "⌘"),
+        ];
         let mut text: String = signs
             .iter()
             .filter(|(name, _)| has(name))
@@ -64,7 +71,13 @@ fn readable_stroke(stroke: &str) -> String {
         text.push_str(&key);
         text
     } else {
-        let names = [("ctrl", "Ctrl"), ("alt", "Alt"), ("shift", "Shift")];
+        let system = if cfg!(windows) { "Win" } else { "Super" };
+        let names = [
+            ("cmd", system),
+            ("ctrl", "Ctrl"),
+            ("alt", "Alt"),
+            ("shift", "Shift"),
+        ];
         let mut parts: Vec<&str> = names
             .iter()
             .filter(|(name, _)| has(name))
@@ -100,6 +113,22 @@ pub fn key_caps(keys: &str, skin: &Skin) -> Div {
                 .text_size(px(12.0))
                 .child(stroke)
         }))
+}
+
+// ----- getting around with the keyboard --------------------------------------------
+
+/// Tab goes to the next thing that can be used, Shift+Tab to the one before.
+pub fn move_focus(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    let held = event.keystroke.modifiers;
+    if event.keystroke.key != "tab" || held.control || held.alt || held.platform {
+        return;
+    }
+    if held.shift {
+        window.focus_prev(cx);
+    } else {
+        window.focus_next(cx);
+    }
+    cx.stop_propagation();
 }
 
 // ----- tooltips ------------------------------------------------------------------
@@ -141,15 +170,31 @@ pub fn tooltip(
 
 // ----- buttons --------------------------------------------------------------------
 
-/// What shows where the keyboard is, without moving anything.
-pub fn focus_ring(skin: &Skin) -> Vec<BoxShadow> {
-    vec![BoxShadow {
-        color: skin.accent,
+fn ring(color: Hsla, width: f32, inset: bool) -> BoxShadow {
+    BoxShadow {
+        color,
         offset: point(px(0.0), px(0.0)),
         blur_radius: px(0.0),
-        spread_radius: px(2.0),
-        inset: false,
-    }]
+        spread_radius: px(width),
+        inset,
+    }
+}
+
+/// What shows where the keyboard is, without moving anything. It is inside of
+/// the edge: a shadow outside is also painted under the whole element, and
+/// would fill everything that has no ground of its own.
+pub fn focus_ring(skin: &Skin) -> Vec<BoxShadow> {
+    vec![ring(skin.accent, 2.0, true)]
+}
+
+/// The same around something with a ground of its own. What is filled with the
+/// colour of the ring needs a gap in between.
+pub fn outer_focus_ring(skin: &Skin, has_gap: bool) -> Vec<BoxShadow> {
+    if has_gap {
+        vec![ring(skin.accent, 4.0, false), ring(skin.sheet, 2.0, false)]
+    } else {
+        vec![ring(skin.accent, 2.0, false)]
+    }
 }
 
 /// How a button with an icon looks.
@@ -188,8 +233,8 @@ pub fn shaped_button(
     plain_button(id, icon, label.clone(), size, look, cx).tooltip(tooltip(label, None))
 }
 
-/// The same without the tooltip.
-fn plain_button(
+/// The same without the tooltip, for where the label stands beside it.
+pub fn plain_button(
     id: impl Into<ElementId>,
     icon: Icon,
     label: SharedString,
@@ -208,7 +253,10 @@ fn plain_button(
         Some(ground) => (ground, ink),
         None => (skin.hover, skin.ink),
     };
-    let ring = focus_ring(&skin);
+    let ring = match look {
+        Look::Filled => outer_focus_ring(&skin, true),
+        _ => focus_ring(&skin),
+    };
     div()
         .id(id)
         .role(Role::Button)
@@ -256,7 +304,7 @@ pub fn button(
 ) -> Stateful<Div> {
     let skin = cx.skin();
     let label = label.into();
-    let ring = focus_ring(&skin);
+    let ring = outer_focus_ring(&skin, is_primary);
     let hover = if is_primary {
         skin.accent.opacity(0.88)
     } else {
@@ -314,7 +362,7 @@ pub fn switch(
     cx: &App,
 ) -> Stateful<Div> {
     let skin = cx.skin();
-    let ring = focus_ring(&skin);
+    let ring = outer_focus_ring(&skin, true);
     div()
         .id(id)
         .role(Role::Switch)
@@ -414,13 +462,7 @@ pub fn field_box(
         .border_color(if has_focus { skin.accent } else { skin.line })
         .bg(skin.field)
         .when(has_focus, |this| {
-            this.shadow(vec![BoxShadow {
-                color: skin.accent,
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(1.0),
-                inset: false,
-            }])
+            this.shadow(vec![ring(skin.accent, 1.0, false)])
         })
         .cursor_text()
         .on_mouse_down(gpui::MouseButton::Left, {
