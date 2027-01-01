@@ -283,7 +283,7 @@ impl Editor {
             let before = hits.partition_point(|hit| hit.end <= primary.start);
             let (before, after) = hits.split_at(before);
             let nearest = before.iter().rev().chain(after.iter().rev());
-            nearest.cloned().find(|hit| !taken(hit))
+            nearest.into_iter().find(|hit| !taken(hit)).cloned()
         } else {
             let next_free = |mut from: usize, until: usize| {
                 while let Ok(Some(hit)) = finder.find_at(&content, from) {
