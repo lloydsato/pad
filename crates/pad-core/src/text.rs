@@ -221,6 +221,36 @@ impl Text {
         LineEndingCounts::of_chunks(self.chunks(0..self.len()))
     }
 
+    /// The first of the longest lines, by their length in bytes.
+    pub fn longest_line(&self) -> usize {
+        let (mut longest, mut most) = (0, 0);
+        let (mut line, mut length) = (0, 0);
+        // Whether everything so far ends with a CR, which a LF may belong to.
+        let mut after_cr = false;
+        for chunk in self.chunks(0..self.len()) {
+            let bytes = chunk.as_bytes();
+            let mut from = 0;
+            for at in memchr::memchr2_iter(b'\n', b'\r', bytes) {
+                let is_cr = bytes[at] == b'\r';
+                if after_cr && at == from && !is_cr {
+                    after_cr = false;
+                } else {
+                    length += at - from;
+                    if length > most {
+                        (longest, most) = (line, length);
+                    }
+                    line += 1;
+                    length = 0;
+                    after_cr = is_cr;
+                }
+                from = at + 1;
+            }
+            length += bytes.len() - from;
+            after_cr &= from == bytes.len();
+        }
+        if length > most { line } else { longest }
+    }
+
     pub fn is_char_boundary(&self, offset: usize) -> bool {
         match self.byte(offset) {
             Some(byte) => (byte as i8) >= -0x40,
@@ -450,6 +480,23 @@ mod tests {
         assert_eq!(text.line_range(1), 4..4);
         assert_eq!(Text::new().line_count(), 1);
         assert_eq!(Text::new().line(0), "");
+    }
+
+    #[test]
+    fn the_longest_line_is_found_in_one_go() {
+        let mut rng = crate::testing::Rng::new(11);
+        let pieces = ["a", "é", "xyz", "\n", "\r", "\r\n", "😀"];
+        for round in 0..300 {
+            // Some of them long enough to be stored in many pieces.
+            let count = if round % 10 == 0 { 4000 } else { 30 };
+            let source: String = (0..rng.below(count)).map(|_| *rng.pick(&pieces)).collect();
+            let text = Text::from(source.as_str());
+            let length = |line: usize| text.line_range(line).len();
+            let most = (0..text.line_count()).map(length).max().unwrap();
+            let longest = text.longest_line();
+            assert_eq!(length(longest), most, "{source:?}");
+            assert!((0..longest).all(|line| length(line) < most));
+        }
     }
 
     #[test]

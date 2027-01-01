@@ -9,7 +9,7 @@ use crate::{
     diff::{self, DiffTracker},
     encoding::Encoding,
     history::{EditKind, History, StateId},
-    line_ending::LineEnding,
+    line_ending::{LineEnding, LineEndingCounts},
     marks::Marks,
     selection::Selections,
     syntax::{Highlighter, Language, Registry},
@@ -133,6 +133,8 @@ pub struct Document {
     session: DiffTracker,
     indent: Indent,
     line_ending: LineEnding,
+    /// How many of each there are in the text.
+    line_endings: LineEndingCounts,
     encoding: Encoding,
     /// Whether the encoding or line endings were changed since the last save.
     format_changed: bool,
@@ -148,7 +150,7 @@ impl Document {
                 tabs: language.insert_tabs.unwrap_or(default.tabs),
             }
         });
-        let line_ending = text.line_endings().dominant().unwrap_or_default();
+        let line_endings = text.line_endings();
         Self {
             highlighter: Highlighter::new(registry, language, &text),
             unsaved: DiffTracker::same(text.clone()),
@@ -160,7 +162,8 @@ impl Document {
             marks: Marks::default(),
             bookmarks: Vec::new(),
             indent,
-            line_ending,
+            line_ending: line_endings.dominant().unwrap_or_default(),
+            line_endings,
             encoding: Encoding::Utf8,
             format_changed: false,
             read_only: false,
@@ -220,8 +223,14 @@ impl Document {
     }
 
     fn apply(&mut self, transaction: &Transaction) -> Transaction {
+        let before = self.text.clone();
         let (undo, changes) = transaction.apply(&mut self.text);
         self.revision += 1;
+        for span in changes.spans() {
+            let gone = endings_of(&before, &span.old);
+            let new = endings_of(&self.text, &span.new);
+            self.line_endings = self.line_endings.without(gone).with(new);
+        }
         self.highlighter.apply_change(&changes);
         self.marks.apply_change(&changes);
         self.unsaved.apply_change(&self.text, &changes);
@@ -322,7 +331,7 @@ impl Document {
         self.history.mark_saved();
         self.unsaved = DiffTracker::same(self.text.clone());
         self.format_changed = false;
-        if let Some(line_ending) = self.text.line_endings().dominant() {
+        if let Some(line_ending) = self.line_endings.dominant() {
             self.line_ending = line_ending;
         }
     }
@@ -378,6 +387,12 @@ impl Document {
     /// What Return inserts.
     pub fn line_ending(&self) -> LineEnding {
         self.line_ending
+    }
+
+    /// How many of each there are in the text. Takes no time, however long it
+    /// is.
+    pub fn line_endings(&self) -> LineEndingCounts {
+        self.line_endings
     }
 
     /// Changes what Return inserts without touching existing lines. Converting
@@ -481,6 +496,15 @@ impl Document {
     pub fn lines_of(&self, range: &Range<usize>) -> Range<usize> {
         self.text.line_of(range.start)..self.text.line_of(range.end) + 1
     }
+}
+
+fn endings_of(text: &Text, lines: &Range<usize>) -> LineEndingCounts {
+    let start = text.line_start(lines.start);
+    let end = match lines.end > text.last_line() {
+        true => text.len(),
+        false => text.line_start(lines.end),
+    };
+    LineEndingCounts::of_chunks(text.chunks(start..end))
 }
 
 /// See [`Document::save_point`].

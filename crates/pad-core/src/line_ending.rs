@@ -119,6 +119,22 @@ impl LineEndingCounts {
         counts
     }
 
+    pub fn with(self, more: Self) -> Self {
+        Self {
+            lf: self.lf + more.lf,
+            crlf: self.crlf + more.crlf,
+            cr: self.cr + more.cr,
+        }
+    }
+
+    pub fn without(self, some: Self) -> Self {
+        Self {
+            lf: self.lf - some.lf,
+            crlf: self.crlf - some.crlf,
+            cr: self.cr - some.cr,
+        }
+    }
+
     pub fn count(&self, ending: LineEnding) -> usize {
         match ending {
             LineEnding::Lf => self.lf,

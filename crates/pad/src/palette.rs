@@ -610,7 +610,7 @@ impl Palette {
             return Vec::new();
         };
         let current = buffer.read(cx).document.line_ending();
-        let counts = buffer.read(cx).document.text().line_endings();
+        let counts = buffer.read(cx).document.line_endings();
         [
             (LineEnding::Lf, "LF", "macOS and Linux"),
             (LineEnding::CrLf, "CRLF", "Windows"),

@@ -253,9 +253,6 @@ impl Buffer {
         let registry = cx.state().registry.clone();
         let settings = cx.settings();
         let wishes = loaded.wishes;
-        // A file goes on with the line endings it has, whatever anyone asks
-        // for: a mix of both is the worst there is.
-        let ending = loaded.text.line_endings().dominant();
         let mut indent = pad_core::document::Indent::detect(&loaded.text)
             .filter(|_| settings.detect_indent)
             .unwrap_or_else(|| settings.indent_for(&language));
@@ -263,6 +260,9 @@ impl Buffer {
         indent.tabs = wishes.indent_with_tabs.unwrap_or(indent.tabs);
         let mut document = Document::new(loaded.text, registry, language);
         document.opened_as(loaded.encoding);
+        // A file goes on with the line endings it has, whatever anyone asks
+        // for: a mix of both is the worst there is.
+        let ending = document.line_endings().dominant();
         document.set_line_ending(
             ending
                 .or(wishes.line_ending)
@@ -437,9 +437,7 @@ impl Buffer {
                 return;
             };
             let work = cx.background_spawn(async move {
-                let longest = (0..text.line_count())
-                    .max_by_key(|&line| text.line_range(line).len())
-                    .unwrap_or(0);
+                let longest = text.longest_line();
                 let symbols = symbols(&registry, &language, &text, || false);
                 (longest, symbols)
             });
@@ -464,13 +462,16 @@ impl Buffer {
     // ----- backups -------------------------------------------------------------
 
     /// Sees to the backup in a moment: what was typed during the last second is
-    /// all that a power cut can cost.
+    /// all that a power cut can cost. It takes longer for texts so large that
+    /// writing them all the time would keep the disk busy.
     fn back_up_soon(&mut self, cx: &mut Context<Self>) {
         if self.backing_up.is_some() {
             return;
         }
+        let size = self.document.text().len() as u64;
+        let delay = Duration::from_millis(1000 + size / 10_000);
         self.backing_up = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
+            cx.background_executor().timer(delay).await;
             let _ = this.update(cx, |this, cx| {
                 this.backing_up = None;
                 this.back_up(cx);

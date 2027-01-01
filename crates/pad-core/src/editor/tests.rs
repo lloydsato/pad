@@ -921,6 +921,11 @@ fn random_commands_hold_together() {
             log.push(command.clone());
             bench.run(command);
             let text = bench.document.text();
+            assert_eq!(
+                bench.document.line_endings(),
+                text.line_endings(),
+                "{log:?}"
+            );
             if text.len() > 4000 {
                 break;
             }

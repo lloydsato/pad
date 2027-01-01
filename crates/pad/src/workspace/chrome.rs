@@ -1077,7 +1077,7 @@ impl Workspace {
             } else {
                 format!("Spaces: {}", indent.width)
             };
-            let endings = text.line_endings();
+            let endings = document.line_endings();
             let ending = if endings.is_mixed() {
                 "Mixed line endings".to_owned()
             } else {
