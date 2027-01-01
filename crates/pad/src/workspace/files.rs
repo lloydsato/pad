@@ -1,20 +1,25 @@
 //! Opening, saving and closing, comparing, and what is kept for next time.
 
-use std::{cell::Cell, ops::Range, path::PathBuf, time::Duration};
+use std::{
+    cell::Cell,
+    ops::Range,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use gpui::{
-    AnyWindowHandle, App, AppContext, AsyncWindowContext, BorrowAppContext, Context, Entity,
-    PathPromptOptions, PromptLevel, WeakEntity, Window, WindowHandle,
+    App, AppContext, AsyncWindowContext, BorrowAppContext, Context, Entity, PathPromptOptions,
+    PromptLevel, WeakEntity, Window, WindowHandle, WindowId,
 };
 use pad_core::{
     Encoding, Text,
     command::{Command, Motion},
     editor::count,
-    session::Session,
+    session::WindowState,
     storage::{self, SaveError},
 };
 
-use super::{Workspace, note_recent};
+use super::{Wish, Workspace, note_recent, restore::until_closed};
 use crate::{
     buffer::Buffer,
     commands::{AppCommand, Do, What},
@@ -30,6 +35,83 @@ pub enum GoTo {
     /// Counted from one, as people do.
     Line(usize, usize),
     Range(Range<usize>),
+    /// What a search found a while ago. The text may have changed since, so it
+    /// comes with the line it was in.
+    Found {
+        line: usize,
+        offset: usize,
+        length: usize,
+        snippet: String,
+        /// Where the match starts in `snippet`.
+        within: usize,
+    },
+}
+
+impl GoTo {
+    /// Where that is in a text as it is now.
+    fn range(&self, text: &Text) -> Range<usize> {
+        let clipped = |range: Range<usize>| {
+            let end = text.clip(range.end.min(text.len()), pad_core::Bias::Left);
+            text.clip(range.start.min(end), pad_core::Bias::Left)..end
+        };
+        match self {
+            Self::Range(range) => clipped(range.clone()),
+            Self::Line(line, column) => {
+                let line = line.saturating_sub(1).min(text.last_line());
+                let content = text.line(line);
+                let within = content
+                    .char_indices()
+                    .nth(column.saturating_sub(1))
+                    .map_or(content.len(), |(at, _)| at);
+                let offset = text.line_start(line) + within;
+                offset..offset
+            }
+            Self::Found {
+                line,
+                offset,
+                length,
+                snippet,
+                within,
+            } => {
+                let is_there = |start: usize| {
+                    let end = start + snippet.len();
+                    end <= text.len()
+                        && text.is_char_boundary(start)
+                        && text.is_char_boundary(end)
+                        && text.slice(start..end) == *snippet
+                };
+                let before = offset.checked_sub(*within);
+                if before.is_some_and(is_there) {
+                    return clipped(*offset..offset + length);
+                }
+                // The closest line that still reads the same.
+                let last = text.last_line();
+                let near = (0..2_000_usize).flat_map(|distance| {
+                    let above = line.checked_sub(distance);
+                    let below = (distance > 0).then_some(line + distance);
+                    above.into_iter().chain(below)
+                });
+                for line in near.filter(|line| *line <= last) {
+                    if let Some(at) = text.line(line).find(snippet.as_str()) {
+                        let start = text.line_start(line) + at + within;
+                        return clipped(start..start + length);
+                    }
+                }
+                let start = text.line_start((*line).min(last));
+                start..start
+            }
+        }
+    }
+}
+
+/// How a file is opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum How {
+    Keep,
+    /// Just to look at, see [`super::Tab::is_preview`].
+    Look,
+    /// One that does not exist is made, once it is saved.
+    Create,
 }
 
 /// Enough to bring back a tab that was closed.
@@ -98,68 +180,229 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        self.read_and_show(path, then, How::Keep, window, cx);
+    }
+
+    /// The same for a file that may only be looked at.
+    pub fn open_path_as(
+        &mut self,
+        path: PathBuf,
+        then: Option<GoTo>,
+        is_preview: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let how = if is_preview { How::Look } else { How::Keep };
+        self.read_and_show(path, then, how, window, cx);
+    }
+
+    /// Opens a file from the command line, where naming one that does not exist
+    /// yet is how to start it.
+    pub(super) fn grant_file(&mut self, wish: Wish, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_wish(wish, How::Create, window, cx);
+    }
+
+    fn read_and_show(
+        &mut self,
+        path: PathBuf,
+        then: Option<GoTo>,
+        how: How,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wish = Wish {
+            then,
+            ..Wish::from(path)
+        };
+        self.read_wish(wish, how, window, cx);
+    }
+
+    fn read_wish(&mut self, wish: Wish, how: How, window: &mut Window, cx: &mut Context<Self>) {
+        let Wish {
+            path,
+            then,
+            waiting,
+        } = wish;
         if let Some(buffer) = open_buffer(&path, cx) {
-            self.show_buffer(buffer, window, cx);
-            self.go_there(then, window, cx);
+            until_closed(&buffer, waiting, cx);
+            self.show_opened(buffer, then, how, window, cx);
             return;
         }
-        let reading = path.clone();
-        let work = cx.background_spawn(async move { storage::load(&reading, None) });
+        let follows = cx.settings().editor_config;
+        let asked = path.clone();
+        let work = cx.background_spawn(async move {
+            // The same file must not be open under two names.
+            let path = std::fs::canonicalize(&asked).unwrap_or(asked);
+            let loaded = storage::open(&path, None, follows);
+            (path, loaded)
+        });
+        self.opening += 1;
         cx.spawn_in(window, async move |this, cx| {
-            let result = work.await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(loaded) => {
+            let (path, result) = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.opening -= 1;
+                let buffer = match result {
                     // Someone may have been quicker.
-                    let buffer = open_buffer(&path, cx)
-                        .unwrap_or_else(|| Buffer::loaded(path.clone(), loaded, cx));
-                    note_recent(&path, false, cx);
-                    this.show_buffer(buffer, window, cx);
-                    this.go_there(then, window, cx);
-                }
-                Err(error) => {
-                    let name = path.file_name().unwrap_or(path.as_os_str());
-                    let message = format!(
-                        "{} could not be opened. {}",
-                        name.to_string_lossy(),
-                        storage::explain(&error)
-                    );
-                    this.say(message, true, cx);
-                }
+                    Ok(loaded) => open_buffer(&path, cx)
+                        .unwrap_or_else(|| Buffer::loaded(path.clone(), loaded, cx)),
+                    Err(error)
+                        if how == How::Create && error.kind() == std::io::ErrorKind::NotFound =>
+                    {
+                        Buffer::to_be_created(path.clone(), cx)
+                    }
+                    Err(error) => {
+                        this.could_not_open(&path, &error, window, cx);
+                        return;
+                    }
+                };
+                note_recent(&path, false, cx);
+                until_closed(&buffer, waiting, cx);
+                this.show_opened(buffer, then, how, window, cx);
             });
         })
         .detach();
     }
 
-    pub(super) fn go_there(
+    fn could_not_open(
         &mut self,
-        then: Option<GoTo>,
+        path: &Path,
+        error: &std::io::Error,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            cx.update_global(|state: &mut State, _| {
+                state.session.recent_files.retain(|recent| recent != path);
+            });
+        }
+        let name = path.file_name().unwrap_or(path.as_os_str());
+        let message = format!(
+            "“{}” could not be opened. {}",
+            name.to_string_lossy(),
+            storage::explain(error)
+        );
+        self.make_sure_something_is_open(window, cx);
+        self.say(message, true, cx);
+    }
+
+    fn show_opened(
+        &mut self,
+        buffer: Entity<Buffer>,
+        then: Option<GoTo>,
+        how: How,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if how == How::Look {
+            self.show_preview(buffer, window, cx);
+        } else {
+            self.show_buffer(buffer, window, cx);
+            if let Some(id) = self.active_tab().map(|tab| tab.id) {
+                self.keep_tab(id, cx);
+            }
+        }
+        self.go_there(then, window, cx);
+    }
+
+    pub fn go_there(&mut self, then: Option<GoTo>, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(then), Some(view)) = (then, self.active_view(cx)) else {
             return;
         };
-        let range = {
-            let text = view.read(cx).text(cx);
-            match then {
-                GoTo::Range(range) => {
-                    let end = text.clip(range.end.min(text.len()), pad_core::Bias::Left);
-                    text.clip(range.start.min(end), pad_core::Bias::Left)..end
-                }
-                GoTo::Line(line, column) => {
-                    let line = line.saturating_sub(1).min(text.last_line());
-                    let content = text.line(line);
-                    let within = content
-                        .char_indices()
-                        .nth(column.saturating_sub(1))
-                        .map_or(content.len(), |(at, _)| at);
-                    let offset = text.line_start(line) + within;
-                    offset..offset
-                }
-            }
-        };
+        let range = then.range(&view.read(cx).text(cx));
         self.go_to(range, window, cx);
+    }
+
+    // ----- files and folders in the sidebar ------------------------------------------------------
+
+    pub fn close_folder(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        self.folders.retain(|open| open != folder);
+        self.sidebar.update(cx, |sidebar, cx| sidebar.reload(cx));
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    /// Makes an empty file and opens it. The name may contain folders, which are
+    /// made along with it.
+    pub fn create_file(
+        &mut self,
+        folder: &Path,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = folder.join(name);
+        let made = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::File::create_new(&path).map(drop));
+        match made {
+            Ok(()) => {
+                self.sidebar.update(cx, |sidebar, cx| sidebar.reload(cx));
+                self.open_path(path, None, window, cx);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                self.say(
+                    format!("There is already something called “{name}”"),
+                    true,
+                    cx,
+                );
+            }
+            Err(error) => self.say(storage::explain(&error), true, cx),
+        }
+    }
+
+    pub fn create_folder(&mut self, folder: &Path, name: &str, cx: &mut Context<Self>) {
+        let path = folder.join(name);
+        if path.exists() {
+            self.say(
+                format!("There is already something called “{name}”"),
+                true,
+                cx,
+            );
+            return;
+        }
+        match std::fs::create_dir_all(&path) {
+            Ok(()) => self.sidebar.update(cx, |sidebar, cx| sidebar.reload(cx)),
+            Err(error) => self.say(storage::explain(&error), true, cx),
+        }
+    }
+
+    /// Moves a file or folder to the trash, where it can be taken out again.
+    pub fn trash(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let target = path.clone();
+        let work = cx.background_spawn(async move { move_to_trash(&target) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                let name = name.to_string_lossy();
+                if let Err(message) = result {
+                    let message = format!("“{name}” could not be moved to the trash: {message}");
+                    this.say(message, true, cx);
+                    return;
+                }
+                // Documents with changes of their own stay, and say what
+                // happened to their files.
+                let gone: Vec<usize> = this
+                    .tabs
+                    .iter()
+                    .filter(|tab| {
+                        tab.buffer().is_some_and(|buffer| {
+                            let buffer = buffer.read(cx);
+                            let is_in = |own: &PathBuf| own.starts_with(&path);
+                            buffer.path.as_ref().is_some_and(is_in) && !buffer.needs_saving()
+                        })
+                    })
+                    .map(|tab| tab.id)
+                    .collect();
+                for id in gone {
+                    this.remove_tab(id, window, cx);
+                }
+                this.sidebar.update(cx, |sidebar, cx| sidebar.reload(cx));
+                this.say(format!("Moved “{name}” to the trash"), false, cx);
+            });
+        })
+        .detach();
     }
 
     // ----- saving ------------------------------------------------------------------------------
@@ -239,25 +482,23 @@ impl Workspace {
             .or_else(dirs::home_dir)
             .unwrap_or_default();
         let chosen = cx.prompt_for_new_path(&folder, Some(&name));
-        cx.spawn_in(window, async move |this, cx| {
-            match chosen.await {
-                Ok(Ok(Some(path))) => {
-                    let saving = this.update_in(cx, |this, window, cx| {
-                        this.save_to(buffer, path, window, cx)
-                    });
-                    match saving {
-                        Ok(saving) => saving.await,
-                        Err(_) => false,
-                    }
+        cx.spawn_in(window, async move |this, cx| match chosen.await {
+            Ok(Ok(Some(path))) => {
+                let saving = this.update_in(cx, |this, window, cx| {
+                    this.save_to(buffer, path, window, cx)
+                });
+                match saving {
+                    Ok(saving) => saving.await,
+                    Err(_) => false,
                 }
-                Ok(Err(error)) => {
-                    let _ = this.update(cx, |this, cx| {
-                        this.say(format!("No file dialog could be opened: {error}"), true, cx);
-                    });
-                    false
-                }
-                _ => false,
             }
+            Ok(Err(error)) => {
+                let _ = this.update(cx, |this, cx| {
+                    this.say(format!("No file dialog could be opened: {error}"), true, cx);
+                });
+                false
+            }
+            _ => false,
         })
     }
 
@@ -269,48 +510,45 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui::Task<bool> {
         let saving = buffer.update(cx, |buffer, cx| buffer.save(path.clone(), cx));
-        cx.spawn_in(window, async move |this, cx| {
-            match saving.await {
-                Ok(()) => {
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        note_recent(&path, false, cx);
-                        this.update_title(window, cx);
-                        this.say("Saved", false, cx);
-                    });
-                    true
+        cx.spawn_in(window, async move |this, cx| match saving.await {
+            Ok(()) => {
+                let _ = this.update_in(cx, |this, window, cx| {
+                    note_recent(&path, false, cx);
+                    this.update_title(window, cx);
+                    this.say("Saved", false, cx);
+                });
+                true
+            }
+            Err(SaveError::CannotEncode {
+                encoding,
+                offsets,
+                count,
+            }) => {
+                let problem = (encoding, offsets, count);
+                ask_about_encoding(this, buffer, path, problem, cx).await
+            }
+            Err(error) => {
+                let name = path.file_name().unwrap_or(path.as_os_str());
+                let message = format!("“{}” could not be saved.", name.to_string_lossy());
+                let detail = format!("{error}. Your text is safe here in the meantime.");
+                let answer = this.update_in(cx, |_, window, cx| {
+                    window.prompt(
+                        PromptLevel::Warning,
+                        &message,
+                        Some(&detail),
+                        &["Save Somewhere Else", "OK"],
+                        cx,
+                    )
+                });
+                let Ok(answer) = answer else { return false };
+                if answer.await != Ok(0) {
+                    return false;
                 }
-                Err(SaveError::CannotEncode {
-                    encoding,
-                    offsets,
-                    count,
-                }) => {
-                    let problem = (encoding, offsets, count);
-                    ask_about_encoding(this, buffer, path, problem, cx).await
-                }
-                Err(error) => {
-                    let name = path.file_name().unwrap_or(path.as_os_str());
-                    let message = format!("“{}” could not be saved.", name.to_string_lossy());
-                    let detail = format!("{error}. Your text is safe here in the meantime.");
-                    let answer = this.update_in(cx, |_, window, cx| {
-                        window.prompt(
-                            PromptLevel::Warning,
-                            &message,
-                            Some(&detail),
-                            &["Save Somewhere Else", "OK"],
-                            cx,
-                        )
-                    });
-                    let Ok(answer) = answer else { return false };
-                    if answer.await != Ok(0) {
-                        return false;
-                    }
-                    let asked = this.update_in(cx, |this, window, cx| {
-                        this.ask_where(buffer, window, cx)
-                    });
-                    match asked {
-                        Ok(asked) => asked.await,
-                        Err(_) => false,
-                    }
+                let asked =
+                    this.update_in(cx, |this, window, cx| this.ask_where(buffer, window, cx));
+                match asked {
+                    Ok(asked) => asked.await,
+                    Err(_) => false,
                 }
             }
         })
@@ -354,8 +592,9 @@ impl Workspace {
         self.open_palette(crate::palette::Mode::Rename(old), window, cx);
     }
 
-    /// Gives the file of the active document another name.
-    pub fn rename_to(&mut self, old: &std::path::Path, name: &str, cx: &mut Context<Self>) {
+    /// Gives a file or folder another name. Documents that are open go on with
+    /// it.
+    pub fn rename_to(&mut self, old: &Path, name: &str, cx: &mut Context<Self>) {
         let name = name.trim();
         if name.is_empty() || name.contains(['/', '\\']) {
             self.say("That is not a file name", true, cx);
@@ -365,19 +604,49 @@ impl Workspace {
         if new == old {
             return;
         }
-        if new.exists() {
-            self.say(format!("There is already a file called “{name}”"), true, cx);
+        // Where capitals make no difference, changing only those finds the file
+        // itself.
+        let is_same = || {
+            let real = |path: &Path| std::fs::canonicalize(path).ok();
+            real(&new).is_some() && real(&new) == real(old)
+        };
+        if new.exists() && !is_same() {
+            self.say(
+                format!("There is already something called “{name}”"),
+                true,
+                cx,
+            );
             return;
         }
         if let Err(error) = std::fs::rename(old, &new) {
             self.say(storage::explain(&error), true, cx);
             return;
         }
-        let _ = cx.state().versions.rename(old, &new);
-        if let Some(buffer) = open_buffer(old, cx) {
-            buffer.update(cx, |buffer, cx| buffer.moved_to(new, cx));
+        let moved = |path: &Path| -> Option<PathBuf> {
+            let rest = path.strip_prefix(old).ok()?;
+            // Joining nothing would leave a slash at the end.
+            Some(if rest.as_os_str().is_empty() {
+                new.clone()
+            } else {
+                new.join(rest)
+            })
+        };
+        for buffer in all_buffers(cx) {
+            let path = buffer.read(cx).path.as_deref().and_then(moved);
+            if let Some(path) = path {
+                buffer.update(cx, |buffer, cx| buffer.moved_to(path, cx));
+            }
         }
-        self.sidebar.update(cx, |sidebar, cx| sidebar.reload(cx));
+        for folder in &mut self.folders {
+            if let Some(path) = moved(folder) {
+                *folder = path;
+            }
+        }
+        let _ = cx.state().versions.rename(old, &new);
+        self.sidebar.update(cx, |sidebar, cx| {
+            sidebar.tree.moved(&moved);
+            sidebar.reload(cx);
+        });
         schedule_session_save(cx);
         cx.notify();
     }
@@ -420,9 +689,8 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let should_close = match answer.await {
                 Ok(0) => {
-                    let saving = this.update_in(cx, |this, window, cx| {
-                        this.save_buffer(&buffer, window, cx)
-                    });
+                    let saving = this
+                        .update_in(cx, |this, window, cx| this.save_buffer(&buffer, window, cx));
                     match saving {
                         Ok(saving) => saving.await,
                         Err(_) => false,
@@ -452,7 +720,8 @@ impl Workspace {
                 }),
             };
             if !is_elsewhere {
-                cx.state().store.forget_backup(state.id);
+                let buffer = buffer.clone();
+                buffer.update(cx, |buffer, cx| buffer.discard_backup(cx));
             }
             self.closed.extend(closed);
             if self.closed.len() > 30 {
@@ -543,7 +812,7 @@ impl Workspace {
                 }
             }
             let state = self.to_state(window, cx);
-            save_session_with(Some((window.window_handle(), state)), cx);
+            save_session(Some((window.window_handle().window_id(), state)), true, cx);
             return true;
         }
         let needs_asking = self.tabs.iter().any(|tab| {
@@ -623,14 +892,27 @@ impl Workspace {
         let Some(tab) = self.tab_mut(id) else {
             return;
         };
-        tab.follows = !tab.follows;
-        if !tab.follows {
+        if tab.follows {
+            tab.follows = false;
+            schedule_session_save(cx);
             return;
         }
+        self.run_in_text(&Run(Command::Move(Motion::DocumentEnd)), window, cx);
+        self.follow(id, window, cx);
+        schedule_session_save(cx);
+    }
+
+    /// Shows what others write at the end of a file as it comes in.
+    pub(super) fn follow(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self.tab_mut(id) else {
+            return;
+        };
         let Some(buffer) = tab.buffer().cloned() else {
             return;
         };
-        self.run_in_text(&Run(Command::Move(Motion::DocumentEnd)), window, cx);
+        if std::mem::replace(&mut tab.follows, true) {
+            return;
+        }
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -697,7 +979,7 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             let result = work.await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(loaded) => this.compare_text(loaded.text, "On disk", buffer, window, cx),
+                Ok(loaded) => this.compare_text(loaded.text, "Saved file", buffer, window, cx),
                 Err(error) => this.say(storage::explain(&error), true, cx),
             });
         })
@@ -726,10 +1008,101 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let this = cx.entity();
         let view = cx.new(|cx| CompareView::new(left, right, window, cx));
-        view.update(cx, |view, cx| view.report_to(&this, window, cx));
+        let sides = view.read(cx).sides().clone();
+        let listening = sides.map(|side| self.watch_view(&side, window, cx));
+        view.update(cx, |view, _| view.keep(listening));
         self.show_compare(view, window, cx);
+    }
+
+    /// Compares an older version of the active document with how it is now.
+    pub fn compare_with_version(
+        &mut self,
+        version: PathBuf,
+        title: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(buffer) = self.active_buffer() else {
+            return;
+        };
+        let title = title.to_owned();
+        let encoding = buffer.read(cx).document.encoding();
+        let work = cx.background_spawn(async move { storage::load(&version, Some(encoding)) });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = work.await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(loaded) => this.compare_text(loaded.text, &title, buffer, window, cx),
+                Err(error) => this.say(storage::explain(&error), true, cx),
+            });
+        })
+        .detach();
+    }
+
+    // ----- encodings and odd characters ------------------------------------------------------------------
+
+    /// Another encoding was chosen: either the file was read with the wrong one,
+    /// or it is to be written differently.
+    pub fn choose_encoding(
+        &mut self,
+        buffer: Entity<Buffer>,
+        encoding: Encoding,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (has_file, old, name, is_plain) = {
+            let buffer = buffer.read(cx);
+            let text = buffer.document.text();
+            // Plain letters are the same bytes in nearly every encoding.
+            let is_plain = text.len_chars() == text.len()
+                && text.chunks(0..text.len()).all(str::is_ascii)
+                && !buffer.had_errors;
+            let old = buffer.document.encoding();
+            (buffer.path.is_some(), old, buffer.name(), is_plain)
+        };
+        if encoding == old {
+            return;
+        }
+        let convert = move |buffer: &Entity<Buffer>, cx: &mut App| {
+            buffer.update(cx, |buffer, cx| {
+                buffer.document.set_encoding(encoding);
+                buffer.had_errors = false;
+                cx.notify();
+            });
+        };
+        if !has_file || is_plain {
+            convert(&buffer, cx);
+            return;
+        }
+        let answer = window.prompt(
+            PromptLevel::Info,
+            &format!("Use {} for “{name}”?", encoding.name()),
+            Some(
+                "Read the file again if it shows the wrong characters. Convert it to keep the \
+                 text as it is here and write it differently.",
+            ),
+            &["Read Again", "Convert", "Cancel"],
+            cx,
+        );
+        cx.spawn(async move |_, cx| match answer.await {
+            Ok(0) => buffer.update(cx, |buffer, cx| buffer.reopen_as(encoding, cx)),
+            Ok(1) => cx.update(|cx| convert(&buffer, cx)),
+            _ => {}
+        })
+        .detach();
+    }
+
+    /// Removes invisible characters and replaces lookalikes.
+    pub fn clean_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view(cx) else {
+            return;
+        };
+        let text = view.read(cx).text(cx);
+        let findings = pad_core::inspect::findings(&text.to_string(), usize::MAX);
+        let edits = pad_core::inspect::clean_up(&text, &findings);
+        let number = count(edits.len(), "character", "characters");
+        view.update(cx, |view, cx| view.edit(edits, window, cx));
+        self.say(format!("Cleaned up {number}"), false, cx);
     }
 
     pub(super) fn compare_with_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -827,7 +1200,8 @@ impl Workspace {
         if print {
             cx.spawn_in(window, async move |this, cx| {
                 let page = work.await;
-                let path = std::env::temp_dir().join(format!("pad-print-{}.html", std::process::id()));
+                let path =
+                    std::env::temp_dir().join(format!("pad-print-{}.html", std::process::id()));
                 let written = storage::write_atomically(&path, page.as_bytes());
                 let _ = this.update(cx, |this, cx| match written {
                     Ok(()) => {
@@ -864,7 +1238,7 @@ impl Workspace {
 
     // ----- macros and scripts ------------------------------------------------------------------------------
 
-    pub(super) fn play_macro(&mut self, times: usize, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn play_macro(&mut self, times: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(steps) = macros::last(cx) else {
             self.say("No macro was recorded yet", true, cx);
             return;
@@ -872,12 +1246,7 @@ impl Workspace {
         self.play(&steps, times, window, cx);
     }
 
-    pub(super) fn run_saved_macro(
-        &mut self,
-        name: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn run_saved_macro(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         match macros::load(name, cx) {
             Ok(steps) => self.play(&steps, 1, window, cx),
             Err(message) => self.say(message, true, cx),
@@ -941,11 +1310,15 @@ impl Workspace {
         }
         buffer.update(cx, |buffer, _| buffer.document.history_mut().end_group());
         if times != 1 {
-            self.say(format!("Played {}", count(played, "time", "times")), false, cx);
+            self.say(
+                format!("Played {}", count(played, "time", "times")),
+                false,
+                cx,
+            );
         }
     }
 
-    pub(super) fn run_script(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn run_script(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.active_view(cx) else {
             return;
         };
@@ -1039,26 +1412,30 @@ async fn ask_about_encoding(
     }
 }
 
+/// Every document there is, in all windows.
+fn all_buffers(cx: &App) -> Vec<Entity<Buffer>> {
+    let buffers = cx.state().buffers.iter();
+    buffers.filter_map(|buffer| buffer.upgrade()).collect()
+}
+
 /// The document for a file, if it is open anywhere.
-pub fn open_buffer(path: &std::path::Path, cx: &App) -> Option<Entity<Buffer>> {
-    let open = cx.state().buffers.iter().filter_map(|buffer| buffer.upgrade());
-    open.into_iter()
+pub fn open_buffer(path: &Path, cx: &App) -> Option<Entity<Buffer>> {
+    all_buffers(cx)
+        .into_iter()
         .find(|buffer| buffer.read(cx).path.as_deref() == Some(path))
 }
 
-/// Whether another window or tab shows a document as well.
+/// Whether another window shows a document as well.
 fn is_shown_elsewhere(buffer: &Entity<Buffer>, here: gpui::EntityId, cx: &App) -> bool {
     open_windows(cx).iter().any(|window| {
-        window
-            .entity(cx)
-            .is_ok_and(|other| {
-                other.entity_id() != here
-                    && other
-                        .read(cx)
-                        .tabs
-                        .iter()
-                        .any(|tab| tab.buffer() == Some(buffer))
-            })
+        window.entity(cx).is_ok_and(|other| {
+            other.entity_id() != here
+                && other
+                    .read(cx)
+                    .tabs
+                    .iter()
+                    .any(|tab| tab.buffer() == Some(buffer))
+        })
     })
 }
 
@@ -1068,6 +1445,22 @@ pub fn open_windows(cx: &App) -> Vec<WindowHandle<Workspace>> {
         .filter_map(|window| window.downcast::<Workspace>())
         .collect()
 }
+
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    use trash::macos::{DeleteMethod, TrashContextExtMacos};
+    // Asking the Finder to do it would need a permission of its own.
+    let mut context = trash::TrashContext::new();
+    context.set_delete_method(DeleteMethod::NsFileManager);
+    context.delete(path).map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    trash::delete(path).map_err(|error| error.to_string())
+}
+
+// ----- the session --------------------------------------------------------------------------------
 
 thread_local! {
     static IS_SCHEDULED: Cell<bool> = const { Cell::new(false) };
@@ -1084,69 +1477,57 @@ pub fn schedule_session_save(cx: &mut App) {
             .timer(Duration::from_millis(900))
             .await;
         IS_SCHEDULED.set(false);
-        cx.update(|cx| save_session_with(None, cx));
+        cx.update(|cx| save_session(None, false, cx));
     })
     .detach();
 }
 
 /// Writes down what is open. `known` is the state of a window that is being
-/// changed right now and cannot be asked.
-fn save_session_with(
-    known: Option<(AnyWindowHandle, pad_core::session::WindowState)>,
-    cx: &mut App,
-) {
+/// changed right now and cannot be asked. Before quitting there is no time to
+/// leave writing to the background.
+fn save_session(known: Option<(WindowId, WindowState)>, at_once: bool, cx: &mut App) {
+    // Half of what was open last time may still be on its way. Writing now
+    // would forget the other half.
+    if cx.state().restoring > 0 {
+        return;
+    }
     let mut windows = Vec::new();
     let mut ids = Vec::new();
     for window in open_windows(cx) {
-        if let Some((handle, state)) = &known
-            && handle.window_id() == window.window_id()
-        {
-            windows.push(state.clone());
-            if let Ok(workspace) = window.entity(cx) {
-                ids.extend(buffer_ids(&workspace, cx));
-            }
-            continue;
-        }
-        let state = window.update(cx, |workspace, window, cx| workspace.to_state(window, cx));
-        if let Ok(state) = state {
-            windows.push(state);
-        }
-        if let Ok(workspace) = window.entity(cx) {
-            ids.extend(buffer_ids(&workspace, cx));
-        }
+        let state = match &known {
+            Some((id, state)) if *id == window.window_id() => Ok(state.clone()),
+            _ => window.update(cx, |workspace, window, cx| workspace.to_state(window, cx)),
+        };
+        let Ok(state) = state else { continue };
+        ids.extend(state.tabs.iter().map(|tab| tab.document));
+        windows.push(state);
     }
     // With every window closed the app goes on running on a Mac. What was open
     // last is what should come back.
     if windows.is_empty() {
         return;
     }
-    let documents = cx
-        .state()
-        .buffers
+    let documents = all_buffers(cx)
         .iter()
-        .filter_map(|buffer| buffer.upgrade())
-        .filter(|buffer| ids.contains(&buffer.read(cx).id))
-        .map(|buffer| buffer.read(cx).to_state())
+        .map(|buffer| buffer.read(cx))
+        .filter(|buffer| ids.contains(&buffer.id))
+        .map(Buffer::to_state)
         .collect();
     let (store, session) = cx.update_global(|state: &mut State, _| {
         state.session.windows = windows;
         state.session.documents = documents;
         (state.store.clone(), state.session.clone())
     });
-    write_session(&store, &session);
-}
-
-fn buffer_ids(workspace: &Entity<Workspace>, cx: &App) -> Vec<u64> {
-    let tabs = &workspace.read(cx).tabs;
-    tabs.iter()
-        .filter_map(|tab| tab.buffer())
-        .map(|buffer| buffer.read(cx).id)
-        .collect()
-}
-
-fn write_session(store: &pad_core::session::Store, session: &Session) {
-    if let Err(error) = store.save(session) {
-        eprintln!("The session could not be saved: {error}");
+    let number = store.number();
+    let write = move || {
+        if let Err(error) = store.save(&session, number) {
+            eprintln!("What is open could not be written down: {error}");
+        }
+    };
+    if at_once {
+        write();
+    } else {
+        cx.background_spawn(async move { write() }).detach();
     }
 }
 
@@ -1157,14 +1538,48 @@ pub fn quit(cx: &mut App) {
 }
 
 pub fn prepare_to_quit(cx: &mut App) {
-    let buffers: Vec<_> = cx
-        .state()
-        .buffers
-        .iter()
-        .filter_map(|buffer| buffer.upgrade())
-        .collect();
-    for buffer in buffers {
+    for buffer in all_buffers(cx) {
         buffer.update(cx, |buffer, cx| buffer.back_up_now(cx));
     }
-    save_session_with(None, cx);
+    save_session(None, true, cx);
+    // Whoever waits for a file goes on with what was saved.
+    cx.update_global(|state: &mut State, _| state.waiting.clear());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finding_a_search_result_again() {
+        let found = GoTo::Found {
+            line: 1,
+            offset: 10,
+            length: 3,
+            snippet: "let one".into(),
+            within: 4,
+        };
+        let text = Text::from("first\nlet one = 1;\n");
+        assert_eq!(found.range(&text), 10..13);
+        // Lines were added above it since.
+        let text = Text::from("new\nnew\nfirst\n  let one = 1;\n");
+        let range = found.range(&text);
+        assert_eq!(text.slice(range.clone()), "one");
+        assert_eq!(text.line_of(range.start), 3);
+        // It is gone.
+        let text = Text::from("first\nsecond");
+        assert_eq!(found.range(&text), 6..6);
+        assert_eq!(found.range(&Text::new()), 0..0);
+    }
+
+    #[test]
+    fn lines_and_columns_are_counted_from_one() {
+        let text = Text::from("añb\ncd");
+        assert_eq!(GoTo::Line(1, 1).range(&text), 0..0);
+        assert_eq!(GoTo::Line(1, 3).range(&text), 3..3);
+        assert_eq!(GoTo::Line(2, 99).range(&text), 7..7);
+        assert_eq!(GoTo::Line(0, 0).range(&text), 0..0);
+        assert_eq!(GoTo::Line(99, 1).range(&text), 5..5);
+        assert_eq!(GoTo::Range(3..900).range(&text), 3..7);
+    }
 }

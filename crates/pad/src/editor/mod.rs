@@ -1,13 +1,19 @@
 //! The view that text is written in. Used for whole documents and, in a small
 //! form, for every text field, so that all of them behave the same.
 
+mod assist;
 mod element;
 mod input;
 mod map;
 mod mouse;
 mod region;
 
-use std::{ops::Range, rc::Rc, sync::Arc, time::Duration};
+use std::{
+    ops::Range,
+    rc::Rc,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
@@ -21,9 +27,15 @@ use pad_core::{
     settings::{Invisibles, LineNumbers, Wrap},
 };
 
+pub use assist::{Differences, Tint};
 pub use element::Frame;
 
 use crate::{assets::CODE_FONT, buffer::Buffer, metrics::FontMetrics, state::AppState};
+
+/// After scrolling, scrollbars start to fade at the first and are gone at the
+/// second.
+const BARS_FADE: Duration = Duration::from_millis(900);
+const BARS_GONE: Duration = Duration::from_millis(1100);
 
 /// What a view is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -101,6 +113,21 @@ pub struct EditorView {
     same_words_task: Option<Task<()>>,
     /// Brackets around the caret.
     brackets: Option<[usize; 2]>,
+    /// The revision of the text that everything above was made for.
+    seen: u64,
+    /// Where a search looks.
+    scope: Option<Selections>,
+    differences: Option<Differences>,
+    /// What separates the cells of the table whose columns are lined up.
+    table: Option<char>,
+    lining_up: Option<Task<()>>,
+    offers: Option<assist::Offers>,
+    looking_for_words: Option<Task<()>>,
+    stops: Option<assist::Stops>,
+    /// When it was last scrolled, for showing scrollbars.
+    scrolled: Option<Instant>,
+    near_bars: bool,
+    hiding_bars: Option<Task<()>>,
     map: map::Map,
     /// Where the part in view was taken hold of, in rows from its top.
     map_grab: f64,
@@ -129,6 +156,7 @@ impl EditorView {
     ) -> Self {
         let focus = cx.focus_handle().tab_stop(true);
         let editor = Editor::new(&buffer.read(cx).document, Arc::new(pad_core::CellMetrics));
+        let seen = buffer.read(cx).document.revision();
         let subscriptions = vec![
             cx.observe(&buffer, |this, _, cx| this.buffer_changed(cx)),
             cx.on_focus(&focus, window, |this, window, cx| {
@@ -137,6 +165,7 @@ impl EditorView {
             }),
             cx.on_blur(&focus, window, |this, _, cx| {
                 this.stop_composing(cx);
+                this.close_offers(cx);
                 this.blinking = None;
                 this.drag = None;
                 cx.notify();
@@ -167,6 +196,17 @@ impl EditorView {
             same_words: Arc::new([]),
             same_words_task: None,
             brackets: None,
+            seen,
+            scope: None,
+            differences: None,
+            table: None,
+            lining_up: None,
+            offers: None,
+            looking_for_words: None,
+            stops: None,
+            scrolled: None,
+            near_bars: false,
+            hiding_bars: None,
             map: map::Map::default(),
             map_grab: 0.0,
             hovered_line: None,
@@ -226,6 +266,7 @@ impl EditorView {
     fn buffer_changed(&mut self, cx: &mut Context<Self>) {
         let buffer = self.buffer.read(cx);
         self.editor.sync(&buffer.document);
+        self.follow_changes(cx);
         cx.notify();
     }
 
@@ -250,6 +291,19 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Outcome {
+        // Both sides of a comparison stay line by line next to each other.
+        let folds = matches!(
+            command,
+            Command::Fold
+                | Command::Unfold
+                | Command::ToggleFold
+                | Command::FoldAll
+                | Command::UnfoldAll
+                | Command::FoldLevel(_)
+        );
+        if folds && self.kind != Kind::Page {
+            return Outcome::default();
+        }
         let settings = cx.settings();
         let options = settings.options();
         let pastes = matches!(
@@ -298,6 +352,7 @@ impl EditorView {
             cx.emit(ViewEvent::Ran(command.clone()));
         }
         self.after_change(edited, moved, window, cx);
+        self.offer_after(command, cx);
         outcome
     }
 
@@ -310,10 +365,12 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) {
         if edited {
+            self.follow_changes(cx);
             window.notify_text_input_changed(&self.focus);
             cx.emit(ViewEvent::Edited);
         }
         if edited || moved {
+            self.check_stops();
             window.notify_text_selection_changed(&self.focus);
             self.wake_caret(window, cx);
             self.find_same_words(cx);
@@ -330,6 +387,7 @@ impl EditorView {
             self.editor.select(&mut buffer.document, selections);
             buffer.selections = self.editor.selections().clone();
         });
+        self.close_offers(cx);
         self.after_change(false, true, window, cx);
     }
 
@@ -341,6 +399,7 @@ impl EditorView {
             buffer.selections = self.editor.selections().clone();
         });
         self.follow = Scroll::Jump;
+        self.close_offers(cx);
         self.after_change(false, true, window, cx);
     }
 
@@ -413,6 +472,8 @@ impl EditorView {
 
     fn wrap(&self, cx: &gpui::App) -> Wrap {
         match self.kind {
+            // The columns of a table would not line up over several rows.
+            Kind::Page if self.table.is_some() => Wrap::Off,
             Kind::Page => self.wrap.unwrap_or_else(|| {
                 let language = self.buffer.read(cx).document.language().clone();
                 cx.settings().wrap_for(&language)
@@ -450,9 +511,63 @@ impl EditorView {
         if position != self.position {
             self.position = position;
             self.follow = Scroll::None;
+            self.close_offers(cx);
+            self.show_bars(cx);
             cx.emit(ViewEvent::Scrolled);
             cx.notify();
         }
+    }
+
+    // ----- scrollbars -------------------------------------------------------------------
+
+    /// Shows the scrollbars for a moment, where they are usually hidden.
+    fn show_bars(&mut self, cx: &mut Context<Self>) {
+        self.scrolled = Some(Instant::now());
+        if self.hiding_bars.is_some() || !cx.should_auto_hide_scrollbars() {
+            return;
+        }
+        self.hiding_bars = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let pause = this.read_with(cx, |this, _| {
+                    let since = this.scrolled.map_or(BARS_GONE, |at| at.elapsed());
+                    (since < BARS_GONE).then(|| {
+                        // A few steps are enough to see it go.
+                        BARS_FADE
+                            .checked_sub(since)
+                            .unwrap_or(Duration::from_millis(25))
+                    })
+                });
+                let Ok(Some(pause)) = pause else { break };
+                cx.background_executor().timer(pause).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.hiding_bars = None;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// How visible the scrollbars are, from 0 to 1.
+    fn bar_strength(&self, cx: &gpui::App) -> f32 {
+        let is_held = matches!(
+            self.drag,
+            Some(mouse::Drag::Vertical(_) | mouse::Drag::Horizontal(_))
+        );
+        if self.near_bars || is_held || !cx.should_auto_hide_scrollbars() {
+            return 1.0;
+        }
+        let Some(since) = self.scrolled.map(|at| at.elapsed()) else {
+            return 0.0;
+        };
+        let fading = since.saturating_sub(BARS_FADE).as_secs_f32();
+        let left = 1.0 - fading / (BARS_GONE - BARS_FADE).as_secs_f32();
+        if cx.reduce_motion() && fading > 0.0 {
+            return 0.0;
+        }
+        left.clamp(0.0, 1.0)
     }
 
     /// The line at the top, for remembering where someone was.
@@ -651,6 +766,7 @@ impl EditorView {
             self.metrics = Some(Arc::new(metrics));
             self.measure = Some(measure.clone());
             self.longest = None;
+            self.line_up(cx);
         }
         (measure, is_new)
     }
@@ -730,18 +846,77 @@ impl EditorView {
 #[action(namespace = pad, no_json)]
 pub struct Run(pub Command);
 
+/// Whether a command makes sense in a field of a form. Everything else is for
+/// the text the form is about.
+fn suits_field(command: &Command) -> bool {
+    use Command as C;
+    use pad_core::command::Motion as M;
+    match command {
+        C::Move(motion) | C::Extend(motion) | C::Delete(motion) => matches!(
+            motion,
+            M::Left
+                | M::Right
+                | M::WordLeft
+                | M::WordRight
+                | M::SubwordLeft
+                | M::SubwordRight
+                | M::RowStart
+                | M::RowEnd
+                | M::LineStart
+                | M::LineEnd
+                | M::DocumentStart
+                | M::DocumentEnd
+        ),
+        _ => matches!(
+            command,
+            C::Type(_)
+                | C::Insert(_)
+                | C::Transpose
+                | C::Cut
+                | C::Copy
+                | C::Paste
+                | C::PastePlain
+                | C::Undo
+                | C::Redo
+                | C::SelectAll
+                | C::SelectLine
+                | C::SelectWord
+                | C::ChangeCase(_)
+                | C::Convert(_)
+        ),
+    }
+}
+
+impl EditorView {
+    fn on_command(&mut self, Run(command): &Run, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_field() && !suits_field(command) {
+            cx.propagate();
+            return;
+        }
+        if !self.is_field() && self.steer(command, window, cx) {
+            return;
+        }
+        // With nothing to cancel here, it is meant for what is around the text.
+        let is_plain = self.selections().is_single() && !self.selections().has_ranges();
+        if *command == Command::Cancel && is_plain {
+            cx.propagate();
+            return;
+        }
+        self.run(command, window, cx);
+    }
+}
+
 impl Render for EditorView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let context = if self.is_field() { "Field" } else { "Editor" };
         div()
             .id("editor")
             .key_context(context)
             .track_focus(&self.focus)
             .size_full()
-            .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
-                this.run(command, window, cx);
-            }))
+            .on_action(cx.listener(Self::on_command))
             .child(element::EditorElement::new(cx.entity()))
+            .children(self.offers_list(window, cx))
     }
 }
 

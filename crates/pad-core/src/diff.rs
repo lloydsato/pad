@@ -4,7 +4,10 @@ use std::{borrow::Cow, ops::Range};
 
 use similar::{Algorithm, DiffOp};
 
-use crate::{change::ChangeSet, text::Text};
+use crate::{
+    change::{ChangeSet, Edit},
+    text::Text,
+};
 
 /// Lines that differ. Either side can be empty, for pure additions and
 /// removals.
@@ -31,6 +34,71 @@ const REFINE_LIMIT: usize = 4_000;
 /// Finds the lines that differ between two texts.
 pub fn hunks(base: &Text, current: &Text) -> Vec<Hunk> {
     hunks_within(base, 0..base.line_count(), current, 0..current.line_count())
+}
+
+/// Differences that do not count.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Ignore {
+    /// Spaces and tabs, wherever they are.
+    pub blanks: bool,
+    pub case: bool,
+}
+
+/// The same as [`hunks`], leaving out lines that differ only in ways that are
+/// to be ignored.
+pub fn hunks_ignoring(base: &Text, current: &Text, ignore: Ignore) -> Vec<Hunk> {
+    if ignore == Ignore::default() {
+        return hunks(base, current);
+    }
+    let plain = |text: &Text| -> Text {
+        let mut result = String::with_capacity(text.len());
+        for (index, line) in text.lines().enumerate() {
+            if index > 0 {
+                result.push('\n');
+            }
+            let kept = line
+                .chars()
+                .filter(|c| !ignore.blanks || !c.is_whitespace());
+            if ignore.case {
+                result.extend(kept.flat_map(char::to_lowercase));
+            } else {
+                result.extend(kept);
+            }
+        }
+        Text::from(result)
+    };
+    hunks(&plain(base), &plain(current))
+}
+
+/// The edit that makes lines of one text the same as lines of another, as when
+/// a difference is carried over. Line endings are those of the text that is
+/// changed.
+pub fn carry_over(from: &Text, lines: Range<usize>, to: &Text, onto: Range<usize>) -> Edit {
+    let ending = to
+        .line_endings()
+        .dominant()
+        .or_else(|| from.line_endings().dominant())
+        .unwrap_or_default()
+        .as_str();
+    let content: Vec<Cow<'_, str>> = from.lines_from(lines.start).take(lines.len()).collect();
+    if onto.end < to.line_count() {
+        let mut text = content.join(ending);
+        if !content.is_empty() {
+            text.push_str(ending);
+        }
+        return Edit::new(to.line_start(onto.start)..to.line_start(onto.end), text);
+    }
+    // At the end of the text the line break is in front of the lines instead
+    // of after them.
+    let text = content.join(ending);
+    if onto.start == 0 {
+        return Edit::new(0..to.len(), text);
+    }
+    let start = to.line_end(onto.start - 1);
+    if content.is_empty() {
+        return Edit::new(start..to.len(), text);
+    }
+    Edit::new(start..to.len(), format!("{ending}{text}"))
 }
 
 fn hunks_within(
@@ -257,6 +325,49 @@ mod tests {
 
     fn hunk(base: Range<usize>, current: Range<usize>) -> Hunk {
         Hunk { base, current }
+    }
+
+    #[test]
+    fn differences_that_do_not_count() {
+        let old = Text::from("if (a) {\n  One\n}\n");
+        let new = Text::from("if (a)  {\n\tone\n}\nmore\n");
+        let found = |blanks, case| hunks_ignoring(&old, &new, Ignore { blanks, case });
+        assert_eq!(found(false, false).len(), 2);
+        assert_eq!(found(true, false), [hunk(1..2, 1..2), hunk(3..3, 3..4)]);
+        assert_eq!(found(true, true), [hunk(3..3, 3..4)]);
+    }
+
+    #[test]
+    fn carrying_over_every_difference_makes_both_the_same() {
+        let mut rng = Rng::new(77);
+        let words = ["", "a", "b", "c", "d"];
+        for _ in 0..3000 {
+            let mut text = |ending: &str| {
+                let count = rng.below(6);
+                let lines: Vec<&str> = (0..=count).map(|_| words[rng.below(5)]).collect();
+                Text::from(lines.join(ending))
+            };
+            let (old, new) = (text("\n"), text("\n"));
+            // From the last to the first, so that lines keep their numbers.
+            let mut result = old.clone();
+            for hunk in hunks(&old, &new).iter().rev() {
+                let edit = carry_over(&new, hunk.current.clone(), &result, hunk.base.clone());
+                Transaction::new(vec![edit]).apply(&mut result);
+            }
+            assert_eq!(result, new, "{old:?}");
+            // And the other way, one at a time, looking again after each.
+            let mut result = new.clone();
+            while let Some(hunk) = hunks(&old, &result).first().cloned() {
+                let edit = carry_over(&old, hunk.base, &result, hunk.current);
+                Transaction::new(vec![edit]).apply(&mut result);
+            }
+            assert_eq!(result, old, "{new:?}");
+        }
+        // The line endings of the text that is changed stay as they are.
+        let (from, mut to) = (Text::from("x\ny\nz"), Text::from("x\r\nz"));
+        let edit = carry_over(&from, 1..2, &to, 1..1);
+        Transaction::new(vec![edit]).apply(&mut to);
+        assert_eq!(to, "x\r\ny\r\nz");
     }
 
     #[test]

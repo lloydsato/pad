@@ -1,0 +1,1050 @@
+//! The sidebar: open documents and folders, searching in files, symbols, and
+//! bookmarks with everything that was highlighted.
+
+use std::path::{Path, PathBuf};
+
+use gpui::{
+    Anchor, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render, Role, ScrollHandle,
+    SharedString, Stateful, WeakEntity, Window, div, prelude::*, px,
+};
+use pad_core::{
+    fuzzy::fuzzy_match,
+    syntax::{Style, Symbol, SymbolKind},
+};
+
+use super::{
+    Content, Workspace,
+    file_search::FileSearch,
+    readable_path, schedule_session_save,
+    tree::{Tree, TreeRow},
+};
+use crate::{
+    assets::Icon,
+    buffer::Buffer,
+    commands,
+    editor::{EditorView, ViewEvent},
+    menu::Line,
+    palette::Mode,
+    skin::{ActiveSkin, Skin},
+    ui,
+};
+
+const ROW: f32 = 26.0;
+const TITLE: f32 = 32.0;
+const INDENT: f32 = 14.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Section {
+    #[default]
+    Files,
+    Search,
+    Symbols,
+    Marks,
+}
+
+impl Section {
+    const ALL: [(Self, Icon, &'static str); 4] = [
+        (Self::Files, Icon::Folder, "Files"),
+        (Self::Search, Icon::Search, "Find in Files"),
+        (Self::Symbols, Icon::ListTree, "Symbols"),
+        (Self::Marks, Icon::Bookmark, "Bookmarks and Highlights"),
+    ];
+
+    /// For the session file.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Files => "files",
+            Self::Search => "search",
+            Self::Symbols => "symbols",
+            Self::Marks => "marks",
+        }
+    }
+
+    pub fn parse(name: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .map(|(section, ..)| section)
+            .find(|section| section.name() == name)
+            .unwrap_or_default()
+    }
+}
+
+/// One line of whatever is on show.
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Title {
+        text: SharedString,
+        /// The folder it stands for, if it does.
+        folder: Option<PathBuf>,
+    },
+    Tab(usize),
+    Tree(TreeRow),
+    Symbol(usize),
+    Bookmark(usize),
+    Mark(usize),
+    Note(SharedString),
+}
+
+impl Row {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Title { .. } => TITLE,
+            _ => ROW,
+        }
+    }
+
+    fn is_choosable(&self) -> bool {
+        !matches!(
+            self,
+            Self::Title { .. } | Self::Note(_) | Self::Tree(TreeRow::Note { .. })
+        )
+    }
+}
+
+pub struct Sidebar {
+    workspace: WeakEntity<Workspace>,
+    pub section: Section,
+    pub(super) tree: Tree,
+    pub search: Entity<FileSearch>,
+    symbol_filter: Entity<EditorView>,
+    scroll: ScrollHandle,
+    focus: FocusHandle,
+    /// The row the keyboard is at.
+    chosen: Option<Row>,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl Focusable for Sidebar {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Sidebar {
+    pub fn new(
+        workspace: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let symbol_filter = EditorView::field("Filter symbols", false, window, cx);
+        let search = cx.new(|cx| FileSearch::new(workspace.clone(), window, cx));
+        let focus = cx.focus_handle().tab_stop(true);
+        let subscriptions = vec![
+            cx.subscribe(&symbol_filter, |this, _, event, cx| {
+                if matches!(event, ViewEvent::Edited) {
+                    this.chosen = None;
+                    cx.notify();
+                }
+            }),
+            cx.on_focus(&focus, window, |_, _, cx| cx.notify()),
+            cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            workspace,
+            section: Section::Files,
+            tree: Tree::default(),
+            search,
+            symbol_filter,
+            scroll: ScrollHandle::new(),
+            focus,
+            chosen: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn roots(&self, cx: &App) -> Vec<PathBuf> {
+        self.workspace
+            .read_with(cx, |workspace, _| workspace.folders.clone())
+            .unwrap_or_default()
+    }
+
+    /// Reads the folders again. The window may be in the middle of changing, so
+    /// this waits until it is done.
+    pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                let roots = this.roots(cx);
+                this.read_folders(false, roots, cx);
+            });
+        });
+    }
+
+    /// Reads the folders that changed.
+    pub fn check(&mut self, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        cx.defer(move |cx| {
+            this.update(cx, |this, cx| {
+                if this.section == Section::Files {
+                    let roots = this.roots(cx);
+                    this.read_folders(true, roots, cx);
+                }
+            });
+        });
+    }
+
+    pub fn show(
+        &mut self,
+        section: Section,
+        text: Option<String>,
+        take_focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.section != section {
+            self.section = section;
+            self.chosen = None;
+            self.scroll = ScrollHandle::new();
+        }
+        if section == Section::Files {
+            self.check(cx);
+        }
+        if section == Section::Search && take_focus {
+            self.search
+                .update(cx, |search, cx| search.start(text, window, cx));
+        } else if take_focus {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn buffer(&self, cx: &App) -> Option<Entity<Buffer>> {
+        self.workspace
+            .read_with(cx, |workspace, _| workspace.active_buffer())
+            .ok()?
+    }
+
+    // ----- rows ---------------------------------------------------------------------------
+
+    fn rows(&self, cx: &App) -> Vec<Row> {
+        match self.section {
+            Section::Files => self.file_rows(cx),
+            Section::Symbols => self.symbol_rows(cx),
+            Section::Marks => self.mark_rows(cx),
+            Section::Search => Vec::new(),
+        }
+    }
+
+    fn file_rows(&self, cx: &App) -> Vec<Row> {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return Vec::new();
+        };
+        let workspace = workspace.read(cx);
+        let mut rows = vec![Row::Title {
+            text: "Open".into(),
+            folder: None,
+        }];
+        rows.extend(workspace.tabs.iter().map(|tab| Row::Tab(tab.id)));
+        if workspace.tabs.is_empty() {
+            rows.push(Row::Note("Nothing is open".into()));
+        }
+        for folder in &workspace.folders {
+            let name = folder.file_name().map_or_else(
+                || readable_path(folder),
+                |name| name.to_string_lossy().into(),
+            );
+            rows.push(Row::Title {
+                text: name.into(),
+                folder: Some(folder.clone()),
+            });
+            rows.extend(self.tree.rows(folder).into_iter().map(Row::Tree));
+        }
+        rows
+    }
+
+    fn symbol_rows(&self, cx: &App) -> Vec<Row> {
+        let Some(buffer) = self.buffer(cx) else {
+            return vec![Row::Note("Nothing is open".into())];
+        };
+        let symbols = &buffer.read(cx).symbols;
+        if symbols.is_empty() {
+            return vec![Row::Note("Nothing to list in this document".into())];
+        }
+        let filter = self.symbol_filter.read(cx).text(cx).to_string();
+        let filter = filter.trim();
+        let rows: Vec<Row> = symbols
+            .iter()
+            .enumerate()
+            .filter(|(_, symbol)| filter.is_empty() || fuzzy_match(filter, &symbol.name).is_some())
+            .map(|(index, _)| Row::Symbol(index))
+            .collect();
+        if rows.is_empty() {
+            return vec![Row::Note("No symbol has a name like that".into())];
+        }
+        rows
+    }
+
+    fn mark_rows(&self, cx: &App) -> Vec<Row> {
+        let Some(buffer) = self.buffer(cx) else {
+            return vec![Row::Note("Nothing is open".into())];
+        };
+        let document = &buffer.read(cx).document;
+        let title = |text: &str| Row::Title {
+            text: text.to_owned().into(),
+            folder: None,
+        };
+        let mut rows = vec![title("Bookmarks")];
+        rows.extend(document.bookmarks().map(Row::Bookmark));
+        if rows.len() == 1 {
+            let keys = ui::keys_for("toggle-bookmark", cx).unwrap_or_default();
+            rows.push(Row::Note(format!("{keys} sets one").into()));
+        }
+        rows.push(title("Highlights"));
+        rows.extend((0..document.marks().len()).map(Row::Mark));
+        if document.marks().is_empty() {
+            let keys = ui::keys_for("mark-yellow", cx).unwrap_or_default();
+            rows.push(Row::Note(format!("{keys} marks what is selected").into()));
+        }
+        rows
+    }
+
+    // ----- what rows do ---------------------------------------------------------------------
+
+    /// Does what a click on a row does. `stay` keeps the focus here, and a file
+    /// opened that way makes room for the next one.
+    fn activate(&mut self, row: &Row, stay: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.clone();
+        match row.clone() {
+            Row::Tree(TreeRow::Node {
+                path,
+                is_folder: true,
+                ..
+            }) => {
+                self.toggle_folder(&path, cx);
+                schedule_session_save(cx);
+            }
+            row => {
+                window.defer(cx, move |window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| match row {
+                        Row::Tab(id) => workspace.activate(id, window, cx),
+                        Row::Tree(TreeRow::Node { path, .. }) => {
+                            workspace.open_path_as(path, None, stay, window, cx);
+                        }
+                        Row::Symbol(index) => {
+                            let Some(buffer) = workspace.active_buffer() else {
+                                return;
+                            };
+                            let offset = buffer.read(cx).symbols.get(index).map(|it| it.offset);
+                            if let Some(offset) = offset {
+                                workspace.go_to(offset..offset, window, cx);
+                            }
+                        }
+                        Row::Bookmark(line) => {
+                            let Some(buffer) = workspace.active_buffer() else {
+                                return;
+                            };
+                            let text = buffer.read(cx).document.text().clone();
+                            if line < text.line_count() {
+                                let start = text.line_start(line);
+                                workspace.go_to(start..start, window, cx);
+                            }
+                        }
+                        Row::Mark(index) => {
+                            let Some(buffer) = workspace.active_buffer() else {
+                                return;
+                            };
+                            let mark = buffer.read(cx).document.marks().iter().nth(index).cloned();
+                            if let Some(mark) = mark {
+                                workspace.go_to(mark.range, window, cx);
+                            }
+                        }
+                        _ => {}
+                    });
+                });
+            }
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let rows = self.rows(cx);
+        let at = self
+            .chosen
+            .as_ref()
+            .and_then(|chosen| rows.iter().position(|row| row == chosen));
+        let step = |from: Option<usize>, forward: bool| -> Option<usize> {
+            let choosable = |index: &usize| rows[*index].is_choosable();
+            match (from, forward) {
+                (None, true) => (0..rows.len()).find(choosable),
+                (None, false) => (0..rows.len()).rev().find(choosable),
+                (Some(at), true) => (at + 1..rows.len()).find(choosable).or(Some(at)),
+                (Some(at), false) => (0..at).rev().find(choosable).or(Some(at)),
+            }
+        };
+        let next = match event.keystroke.key.as_str() {
+            "down" => step(at, true),
+            "up" => step(at, false),
+            "home" => step(None, true),
+            "end" => step(None, false),
+            "enter" | "space" => {
+                if let Some(row) = at.map(|at| rows[at].clone()) {
+                    self.activate(&row, event.keystroke.key == "space", window, cx);
+                }
+                at
+            }
+            "right" | "left" => {
+                let opens = event.keystroke.key == "right";
+                match at.map(|at| &rows[at]) {
+                    Some(Row::Tree(TreeRow::Node {
+                        path,
+                        is_folder: true,
+                        is_expanded,
+                        ..
+                    })) if *is_expanded != opens => {
+                        let path = path.clone();
+                        self.toggle_folder(&path, cx);
+                        // The row is another one now that it is open or closed.
+                        let rows = self.rows(cx);
+                        self.chosen = rows
+                            .into_iter()
+                            .find(|row| matches!(row, Row::Tree(TreeRow::Node { path: other, .. }) if *other == path));
+                        cx.stop_propagation();
+                        return;
+                    }
+                    Some(Row::Tree(TreeRow::Node { path, .. })) if !opens => {
+                        // To the folder it is in.
+                        let parent = path.parent().map(Path::to_owned);
+                        rows.iter()
+                            .position(|row| {
+                                matches!(row, Row::Tree(TreeRow::Node { path, .. }) if Some(path) == parent.as_ref())
+                            })
+                            .or(at)
+                    }
+                    _ => step(at, opens),
+                }
+            }
+            "escape" => {
+                let workspace = self.workspace.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| workspace.focus_text(window, cx));
+                });
+                at
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.chosen = next.map(|index| rows[index].clone());
+        if let Some(index) = next {
+            let heights: Vec<f32> = rows.iter().map(Row::height).collect();
+            ui::reveal_row(&self.scroll, &heights, index);
+        }
+        cx.notify();
+    }
+
+    fn open_row_menu(
+        &mut self,
+        row: &Row,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let this = cx.entity();
+        let workspace = self.workspace.clone();
+        let (path, is_folder, is_root) = match row {
+            Row::Tree(TreeRow::Node {
+                path, is_folder, ..
+            }) => (path.clone(), *is_folder, false),
+            Row::Title {
+                folder: Some(folder),
+                ..
+            } => (folder.clone(), true, true),
+            Row::Tab(id) => {
+                let id = *id;
+                window.defer(cx, move |window, cx| {
+                    let _ = workspace.update(cx, |workspace, cx| {
+                        workspace.activate(id, window, cx);
+                        workspace.open_tab_menu(position, window, cx);
+                    });
+                });
+                return;
+            }
+            _ => return,
+        };
+        let folder = match is_folder {
+            true => path.clone(),
+            false => path.parent().unwrap_or(Path::new("/")).to_owned(),
+        };
+        let ask = |title: &'static str, mode: Mode| {
+            let workspace = workspace.clone();
+            Line::new(title, move |window, cx| {
+                let mode = mode.clone();
+                let _ = workspace.update(cx, |workspace, cx| {
+                    workspace.open_palette(mode, window, cx);
+                });
+            })
+        };
+        let mut lines = vec![
+            ask("New File…", Mode::NewFile(folder.clone())),
+            ask("New Folder…", Mode::NewFolder(folder.clone())),
+            Line::Separator,
+        ];
+        if is_folder {
+            let (search, within) = (this.clone(), path.clone());
+            lines.push(Line::new("Find in This Folder…", move |window, cx| {
+                let within = within.clone();
+                search.update(cx, |sidebar, cx| {
+                    sidebar.show(Section::Search, None, true, window, cx);
+                    sidebar
+                        .search
+                        .update(cx, |search, cx| search.look_in(within, window, cx));
+                });
+            }));
+        }
+        let copied = path.clone();
+        lines.push(Line::new("Copy Path", move |_, cx| {
+            let text = copied.to_string_lossy().into_owned();
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+        }));
+        let revealed = path.clone();
+        let title = if cfg!(target_os = "macos") {
+            "Show in Finder"
+        } else {
+            "Show in File Manager"
+        };
+        lines.push(Line::new(title, move |_, cx| cx.reveal_path(&revealed)));
+        lines.push(Line::Separator);
+        if is_root {
+            let (workspace, folder) = (workspace.clone(), path);
+            lines.push(Line::new("Remove from Sidebar", move |_, cx| {
+                let _ = workspace.update(cx, |workspace, cx| workspace.close_folder(&folder, cx));
+            }));
+        } else {
+            lines.push(ask("Rename…", Mode::Rename(path.clone())));
+            let workspace = workspace.clone();
+            lines.push(Line::new("Move to Trash", move |window, cx| {
+                let path = path.clone();
+                let _ = workspace.update(cx, |workspace, cx| workspace.trash(path, window, cx));
+            }));
+        }
+        window.defer(cx, move |window, cx| {
+            let _ = workspace.update(cx, |workspace, cx| {
+                workspace.open_menu(lines, position, Anchor::TopLeft, window, cx);
+            });
+        });
+    }
+
+    // ----- drawing ------------------------------------------------------------------------------
+
+    fn section_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("sections")
+            .flex()
+            .flex_none()
+            .gap(px(4.0))
+            .px(px(14.0))
+            .pt(px(4.0))
+            .pb(px(8.0))
+            .role(Role::TabList)
+            .aria_label("Sidebar")
+            .children(Section::ALL.into_iter().map(|(section, icon, label)| {
+                let is_on = self.section == section;
+                let look = if is_on {
+                    ui::Look::Raised
+                } else {
+                    ui::Look::Quiet { is_on }
+                };
+                ui::shaped_button(label, icon, label, 32.0, look, cx)
+                    .role(Role::Tab)
+                    .aria_selected(is_on)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        let take_focus = section == Section::Search;
+                        this.show(section, None, take_focus, window, cx);
+                        schedule_session_save(cx);
+                    }))
+            }))
+    }
+
+    fn row(&self, index: usize, row: &Row, skin: &Skin, cx: &mut Context<Self>) -> AnyElement {
+        if let Row::Title { text, folder } = row {
+            return self.title_row(index, text, folder.as_deref(), skin, cx);
+        }
+        let has_keyboard = self.chosen.as_ref() == Some(row);
+        let hover = skin.hover.opacity(0.6);
+        let base = div()
+            .id(("row", index))
+            .group("row")
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .h(px(ROW))
+            .mx(px(8.0))
+            .pr(px(8.0))
+            .rounded(px(6.0))
+            .when(row.is_choosable(), |this| {
+                this.role(Role::ListItem)
+                    .hover(move |style| style.bg(hover))
+            })
+            .when(has_keyboard, |this| {
+                this.border_1().border_color(skin.accent)
+            });
+        let clicked = row.clone();
+        let base = base
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    this.chosen = None;
+                    // A file that was clicked once is only looked at. A second click
+                    // means it.
+                    let stay = event.click_count() < 2;
+                    this.activate(&clicked, stay, window, cx);
+                }),
+            )
+            .on_mouse_down(MouseButton::Right, {
+                let row = row.clone();
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_row_menu(&row, event.position, window, cx);
+                })
+            });
+        match row {
+            Row::Tab(id) => self.tab_row(base, *id, skin, cx),
+            Row::Tree(row) => self.tree_row(base, row, skin, cx),
+            Row::Symbol(symbol) => self.symbol_row(base, *symbol, skin, cx),
+            Row::Bookmark(line) => self.line_row(base, *line, None, skin, cx),
+            Row::Mark(mark) => {
+                let found = self.buffer(cx).and_then(|buffer| {
+                    let document = &buffer.read(cx).document;
+                    let mark = document.marks().iter().nth(*mark)?;
+                    Some((document.text().line_of(mark.range.start), mark.clone()))
+                });
+                match found {
+                    Some((line, mark)) => self.line_row(base, line, Some(mark), skin, cx),
+                    None => base.into_any_element(),
+                }
+            }
+            Row::Note(text) => base
+                .pl(px(10.0))
+                .text_color(skin.ink_faint)
+                .child(div().truncate().child(text.clone()))
+                .into_any_element(),
+            Row::Title { .. } => base.into_any_element(),
+        }
+    }
+
+    fn title_row(
+        &self,
+        index: usize,
+        text: &SharedString,
+        folder: Option<&Path>,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let group = SharedString::from(format!("title-{index}"));
+        let folder = folder.map(Path::to_owned);
+        div()
+            .id(("title", index))
+            .group(group.clone())
+            .flex()
+            .items_center()
+            .h(px(TITLE))
+            .pt(px(8.0))
+            .pl(px(18.0))
+            .pr(px(10.0))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(skin.ink_soft)
+            .child(div().flex_1().truncate().child(text.clone()))
+            .when_some(folder, |this, folder| {
+                let row = Row::Title {
+                    text: text.clone(),
+                    folder: Some(folder.clone()),
+                };
+                let workspace = self.workspace.clone();
+                this.child(
+                    div()
+                        .opacity(0.0)
+                        .group_hover(group, |style| style.opacity(1.0))
+                        .child(
+                            ui::icon_button(
+                                ("new-file", index),
+                                Icon::FilePlus,
+                                "New File in This Folder",
+                                22.0,
+                                false,
+                                cx,
+                            )
+                            .on_click(move |_, window, cx| {
+                                let mode = Mode::NewFile(folder.clone());
+                                let _ = workspace.update(cx, |workspace, cx| {
+                                    workspace.open_palette(mode, window, cx);
+                                });
+                            }),
+                        ),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_row_menu(&row, event.position, window, cx);
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn tab_row(
+        &self,
+        base: Stateful<Div>,
+        id: usize,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(workspace) = self.workspace.upgrade() else {
+            return base.into_any_element();
+        };
+        let workspace = workspace.read(cx);
+        let Some(tab) = workspace.tab(id) else {
+            return base.into_any_element();
+        };
+        let is_active = workspace.active_tab().is_some_and(|tab| tab.id == id);
+        let name = tab.name(cx);
+        let (icon, is_dirty) = match &tab.content {
+            Content::Page(buffer) => {
+                let buffer = buffer.read(cx);
+                let icon = if buffer.is_note() {
+                    Icon::Notebook
+                } else {
+                    file_icon(&buffer.name())
+                };
+                (icon, buffer.needs_saving() && !buffer.is_note())
+            }
+            Content::Compare(_) => (Icon::FileDiff, false),
+        };
+        let close = self.workspace.clone();
+        base.pl(px(27.0))
+            .aria_label(if is_dirty {
+                format!("{name}, unsaved changes")
+            } else {
+                name.to_string()
+            })
+            .aria_selected(is_active)
+            .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
+            .child(icon.sized(15.0))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .when(tab.is_preview, |this| this.italic())
+                    .child(name.clone()),
+            )
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(16.0))
+                    .mr(px(-4.5))
+                    .when(is_dirty, |this| {
+                        this.child(
+                            ui::dot(skin.accent, 7.0)
+                                .group_hover("row", |style| style.opacity(0.0)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .opacity(0.0)
+                            .group_hover("row", |style| style.opacity(1.0))
+                            .child(
+                                div()
+                                    .id(("close", id))
+                                    .role(Role::Button)
+                                    .aria_label(format!("Close {name}"))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .size(px(16.0))
+                                    .rounded(px(5.0))
+                                    .hover(|style| style.bg(skin.line).text_color(skin.ink))
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        let _ = close.update(cx, |workspace, cx| {
+                                            workspace.close_tab(id, window, cx);
+                                        });
+                                    })
+                                    .child(Icon::Close.sized(12.0)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn tree_row(
+        &self,
+        base: Stateful<Div>,
+        row: &TreeRow,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match row {
+            TreeRow::Note { text, depth } => base
+                .pl(px(27.0 + *depth as f32 * INDENT))
+                .text_color(skin.ink_faint)
+                .child(div().truncate().child(text.clone()))
+                .into_any_element(),
+            TreeRow::Node {
+                path,
+                name,
+                depth,
+                is_folder,
+                is_expanded,
+            } => {
+                let is_active = !is_folder
+                    && self
+                        .buffer(cx)
+                        .is_some_and(|buffer| buffer.read(cx).path.as_ref() == Some(path));
+                let chevron = match (is_folder, is_expanded) {
+                    (true, true) => Some(Icon::ChevronDown),
+                    (true, false) => Some(Icon::ChevronRight),
+                    _ => None,
+                };
+                let icon = match (is_folder, is_expanded) {
+                    (true, true) => Icon::FolderOpen,
+                    (true, false) => Icon::Folder,
+                    _ => file_icon(name),
+                };
+                let is_hidden = name.starts_with('.');
+                base.pl(px(8.0 + *depth as f32 * INDENT))
+                    .aria_label(name.clone())
+                    .aria_level(depth + 1)
+                    .when(*is_folder, |this| this.aria_expanded(*is_expanded))
+                    .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(13.0))
+                            .text_color(skin.ink_faint)
+                            .children(chevron.map(|icon| icon.sized(13.0))),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_w_0()
+                            .items_center()
+                            .gap(px(6.0))
+                            .when(is_hidden, |this| this.text_color(skin.ink_faint))
+                            .child(icon.sized(15.0))
+                            .child(div().flex_1().truncate().child(name.clone())),
+                    )
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn symbol_row(
+        &self,
+        base: Stateful<Div>,
+        index: usize,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(buffer) = self.buffer(cx) else {
+            return base.into_any_element();
+        };
+        let buffer = buffer.read(cx);
+        let Some(symbol) = buffer.symbols.get(index) else {
+            return base.into_any_element();
+        };
+        let line = self.caret_line(cx);
+        let is_current = is_current_symbol(&buffer.symbols, index, line);
+        base.pl(px(8.0 + symbol.depth.min(8) as f32 * INDENT))
+            .aria_label(format!("{} {}", symbol.kind.label(), symbol.name))
+            .aria_selected(is_current)
+            .when(is_current, |this| this.bg(skin.hover).text_color(skin.ink))
+            .child(kind_badge(symbol.kind, skin))
+            .child(div().flex_1().truncate().child(symbol.name.clone()))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.0))
+                    .text_color(skin.ink_faint)
+                    .child((symbol.line + 1).to_string()),
+            )
+            .into_any_element()
+    }
+
+    /// A line of the document that is marked in some way.
+    fn line_row(
+        &self,
+        base: Stateful<Div>,
+        line: usize,
+        mark: Option<pad_core::marks::Mark>,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(buffer) = self.buffer(cx) else {
+            return base.into_any_element();
+        };
+        let text = buffer.read(cx).document.text().clone();
+        if line >= text.line_count() {
+            return base.into_any_element();
+        }
+        let content = match &mark {
+            Some(mark) => {
+                let end = text.line_end(line).min(mark.range.end);
+                text.slice(mark.range.start..end.max(mark.range.start))
+                    .into_owned()
+            }
+            None => text.line(line).into_owned(),
+        };
+        let content: String = content.trim().chars().take(120).collect();
+        let content = if content.is_empty() {
+            "Empty line".to_owned()
+        } else {
+            content
+        };
+        base.pl(px(10.0))
+            .gap(px(8.0))
+            .aria_label(format!("Line {}: {content}", line + 1))
+            .child(match &mark {
+                Some(mark) => ui::dot(skin.pens[mark.pen as usize % skin.pens.len()], 11.0)
+                    .border_1()
+                    .border_color(skin.ink_faint.opacity(0.5))
+                    .into_any_element(),
+                None => div()
+                    .flex_none()
+                    .text_color(skin.accent)
+                    .child(Icon::Bookmark.sized(13.0))
+                    .into_any_element(),
+            })
+            .child(div().flex_1().truncate().child(content))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.0))
+                    .text_color(skin.ink_faint)
+                    .child((line + 1).to_string()),
+            )
+            .into_any_element()
+    }
+
+    fn caret_line(&self, cx: &App) -> usize {
+        self.workspace
+            .read_with(cx, |workspace, cx| {
+                let view = workspace.active_view(cx)?;
+                let view = view.read(cx);
+                let text = view.text(cx);
+                let head = view.selections().primary().head;
+                Some(text.line_of(head.min(text.len())))
+            })
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+    }
+}
+
+/// Whether a line is in a symbol, but in none of the ones after it.
+fn is_current_symbol(symbols: &[Symbol], index: usize, line: usize) -> bool {
+    symbols[index].line <= line && symbols.get(index + 1).is_none_or(|next| next.line > line)
+}
+
+/// A letter on a coloured ground for what kind of symbol something is.
+fn kind_badge(kind: SymbolKind, skin: &Skin) -> Div {
+    let label = kind.label();
+    let style = match kind {
+        SymbolKind::Function | SymbolKind::Method => Style::Function,
+        SymbolKind::Heading => Style::Heading,
+        SymbolKind::Constant | SymbolKind::Variable | SymbolKind::Property => Style::Constant,
+        _ => Style::Type,
+    };
+    let color = skin.look(style).color;
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(18.0))
+        .rounded(px(5.0))
+        .bg(color.opacity(if skin.is_dark { 0.2 } else { 0.12 }))
+        .text_color(color)
+        .text_size(px(11.0))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(label.chars().next().unwrap_or('?').to_string())
+}
+
+/// A picture for a file, by its name.
+pub fn file_icon(name: &str) -> Icon {
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    match extension.to_ascii_lowercase().as_str() {
+        "lock" | "pem" | "key" | "crt" => Icon::FileLock,
+        "diff" | "patch" => Icon::FileDiff,
+        "rs" | "js" | "ts" | "tsx" | "jsx" | "py" | "rb" | "go" | "c" | "h" | "cpp" | "hpp"
+        | "cs" | "java" | "kt" | "swift" | "php" | "html" | "css" | "scss" | "sh" | "lua"
+        | "sql" | "vue" | "svelte" | "zig" | "json" | "xml" | "yaml" | "yml" | "toml" => {
+            Icon::FileCode
+        }
+        _ => Icon::FileText,
+    }
+}
+
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let skin = cx.skin();
+        let base = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .text_size(px(13.0))
+            .text_color(skin.ink_soft)
+            .child(self.section_tabs(cx));
+        if self.section == Section::Search {
+            return base.child(div().flex_1().min_h_0().child(self.search.clone()));
+        }
+        let rows = self.rows(cx);
+        let heights: Vec<f32> = rows.iter().map(Row::height).collect();
+        let scroll = self.scroll.clone();
+        let has_focus = self.focus.is_focused(window);
+        let has_folder = self
+            .workspace
+            .read_with(cx, |workspace, _| !workspace.folders.is_empty())
+            .unwrap_or(false);
+        if !has_focus {
+            self.chosen = None;
+        }
+        let list = ui::long_list("rows", &scroll, &heights, window, |index| {
+            self.row(index, &rows[index], &skin, cx)
+        })
+        .role(Role::List)
+        .track_focus(&self.focus)
+        .pb(px(8.0))
+        .on_key_down(cx.listener(Self::on_key));
+        base.when(self.section == Section::Symbols, |this| {
+            this.child(
+                div().flex_none().px(px(12.0)).pb(px(8.0)).child(
+                    ui::field_box(
+                        &self.symbol_filter,
+                        "Filter symbols",
+                        Some(Icon::Filter.sized(14.0).into_any_element()),
+                        None,
+                        window,
+                        cx,
+                    )
+                    .h(px(30.0))
+                    .rounded(px(8.0)),
+                ),
+            )
+        })
+        .child(div().flex_1().min_h_0().child(list))
+        .when(self.section == Section::Files && !has_folder, |this| {
+            let what = commands::find("open-folder")
+                .expect("it exists")
+                .what
+                .clone();
+            this.child(
+                div().flex_none().p(px(12.0)).child(
+                    ui::button("sidebar-open-folder", "Open Folder…", false, cx)
+                        .w_full()
+                        .on_click(move |_, window, cx| {
+                            window.dispatch_action(what.action(), cx);
+                        }),
+                ),
+            )
+        })
+    }
+}

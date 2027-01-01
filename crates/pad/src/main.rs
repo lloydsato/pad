@@ -1,39 +1,281 @@
-use gpui::{
-    App, Bounds, Context, TitlebarOptions, Window, WindowBounds, WindowOptions, div, point,
-    prelude::*, px, rgb, size,
+//! Pad: a fast, friendly, native text editor.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod assets;
+mod buffer;
+mod cli;
+mod commands;
+mod compare;
+mod editor;
+mod instance;
+mod macros;
+mod menu;
+mod metrics;
+mod palette;
+mod preferences;
+mod skin;
+mod state;
+mod ui;
+mod workspace;
+
+use std::{
+    io::{self, IsTerminal, Read},
+    path::PathBuf,
+    process::ExitCode,
+    rc::Rc,
+    time::Duration,
 };
 
-struct Hello;
+use futures::{StreamExt, channel::mpsc};
+use gpui::{App, BorrowAppContext};
 
-impl Render for Hello {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0xffffff))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_color(rgb(0x1f2328))
-            .child("Pad")
+use crate::{
+    cli::{Request, Wanted},
+    commands::{AppCommand, Do},
+    instance::{Claim, Done, Incoming},
+    state::State,
+    workspace::{GoTo, Wish},
+};
+
+const WEBSITE: &str = "https://github.com/lloydsato/pad";
+
+fn main() -> ExitCode {
+    let here = std::env::current_dir().unwrap_or_default();
+    let arguments = std::env::args_os().skip(1);
+    // Some versions of macOS add a number of their own.
+    let arguments = arguments.filter(|argument| !argument.to_string_lossy().starts_with("-psn_"));
+    let (mut request, foreground, reads_input) =
+        match cli::parse(arguments, &here, |path| path.exists()) {
+            Ok(Wanted::Open {
+                request,
+                foreground,
+                reads_input,
+            }) => (request, foreground, reads_input),
+            Ok(Wanted::Help) => {
+                print!("{}", cli::HELP);
+                return ExitCode::SUCCESS;
+            }
+            Ok(Wanted::Version) => {
+                println!("Pad {}", env!("CARGO_PKG_VERSION"));
+                return ExitCode::SUCCESS;
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                return ExitCode::from(2);
+            }
+        };
+    if reads_input {
+        let mut bytes = Vec::new();
+        if let Err(error) = io::stdin().read_to_end(&mut bytes) {
+            eprintln!("Nothing could be read from the standard input: {error}");
+            return ExitCode::FAILURE;
+        }
+        request.text = Some(pad_core::Encoding::detect(&bytes).text);
+    }
+
+    let folder = folder();
+    let result = match instance::claim(&folder) {
+        Some(claim) if foreground || !(request.waits || is_in_terminal()) => {
+            run(folder, claim, request);
+            return ExitCode::SUCCESS;
+        }
+        // The terminal is free again while the app runs on its own.
+        Some(claim) => {
+            drop(claim);
+            instance::launch()
+                .and_then(|()| instance::hand_over_soon(&folder, &request, Duration::from_secs(20)))
+        }
+        None => instance::hand_over_soon(&folder, &request, Duration::from_secs(8)),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Pad could not be reached: {error}");
+            ExitCode::FAILURE
+        }
     }
 }
 
-fn main() {
-    gpui_platform::application().run(|cx: &mut App| {
-        let bounds = Bounds::centered(None, size(px(900.), px(600.)), cx);
-        cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Pad".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(14.), px(14.))),
-                }),
-                ..Default::default()
-            },
-            |_, cx| cx.new(|_| Hello),
-        )
-        .detach_and_log_err(cx);
+/// Where settings, notes and everything else that Pad keeps are.
+fn folder() -> PathBuf {
+    if let Some(folder) = std::env::var_os("PAD_HOME") {
+        return folder.into();
+    }
+    let name = if cfg!(any(windows, target_os = "macos")) {
+        "Pad"
+    } else {
+        "pad"
+    };
+    dirs::config_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(name)
+}
+
+fn is_in_terminal() -> bool {
+    io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal()
+}
+
+fn run(folder: PathBuf, claim: Claim, request: Request) {
+    let incoming = instance::listen(&folder, &claim);
+    let application = gpui_platform::application().with_assets(assets::Assets);
+    // Files that the system hands over, at the start or at any time later.
+    let (sender, opened) = mpsc::unbounded();
+    application.on_open_urls(move |urls| {
+        let _ = sender.unbounded_send(urls);
+    });
+    application.on_reopen(|cx| {
+        if workspace::open_windows(cx).is_empty() {
+            workspace::restore(Vec::new(), cx);
+        }
+    });
+    application.run(move |cx| {
+        start(folder, cx);
+        match incoming {
+            Ok(incoming) => answer(incoming, cx),
+            Err(error) => eprintln!("Other programs cannot hand over files: {error}"),
+        }
+        open_what_the_system_sends(opened, cx);
+        workspace::restore(wishes(&request, None), cx);
+        if let Some(text) = request.text {
+            workspace::open_text(text, None, cx);
+        }
         cx.activate(true);
     });
+    drop(claim);
+}
+
+fn start(folder: PathBuf, cx: &mut App) {
+    if let Err(error) = assets::load_fonts(cx) {
+        eprintln!("The fonts that come with Pad could not be loaded: {error}");
+    }
+    cx.set_global(State::new(folder));
+    state::apply_theme(cx.window_appearance(), cx);
+    let problems = commands::bind_keys(cx);
+    cx.update_global(|state: &mut State, _| state.problems.extend(problems));
+    commands::set_menus(cx);
+    cx.on_action(act);
+    cx.on_app_quit(|cx| {
+        workspace::prepare_to_quit(cx);
+        async {}
+    })
+    .detach();
+    state::watch_settings(cx);
+}
+
+/// What is to be opened, as the window wants it.
+fn wishes(request: &Request, waiting: Option<&Rc<Done>>) -> Vec<Wish> {
+    let wish = |target: &cli::Target| Wish {
+        path: target.path.clone(),
+        then: target.place.map(|(line, column)| GoTo::Line(line, column)),
+        waiting: waiting.cloned(),
+    };
+    request.targets.iter().map(wish).collect()
+}
+
+/// Does what other processes ask for.
+fn answer(mut incoming: mpsc::UnboundedReceiver<Incoming>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while let Some(Incoming { request, done }) = incoming.next().await {
+            cx.update(|cx| {
+                // Lets go of the other process at once, unless it waits.
+                let waiting = request.waits.then(|| Rc::new(done));
+                let wishes = wishes(&request, waiting.as_ref());
+                if request.new_window {
+                    workspace::open_new_window(wishes, cx);
+                } else {
+                    workspace::open_files(wishes, cx);
+                }
+                if let Some(text) = request.text {
+                    workspace::open_text(text, waiting, cx);
+                }
+                cx.activate(true);
+            });
+        }
+    })
+    .detach();
+}
+
+fn open_what_the_system_sends(mut opened: mpsc::UnboundedReceiver<Vec<String>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        while let Some(urls) = opened.next().await {
+            let files = urls.iter().filter_map(|url| path_of(url));
+            let wishes: Vec<Wish> = files.map(Wish::from).collect();
+            if !wishes.is_empty() {
+                cx.update(|cx| workspace::open_files(wishes, cx));
+            }
+        }
+    })
+    .detach();
+}
+
+/// The path in a `file:` address.
+fn path_of(url: &str) -> Option<PathBuf> {
+    let rest = url.strip_prefix("file://")?;
+    // What comes before the first slash is the name of a computer.
+    let rest = &rest[rest.find('/')?..];
+    let mut bytes = Vec::with_capacity(rest.len());
+    let mut left = rest.as_bytes();
+    while let [first, tail @ ..] = left {
+        let escaped = tail
+            .get(..2)
+            .filter(|_| *first == b'%')
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        bytes.push(escaped.unwrap_or(*first));
+        left = if escaped.is_some() { &tail[2..] } else { tail };
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(std::ffi::OsString::from_vec(bytes).into())
+    }
+    #[cfg(not(unix))]
+    {
+        let path = String::from_utf8(bytes).ok()?;
+        Some(path.trim_start_matches('/').into())
+    }
+}
+
+/// Commands that no window takes care of.
+fn act(Do(command): &Do, cx: &mut App) {
+    use AppCommand as A;
+    match command {
+        A::Quit => workspace::quit(cx),
+        A::NewWindow => workspace::open_new_window(Vec::new(), cx),
+        A::Settings => preferences::open(preferences::Section::General, cx),
+        A::Shortcuts => preferences::open(preferences::Section::Shortcuts, cx),
+        A::About => preferences::open(preferences::Section::About, cx),
+        A::Website => cx.open_url(WEBSITE),
+        A::Hide => cx.hide(),
+        A::HideOthers => cx.hide_other_apps(),
+        A::ShowAll => cx.unhide_other_apps(),
+        A::OpenScripts => {
+            if let Ok(folder) = macros::prepare_scripts_folder(cx) {
+                cx.open_with_system(&folder);
+            }
+        }
+        // Another window of the app is in front, or there is none.
+        _ => workspace::act_in_front(command.clone(), cx),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_of_files() {
+        let path = |url| path_of(url).map(|path| path.display().to_string());
+        if cfg!(unix) {
+            assert_eq!(
+                path("file:///Users/ana/My%20notes/%C3%A4.txt").as_deref(),
+                Some("/Users/ana/My notes/ä.txt")
+            );
+            assert_eq!(path("file://localhost/a%2").as_deref(), Some("/a%2"));
+            assert_eq!(path("file:///100%25").as_deref(), Some("/100%"));
+        }
+        assert_eq!(path("https://example.org/a"), None);
+        assert_eq!(path("file://"), None);
+    }
 }

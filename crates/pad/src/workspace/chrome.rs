@@ -1,9 +1,10 @@
 //! Drawing a window.
 
 use gpui::{
-    Anchor, App, AppContext, Bounds, Context, CursorStyle, Div, Entity, ExternalPaths,
-    FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window, WindowControlArea, canvas,
-    div, point, prelude::*, px, relative,
+    Anchor, App, AppContext, Bounds, Context, CursorStyle, Div, Entity, ExternalPaths, FontWeight,
+    Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role,
+    SharedString, Stateful, Window, WindowControlArea, canvas, div, point, prelude::*, px,
+    relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -88,7 +89,9 @@ impl Workspace {
             .h(px(TAB))
             .pl(px(if has_lights { 78.0 } else { 14.0 }))
             .when(self.sidebar_open, |this| {
-                this.w(px(self.sidebar_width)).justify_between().pr(px(10.0))
+                this.w(px(self.sidebar_width))
+                    .justify_between()
+                    .pr(px(10.0))
             })
             .when(!self.sidebar_open, |this| this.gap(px(4.0)).pr(px(4.0)))
             .child(if IS_MAC {
@@ -116,10 +119,20 @@ impl Workspace {
                     }))
                     .into_any_element()
             })
-            .child(ui::command_button("toggle-sidebar", Icon::PanelLeft, 28.0, false, cx));
+            .child(ui::command_button(
+                "toggle-sidebar",
+                Icon::PanelLeft,
+                28.0,
+                false,
+                cx,
+            ));
 
         let is_split = self.panes.len() > 1;
-        let split = if is_split { "close-split" } else { "split-right" };
+        let split = if is_split {
+            "close-split"
+        } else {
+            "split-right"
+        };
         let has_map = cx.settings().document_map;
         div()
             .flex()
@@ -146,7 +159,13 @@ impl Workspace {
                     .pl(px(6.0))
                     .pr(px(10.0))
                     .child(ui::command_button(split, Icon::Split, 28.0, is_split, cx))
-                    .child(ui::command_button("toggle-map", Icon::Map, 28.0, has_map, cx))
+                    .child(ui::command_button(
+                        "toggle-map",
+                        Icon::Map,
+                        28.0,
+                        has_map,
+                        cx,
+                    ))
                     .when(!IS_MAC, |this| this.child(window_buttons(window, cx))),
             )
     }
@@ -357,9 +376,7 @@ impl Workspace {
             )
             .on_click(cx.listener(move |this, _, window, cx| this.activate(id, window, cx)))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            .drag_over::<DraggedTab>(move |style, _, _, _| {
-                style.border_l_2().border_color(line)
-            })
+            .drag_over::<DraggedTab>(move |style, _, _, _| style.border_l_2().border_color(line))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
                 if dragged.id != id {
                     this.move_tab(dragged.id, Some(id), cx);
@@ -367,7 +384,7 @@ impl Workspace {
             }))
     }
 
-    fn open_tab_menu(
+    pub(super) fn open_tab_menu(
         &mut self,
         position: gpui::Point<Pixels>,
         window: &mut Window,
@@ -579,13 +596,7 @@ impl Workspace {
                     this.child(self.breadcrumbs(buffer, &view, &skin, cx))
                 })
                 .children(self.notice(buffer, &skin, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .child(view.clone()),
-                )
+                .child(div().flex_1().min_h_0().w_full().child(view.clone()))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -658,7 +669,9 @@ impl Workspace {
                 div()
                     .id(("crumb", index))
                     .flex_none()
-                    .when(is_name && symbols.is_empty(), |this| this.text_color(skin.ink))
+                    .when(is_name && symbols.is_empty(), |this| {
+                        this.text_color(skin.ink)
+                    })
                     .child(part),
             );
         }
@@ -691,12 +704,7 @@ impl Workspace {
     }
 
     /// Something about the document that needs a decision.
-    fn notice(
-        &self,
-        buffer: &Entity<Buffer>,
-        skin: &Skin,
-        cx: &mut Context<Self>,
-    ) -> Option<Div> {
+    fn notice(&self, buffer: &Entity<Buffer>, skin: &Skin, cx: &mut Context<Self>) -> Option<Div> {
         let state = buffer.read(cx);
         let bar = |icon: Icon, text: &str| {
             div()
@@ -715,7 +723,9 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().child(text.to_owned()))
         };
         let small = |id: &'static str, title: &'static str| {
-            ui::button(id, title, false, cx).h(px(28.0)).rounded(px(7.0))
+            ui::button(id, title, false, cx)
+                .h(px(28.0))
+                .rounded(px(7.0))
         };
         let buffer = buffer.clone();
         match state.conflict {
@@ -726,12 +736,16 @@ impl Workspace {
                         Icon::Alert,
                         "Another app changed this file while you were editing it.",
                     )
-                    .child(small("notice-compare", "Compare").on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(Do(AppCommand::CompareWithSaved)), cx);
-                    }))
-                    .child(small("notice-reload", "Use Theirs").on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(Do(AppCommand::Reload)), cx);
-                    }))
+                    .child(
+                        small("notice-compare", "Compare").on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(Do(AppCommand::CompareWithSaved)), cx);
+                        }),
+                    )
+                    .child(
+                        small("notice-reload", "Use Theirs").on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(Do(AppCommand::Reload)), cx);
+                        }),
+                    )
                     .child(small("notice-keep", "Keep Mine").on_click(move |_, _, cx| {
                         keep.update(cx, |buffer, cx| {
                             buffer.conflict = None;
@@ -743,16 +757,21 @@ impl Workspace {
             Some(Conflict::Deleted) => {
                 let keep = buffer.clone();
                 return Some(
-                    bar(Icon::Alert, "This file was moved or deleted. Its text is still here.")
-                        .child(small("notice-save", "Save Again").on_click(|_, window, cx| {
+                    bar(
+                        Icon::Alert,
+                        "This file was moved or deleted. Its text is still here.",
+                    )
+                    .child(
+                        small("notice-save", "Save Again").on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(Do(AppCommand::Save)), cx);
-                        }))
-                        .child(small("notice-fine", "OK").on_click(move |_, _, cx| {
-                            keep.update(cx, |buffer, cx| {
-                                buffer.conflict = None;
-                                cx.notify();
-                            });
-                        })),
+                        }),
+                    )
+                    .child(small("notice-fine", "OK").on_click(move |_, _, cx| {
+                        keep.update(cx, |buffer, cx| {
+                            buffer.conflict = None;
+                            cx.notify();
+                        });
+                    })),
                 );
             }
             None => {}
@@ -765,11 +784,11 @@ impl Workspace {
             };
             return Some(
                 bar(Icon::Info, text)
-                    .child(small("notice-encoding", "Choose Encoding").on_click(
-                        |_, window, cx| {
+                    .child(
+                        small("notice-encoding", "Choose Encoding").on_click(|_, window, cx| {
                             window.dispatch_action(Box::new(Do(AppCommand::ChooseEncoding)), cx);
-                        },
-                    ))
+                        }),
+                    )
                     .child(small("notice-dismiss", "OK").on_click(move |_, _, cx| {
                         buffer.update(cx, |buffer, cx| {
                             buffer.is_binary = false;
@@ -790,7 +809,13 @@ impl Workspace {
             .w_full()
             .h(px(self.results_height))
             .child(self.divider(Edge::Results, false, skin, cx))
-            .child(div().flex_1().min_h_0().w_full().child(self.results.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.results.clone()),
+            )
     }
 
     /// What is there when nothing is open.
@@ -931,8 +956,15 @@ impl Workspace {
             let buffer = view.buffer.read(cx);
             let document = &buffer.document;
             let text = document.text();
-            for (index, text) in selection_summary(view.selections(), text).into_iter().enumerate() {
-                let id = if index == 0 { "status-caret" } else { "status-more" };
+            for (index, text) in selection_summary(view.selections(), text)
+                .into_iter()
+                .enumerate()
+            {
+                let id = if index == 0 {
+                    "status-caret"
+                } else {
+                    "status-more"
+                };
                 let command = (index == 0).then_some(AppCommand::GoToLine);
                 left = left.child(item(id, text, command));
             }
@@ -996,13 +1028,21 @@ impl Workspace {
                 document.line_ending().name().to_owned()
             };
             right = right
-                .child(item("status-indent", indent, Some(AppCommand::ChooseIndent)))
+                .child(item(
+                    "status-indent",
+                    indent,
+                    Some(AppCommand::ChooseIndent),
+                ))
                 .child(item(
                     "status-encoding",
                     document.encoding().name().to_owned(),
                     Some(AppCommand::ChooseEncoding),
                 ))
-                .child(item("status-ending", ending, Some(AppCommand::ChooseLineEnding)))
+                .child(item(
+                    "status-ending",
+                    ending,
+                    Some(AppCommand::ChooseLineEnding),
+                ))
                 .child(item(
                     "status-language",
                     document.language().name.clone(),
@@ -1052,7 +1092,10 @@ fn selection_summary(selections: &pad_core::Selections, text: &pad_core::Text) -
     if !selections.is_single() {
         parts.push(count(selections.len(), "cursor", "cursors"));
     }
-    let bytes: usize = selections.iter().map(|selection| selection.range().len()).sum();
+    let bytes: usize = selections
+        .iter()
+        .map(|selection| selection.range().len())
+        .sum();
     let characters = if bytes > 2_000_000 {
         bytes
     } else {
@@ -1087,7 +1130,9 @@ fn selection_summary(selections: &pad_core::Selections, text: &pad_core::Text) -
                 text.slice(selection.range()).lines().all(|line| {
                     let line = line.trim();
                     line.is_empty()
-                        || line.chars().all(|c| c.is_ascii_digit() || " .,'+-−$€£¥%_".contains(c))
+                        || line
+                            .chars()
+                            .all(|c| c.is_ascii_digit() || " .,'+-−$€£¥%_".contains(c))
                 })
             })
         };
@@ -1185,7 +1230,11 @@ fn window_buttons(window: &Window, cx: &App) -> Div {
         .child(
             ui::icon_button(
                 "window-maximize",
-                if is_maximized { Icon::Copy } else { Icon::Square },
+                if is_maximized {
+                    Icon::Copy
+                } else {
+                    Icon::Square
+                },
                 if is_maximized { "Restore" } else { "Maximize" },
                 28.0,
                 false,
@@ -1240,7 +1289,12 @@ impl Render for Workspace {
                                 .w(px(self.sidebar_width - 1.0))
                                 .child(self.sidebar.clone()),
                         )
-                        .child(self.divider(Edge::Sidebar, true, &skin, cx))
+                        .child(self.divider(
+                            Edge::Sidebar,
+                            true,
+                            &skin,
+                            cx,
+                        ))
                     })
                     .when(!self.sidebar_open, |this| {
                         this.child(div().flex_none().w(px(GAP)).h_full())

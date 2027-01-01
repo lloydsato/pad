@@ -123,11 +123,7 @@ impl Render for Tooltip {
                 .text_color(skin.sheet)
                 .text_size(px(12.0))
                 .child(self.text.clone())
-                .children(
-                    self.keys
-                        .clone()
-                        .map(|keys| div().opacity(0.7).child(keys)),
-                ),
+                .children(self.keys.clone().map(|keys| div().opacity(0.7).child(keys))),
         )
     }
 }
@@ -156,6 +152,17 @@ pub fn focus_ring(skin: &Skin) -> Vec<BoxShadow> {
     }]
 }
 
+/// How a button with an icon looks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Look {
+    /// Only the icon, which turns darker when something is on.
+    Quiet { is_on: bool },
+    /// A patch of paper under it, for the chosen one of several.
+    Raised,
+    /// Filled with the accent colour, for something that is switched on.
+    Filled,
+}
+
 /// A square button with nothing but an icon. The label is what the tooltip and
 /// screen readers say.
 pub fn icon_button(
@@ -166,14 +173,46 @@ pub fn icon_button(
     is_on: bool,
     cx: &App,
 ) -> Stateful<Div> {
-    let skin = cx.skin();
+    shaped_button(id, icon, label, size, Look::Quiet { is_on }, cx)
+}
+
+pub fn shaped_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: impl Into<SharedString>,
+    size: f32,
+    look: Look,
+    cx: &App,
+) -> Stateful<Div> {
     let label = label.into();
+    plain_button(id, icon, label.clone(), size, look, cx).tooltip(tooltip(label, None))
+}
+
+/// The same without the tooltip.
+fn plain_button(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    label: SharedString,
+    size: f32,
+    look: Look,
+    cx: &App,
+) -> Stateful<Div> {
+    let skin = cx.skin();
+    let (ground, ink) = match look {
+        Look::Quiet { is_on: true } => (None, skin.ink),
+        Look::Quiet { is_on: false } => (None, skin.ink_soft),
+        Look::Raised => (Some(skin.sheet), skin.ink),
+        Look::Filled => (Some(skin.accent), skin.on_accent),
+    };
+    let (hover, hover_ink) = match ground {
+        Some(ground) => (ground, ink),
+        None => (skin.hover, skin.ink),
+    };
     let ring = focus_ring(&skin);
-    let (hover, ink) = (skin.hover, skin.ink);
     div()
         .id(id)
         .role(Role::Button)
-        .aria_label(label.clone())
+        .aria_label(label)
         .tab_index(0)
         .flex()
         .flex_none()
@@ -181,11 +220,14 @@ pub fn icon_button(
         .justify_center()
         .size(px(size))
         .rounded(px(7.0))
-        .text_color(if is_on { skin.ink } else { skin.ink_soft })
-        .hover(move |style| style.bg(hover).text_color(ink))
+        .text_color(ink)
+        .when_some(ground, |this, ground| this.bg(ground))
+        .when(look == Look::Raised, |this| {
+            this.shadow(vec![small_shadow(&skin)])
+        })
+        .hover(move |style| style.bg(hover).text_color(hover_ink))
         .active(|style| style.opacity(0.7))
         .focus_visible(move |style| style.shadow(ring.clone()))
-        .tooltip(tooltip(label, None))
         .child(icon.show())
 }
 
@@ -200,7 +242,7 @@ pub fn command_button(
     let entry = commands::find(id).expect("the command exists");
     let title = entry.title.trim_end_matches('…');
     let what = entry.what.clone();
-    icon_button(id, icon, title, size, is_on, cx)
+    plain_button(id, icon, title.into(), size, Look::Quiet { is_on }, cx)
         .tooltip(tooltip(title, keys_for(id, cx)))
         .on_click(move |_, window, cx| window.dispatch_action(what.action(), cx))
 }
@@ -251,6 +293,17 @@ pub fn button(
         .active(|style| style.opacity(0.75))
         .focus_visible(move |style| style.shadow(ring.clone()))
         .child(label)
+}
+
+/// What lifts a small piece of paper off the desk.
+pub fn small_shadow(skin: &Skin) -> BoxShadow {
+    BoxShadow {
+        color: gpui::black().opacity(if skin.is_dark { 0.4 } else { 0.13 }),
+        offset: point(px(0.0), px(1.0)),
+        blur_radius: px(2.0),
+        spread_radius: px(0.0),
+        inset: false,
+    }
 }
 
 /// A switch. What it is for stands next to it; `label` is for screen readers.
@@ -325,13 +378,7 @@ pub fn choices<T: Clone + PartialEq + 'static>(
                 .text_size(px(13.0))
                 .text_color(if is_on { skin.ink } else { skin.ink_soft })
                 .when(is_on, |this| {
-                    this.bg(skin.sheet).shadow(vec![BoxShadow {
-                        color: gpui::black().opacity(0.14),
-                        offset: point(px(0.0), px(1.0)),
-                        blur_radius: px(2.0),
-                        spread_radius: px(0.0),
-                        inset: false,
-                    }])
+                    this.bg(skin.sheet).shadow(vec![small_shadow(&skin)])
                 })
                 .focus_visible(move |style| style.shadow(ring.clone()))
                 .on_click(move |_, window, cx| choose(&value, window, cx))
@@ -478,6 +525,72 @@ pub fn floating(skin: &Skin) -> Vec<BoxShadow> {
             inset: false,
         },
     ]
+}
+
+// ----- lists --------------------------------------------------------------------------
+
+/// A list that makes only the rows that can be seen, however many there are.
+/// Rows may differ in height, as long as it is known beforehand.
+pub fn long_list(
+    id: &'static str,
+    scroll: &gpui::ScrollHandle,
+    heights: &[f32],
+    window: &Window,
+    mut row: impl FnMut(usize) -> AnyElement,
+) -> Stateful<Div> {
+    let total: f32 = heights.iter().sum();
+    let bounds = f32::from(scroll.bounds().size.height);
+    let shown = if bounds > 0.0 {
+        bounds
+    } else {
+        f32::from(window.viewport_size().height)
+    };
+    // The handle may still be where a longer list was scrolled to.
+    let top = f32::from(-scroll.offset().y).clamp(0.0, (total - shown).max(0.0));
+    // A little more than what is visible, so that fast scrolling shows no gaps.
+    let (from, to) = (top - 200.0, top + shown + 200.0);
+    let mut y = 0.0;
+    let mut rows = Vec::new();
+    for (index, height) in heights.iter().enumerate() {
+        if y > to {
+            break;
+        }
+        if y + height >= from {
+            rows.push(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(px(y))
+                    .h(px(*height))
+                    .child(row(index)),
+            );
+        }
+        y += height;
+    }
+    div()
+        .id(id)
+        .size_full()
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .child(div().relative().w_full().h(px(total)).children(rows))
+}
+
+/// Scrolls such a list as little as possible to show one of its rows.
+pub fn reveal_row(scroll: &gpui::ScrollHandle, heights: &[f32], index: usize) {
+    let shown = f32::from(scroll.bounds().size.height);
+    let top: f32 = heights.iter().take(index).sum();
+    let bottom = top + heights.get(index).copied().unwrap_or_default();
+    let offset = scroll.offset();
+    let at = f32::from(-offset.y);
+    let wanted = if top < at {
+        top
+    } else if bottom > at + shown {
+        bottom - shown
+    } else {
+        return;
+    };
+    scroll.set_offset(point(offset.x, px(-wanted.max(0.0))));
 }
 
 /// A small dot, for unsaved changes.

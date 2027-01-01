@@ -19,10 +19,20 @@ runtime-shaders = ["gpui_platform/runtime_shaders"]
 
 [dependencies]
 pad-core.workspace = true
+anyhow.workspace = true
+dirs.workspace = true
+futures.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
+interprocess.workspace = true
+jiff.workspace = true
+lexopt.workspace = true
 memchr.workspace = true
 rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+trash.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

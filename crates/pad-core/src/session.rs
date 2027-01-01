@@ -2,14 +2,19 @@
 //! power cut, unsaved text included.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    display::Fold,
     marks::Mark,
     selection::{Selection, Selections},
     storage::{Stamp, write_atomically},
@@ -51,7 +56,6 @@ pub struct DocumentState {
     pub indent: Option<(usize, bool)>,
     pub bookmarks: Vec<usize>,
     pub marks: Vec<Mark>,
-    pub is_pinned: bool,
     pub is_read_only: bool,
 }
 
@@ -77,25 +81,41 @@ pub struct WindowState {
     pub is_fullscreen: bool,
     pub folders: Vec<PathBuf>,
     pub expanded: Vec<PathBuf>,
+    /// From left to right.
+    pub tabs: Vec<TabState>,
+    /// One, or two in a split window.
     pub panes: Vec<PaneState>,
     pub active_pane: usize,
     pub is_split_down: bool,
     /// How much of the window the first pane gets.
     pub split: Option<f32>,
+    /// Which part of the sidebar is open, if it is.
     pub sidebar: Option<String>,
     pub sidebar_width: Option<f32>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PaneState {
-    pub tabs: Vec<TabState>,
-    pub active: usize,
+    pub results_height: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TabState {
+    pub document: u64,
+    pub is_pinned: bool,
+    pub follows: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PaneState {
+    /// The document it shows.
+    pub document: Option<u64>,
+    /// Where it is in this and in others it has shown.
+    pub views: Vec<ViewState>,
+}
+
+/// Where someone was in a document.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ViewState {
     pub document: u64,
     /// Anchor and head of each selection.
     pub selections: Vec<(usize, usize)>,
@@ -107,7 +127,7 @@ pub struct TabState {
     pub wrap: Option<crate::settings::Wrap>,
 }
 
-impl TabState {
+impl ViewState {
     pub fn keep_selections(&mut self, selections: &Selections) {
         // Nobody misses the rest of thousands of carets.
         self.selections = selections
@@ -128,6 +148,15 @@ impl TabState {
             .map(|&(anchor, head)| Selection::new(anchor, head));
         Selections::new(list, self.primary).clipped(text)
     }
+
+    /// The folds that still make sense in a text.
+    pub fn restored_folds(&self, text: &Text) -> Vec<Fold> {
+        self.folds
+            .iter()
+            .map(|&(first, last)| Fold { first, last })
+            .filter(|fold| fold.first < fold.last && fold.last < text.line_count())
+            .collect()
+    }
 }
 
 /// Remembers something as the most recent.
@@ -138,14 +167,37 @@ pub fn remember<T: PartialEq>(list: &mut Vec<T>, item: T, limit: usize) {
 }
 
 /// Where the session and the backups of unsaved text are.
+///
+/// Writing happens on background threads, where a later write can overtake an
+/// earlier one. Everything written therefore comes with a number, taken when it
+/// was decided on, and whatever is older than what is already there is left
+/// out.
 #[derive(Clone, Debug)]
 pub struct Store {
     folder: PathBuf,
+    /// The number of the last write of each backup, and of the session at
+    /// [`SESSION`].
+    written: Arc<Mutex<HashMap<u64, u64>>>,
+    /// One count for everything: a document that is closed and opened again
+    /// must not start over.
+    numbers: Arc<AtomicU64>,
 }
+
+/// Stands for the session among the backups. No document has this id.
+const SESSION: u64 = u64::MAX;
 
 impl Store {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder }
+        Self {
+            folder,
+            written: Arc::default(),
+            numbers: Arc::default(),
+        }
+    }
+
+    /// The number for the next thing to write.
+    pub fn number(&self) -> u64 {
+        self.numbers.fetch_add(1, Ordering::Relaxed) + 1
     }
 
     fn session_path(&self) -> PathBuf {
@@ -154,6 +206,24 @@ impl Store {
 
     fn backup_path(&self, id: u64) -> PathBuf {
         self.folder.join("backups").join(format!("{id:016x}.txt"))
+    }
+
+    /// Writes unless something newer was written. Only one write happens at a
+    /// time, so what is there afterwards is the newest.
+    fn in_order(
+        &self,
+        id: u64,
+        number: u64,
+        write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        // A panic while writing a file leaves nothing behind that matters here.
+        let mut written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
+        if written.get(&id).is_some_and(|&last| last >= number) {
+            return Ok(());
+        }
+        write()?;
+        written.insert(id, number);
+        Ok(())
     }
 
     /// Reads the last session. One that cannot be read is put aside rather than
@@ -172,14 +242,18 @@ impl Store {
         }
     }
 
-    pub fn save(&self, session: &Session) -> io::Result<()> {
+    pub fn save(&self, session: &Session, number: u64) -> io::Result<()> {
         let source = serde_json::to_vec(session).map_err(io::Error::other)?;
-        write_atomically(&self.session_path(), &source)
+        self.in_order(SESSION, number, || {
+            write_atomically(&self.session_path(), &source)
+        })
     }
 
     /// Keeps a copy of unsaved text.
-    pub fn back_up(&self, id: u64, text: &Text) -> io::Result<()> {
-        write_atomically(&self.backup_path(id), text.to_string().as_bytes())
+    pub fn back_up(&self, id: u64, text: &Text, number: u64) -> io::Result<()> {
+        self.in_order(id, number, || {
+            write_atomically(&self.backup_path(id), text.to_string().as_bytes())
+        })
     }
 
     pub fn backup(&self, id: u64) -> Option<Text> {
@@ -187,8 +261,12 @@ impl Store {
         Some(Text::from(String::from_utf8_lossy(&bytes).into_owned()))
     }
 
-    pub fn forget_backup(&self, id: u64) {
-        let _ = fs::remove_file(self.backup_path(id));
+    /// Removes a backup that is no longer needed.
+    pub fn forget_backup(&self, id: u64, number: u64) -> io::Result<()> {
+        self.in_order(id, number, || match fs::remove_file(self.backup_path(id)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        })
     }
 
     /// Backups that no session mentions, as a crash at a bad moment could
@@ -228,15 +306,15 @@ mod tests {
         assert_eq!(store.load(), Session::default());
 
         let text = Text::from("unsaved 👋\r\nnote");
-        store.back_up(7, &text).unwrap();
-        let mut tab = TabState {
+        store.back_up(7, &text, 1).unwrap();
+        let mut view = ViewState {
             document: 7,
             scroll: (1, 0.5),
             folds: vec![(0, 1)],
-            ..TabState::default()
+            ..ViewState::default()
         };
         let selections = Selections::new([Selection::new(8, 3), Selection::caret(text.len())], 1);
-        tab.keep_selections(&selections);
+        view.keep_selections(&selections);
         let session = Session {
             documents: vec![DocumentState {
                 id: 7,
@@ -246,29 +324,71 @@ mod tests {
             }],
             windows: vec![WindowState {
                 bounds: Some([10.0, 20.0, 800.0, 600.0]),
+                tabs: vec![TabState {
+                    document: 7,
+                    is_pinned: true,
+                    follows: false,
+                }],
                 panes: vec![PaneState {
-                    tabs: vec![tab],
-                    active: 0,
+                    document: Some(7),
+                    views: vec![view],
                 }],
                 ..WindowState::default()
             }],
             ..Session::default()
         };
-        store.save(&session).unwrap();
+        store.save(&session, 1).unwrap();
         let loaded = store.load();
         assert_eq!(loaded, session);
         assert_eq!(store.backup(7).unwrap(), text);
-        let tab = &loaded.windows[0].panes[0].tabs[0];
-        assert_eq!(tab.restored_selections(&text), selections);
+        let view = &loaded.windows[0].panes[0].views[0];
+        assert_eq!(view.restored_selections(&text), selections);
+        assert_eq!(view.restored_folds(&text).len(), 1);
         // A file that got shorter meanwhile.
         let short = Text::from("un");
-        assert!(tab.restored_selections(&short).iter().all(|s| s.end() <= 2));
+        assert!(
+            view.restored_selections(&short)
+                .iter()
+                .all(|s| s.end() <= 2)
+        );
+        assert!(view.restored_folds(&short).is_empty());
 
-        store.back_up(9, &text).unwrap();
+        store.back_up(9, &text, 1).unwrap();
         assert_eq!(store.stray_backups(&loaded), [9]);
-        store.forget_backup(9);
-        store.forget_backup(9);
+        store.forget_backup(9, 2).unwrap();
+        store.forget_backup(9, 3).unwrap();
         assert!(store.stray_backups(&loaded).is_empty());
+    }
+
+    #[test]
+    fn what_is_older_never_replaces_what_is_newer() {
+        let folder = tempfile::tempdir().unwrap();
+        let store = Store::new(folder.path().to_owned());
+        let text = |text: &str| Text::from(text);
+        store.back_up(1, &text("new"), 5).unwrap();
+        store.back_up(1, &text("old"), 4).unwrap();
+        assert_eq!(store.backup(1).unwrap(), "new");
+        // The document was saved, and a slow write from before comes in late.
+        store.forget_backup(1, 7).unwrap();
+        store.back_up(1, &text("late"), 6).unwrap();
+        assert!(store.backup(1).is_none());
+        store.back_up(1, &text("later"), 8).unwrap();
+        assert_eq!(store.backup(1).unwrap(), "later");
+
+        // The same from many threads at once.
+        std::thread::scope(|scope| {
+            for thread in 0..8_u64 {
+                let store = store.clone();
+                scope.spawn(move || {
+                    for round in 0..20 {
+                        let number = 100 + round * 8 + (thread * 5) % 8;
+                        let text = Text::from(number.to_string());
+                        store.back_up(2, &text, number).unwrap();
+                    }
+                });
+            }
+        });
+        assert_eq!(store.backup(2).unwrap(), "259");
     }
 
     #[test]

@@ -3,8 +3,8 @@
 use std::borrow::Cow;
 
 use gpui::{
-    App, AssetSource, Bounds, Hsla, IntoElement, Pixels, SharedString, Styled, Svg,
-    TransformationMatrix, Window, px, svg,
+    App, AssetSource, Bounds, Div, Hsla, IntoElement, ParentElement, Pixels, SharedString, Styled,
+    TransformationMatrix, Window, canvas, div, px,
 };
 
 macro_rules! icons {
@@ -80,7 +80,10 @@ icons! {
     Replace = "replace",
     Restore = "rotate-ccw",
     Search = "search",
+    Selection = "text-select",
     Settings = "settings",
+    Sliders = "sliders-horizontal",
+    Space = "space",
     Split = "columns-2",
     Square = "square",
     Terminal = "square-terminal",
@@ -92,12 +95,21 @@ icons! {
 
 impl Icon {
     /// An icon of 16 points in the colour of the text around it.
-    pub fn show(self) -> Svg {
+    pub fn show(self) -> Div {
         self.sized(16.0)
     }
 
-    pub fn sized(self, size: f32) -> Svg {
-        svg().path(self.path()).size(px(size)).flex_none()
+    pub fn sized(self, size: f32) -> Div {
+        // The element for SVGs has a colour of its own only. This one goes with
+        // the text around it, also while the pointer is over a button.
+        let picture = canvas(
+            |_, _, _| (),
+            move |bounds, (), window, cx| {
+                let color = window.text_style().color;
+                self.paint(bounds, color, window, cx);
+            },
+        );
+        div().flex_none().size(px(size)).child(picture.size_full())
     }
 
     /// Paints it without going through layout.
@@ -114,9 +126,9 @@ impl Icon {
 }
 
 impl IntoElement for Icon {
-    type Element = Svg;
+    type Element = Div;
 
-    fn into_element(self) -> Svg {
+    fn into_element(self) -> Div {
         self.show()
     }
 }

@@ -38,6 +38,14 @@ sha1 = "0.11"
 sha2 = "0.11"
 unicode-normalization = "0.1"
 
+# The app
+dirs = "7.0"
+futures = "0.3"
+interprocess = "2.4"
+jiff = "1.2"
+lexopt = "0.3.2"
+trash = "5.4"
+
 # Files and data
 anyhow = "1.0"
 ignore = "0.4"

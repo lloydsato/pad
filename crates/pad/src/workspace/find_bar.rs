@@ -1,0 +1,902 @@
+//! Finding, replacing, filtering and highlighting in the document that is being
+//! worked in.
+
+use std::{
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use gpui::{
+    App, BorrowAppContext, ClickEvent, Context, Entity, EventEmitter, Focusable, IntoElement,
+    KeyDownEvent, Render, Role, SharedString, Task, Window, div, point, prelude::*, px,
+};
+use pad_core::{
+    Selections,
+    command::{Command, LineAction},
+    editor::{count, grouped},
+    filter,
+    search::{Finder, Mode, Query, match_from},
+    session::remember,
+};
+
+use super::file_search::{field_toggle, from_history};
+use crate::{
+    assets::Icon,
+    editor::{EditorView, Run, ViewEvent},
+    menu::Line,
+    skin::ActiveSkin,
+    state::{AppState, State},
+    ui,
+};
+
+/// More matches than this are not shown one by one.
+const LIMIT: usize = 100_000;
+
+pub const PEN_NAMES: [&str; 5] = ["Yellow", "Green", "Pink", "Blue", "Orange"];
+
+/// What the window has to do for the bar.
+pub enum FindEvent {
+    Close,
+    /// Goes back to the text, leaving the bar where it is.
+    FocusText,
+    Menu(Vec<Line>, gpui::Point<gpui::Pixels>),
+    /// Lists the matches below the text.
+    List(Query),
+    Said(SharedString, bool),
+}
+
+pub struct FindBar {
+    /// The text that is searched.
+    target: Option<Entity<EditorView>>,
+    find: Entity<EditorView>,
+    replace: Entity<EditorView>,
+    is_open: bool,
+    shows_replace: bool,
+    match_case: bool,
+    whole_word: bool,
+    is_regex: bool,
+    dot_all: bool,
+    preserve_case: bool,
+    /// Shows only the lines that match.
+    filters: bool,
+    filter: filter::Options,
+    matches: Arc<[Range<usize>]>,
+    is_partial: bool,
+    /// The pen that the matches on show were last marked with.
+    marked: Option<u8>,
+    problem: Option<SharedString>,
+    searching: Option<Task<()>>,
+    cancel: Arc<AtomicBool>,
+    /// What was selected before typing began. Matches are looked for from
+    /// there.
+    origin: Option<Selections>,
+    /// How wide the page is, to leave out what does not fit.
+    pub width: f32,
+    _subscriptions: Vec<gpui::Subscription>,
+}
+
+impl EventEmitter<FindEvent> for FindBar {}
+
+impl FindBar {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let find = EditorView::field("Find", true, window, cx);
+        let replace = EditorView::field("Replace with", true, window, cx);
+        let subscriptions = vec![
+            cx.subscribe(&find, |this, _, event, cx| match event {
+                ViewEvent::Edited => {
+                    this.marked = None;
+                    this.search(true, Duration::ZERO, cx);
+                    cx.notify();
+                }
+                ViewEvent::Said { message, failed } => {
+                    cx.emit(FindEvent::Said(message.clone(), *failed));
+                }
+                _ => {}
+            }),
+            cx.observe(&find, |_, _, cx| cx.notify()),
+            cx.observe(&replace, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            target: None,
+            find,
+            replace,
+            is_open: false,
+            shows_replace: false,
+            match_case: false,
+            whole_word: false,
+            is_regex: false,
+            dot_all: false,
+            preserve_case: false,
+            filters: false,
+            filter: filter::Options::default(),
+            matches: Arc::new([]),
+            is_partial: false,
+            marked: None,
+            problem: None,
+            searching: None,
+            cancel: Arc::default(),
+            origin: None,
+            width: 1000.0,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    pub fn query(&self, cx: &App) -> Query {
+        Query {
+            find: self.find.read(cx).text(cx).to_string(),
+            mode: if self.is_regex {
+                Mode::Regex
+            } else {
+                Mode::Text
+            },
+            match_case: self.match_case,
+            whole_word: self.whole_word,
+            dot_all: self.dot_all,
+        }
+    }
+
+    // ----- opening and closing ---------------------------------------------------------
+
+    pub fn open(
+        &mut self,
+        text: Option<String>,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let was_open = std::mem::replace(&mut self.is_open, true);
+        self.shows_replace |= replace;
+        if let Some(target) = self.target.clone() {
+            let selections = target.read(cx).selections().clone();
+            self.origin = Some(selections.clone());
+            let text = target.read(cx).text(cx);
+            let spans_lines = selections
+                .iter()
+                .any(|selection| text.line_of(selection.start()) != text.line_of(selection.end()));
+            // Whoever selects several lines first wants to look inside of them.
+            if spans_lines {
+                target.update(cx, |target, cx| target.set_scope(Some(selections), cx));
+            }
+        }
+        self.find.update(cx, |find, cx| match &text {
+            Some(text) => find.set_text(text, window, cx),
+            None => {
+                find.run(&Command::SelectAll, window, cx);
+            }
+        });
+        let has_text = !self.find.read(cx).text(cx).is_empty();
+        let field = if replace && has_text && was_open {
+            &self.replace
+        } else {
+            &self.find
+        };
+        let focus = field.focus_handle(cx);
+        window.focus(&focus, cx);
+        self.search(false, Duration::ZERO, cx);
+        cx.notify();
+    }
+
+    /// Takes everything it has shown in the text away again.
+    pub fn closed(&mut self, cx: &mut Context<Self>) {
+        self.is_open = false;
+        self.filters = false;
+        self.searching = None;
+        self.cancel.store(true, Ordering::Relaxed);
+        self.matches = Arc::new([]);
+        if let Some(target) = &self.target {
+            target.update(cx, |target, cx| {
+                target.set_matches(Arc::new([]), cx);
+                target.set_filter(None, cx);
+                target.set_scope(None, cx);
+            });
+        }
+        self.keep_search(cx);
+    }
+
+    /// Another text is being worked in now.
+    pub fn set_target(&mut self, target: Option<Entity<EditorView>>, cx: &mut Context<Self>) {
+        if self.target == target {
+            return;
+        }
+        if let Some(old) = self.target.take() {
+            old.update(cx, |old, cx| {
+                old.set_matches(Arc::new([]), cx);
+                old.set_filter(None, cx);
+                old.set_scope(None, cx);
+            });
+        }
+        self.target = target;
+        self.origin = None;
+        self.marked = None;
+        self.matches = Arc::new([]);
+        if self.is_open {
+            self.search(false, Duration::ZERO, cx);
+        }
+        cx.notify();
+    }
+
+    pub fn target_edited(&mut self, cx: &mut Context<Self>) {
+        if self.is_open {
+            self.search(false, Duration::from_millis(120), cx);
+        }
+    }
+
+    // ----- searching ---------------------------------------------------------------------
+
+    /// Finds all matches in the background. `jump` goes to the first one, as
+    /// happens while typing.
+    fn search(&mut self, jump: bool, delay: Duration, cx: &mut Context<Self>) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.searching = None;
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let query = self.query(cx);
+        self.problem = None;
+        if query.find.is_empty() {
+            self.show(Arc::new([]), false, cx);
+            target.update(cx, |target, cx| target.set_filter(None, cx));
+            return;
+        }
+        let finder = match Finder::new(&query) {
+            Ok(finder) => finder,
+            Err(problem) => {
+                self.problem = Some(problem.into());
+                self.show(Arc::new([]), false, cx);
+                return;
+            }
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = cancel.clone();
+        let options = self.filters.then_some(self.filter);
+        self.searching = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let snapshot = target.read_with(cx, |target, cx| {
+                let scope = target.scope().map(|scope| {
+                    let ranges = scope.iter().map(|selection| selection.range());
+                    ranges.filter(|range| !range.is_empty()).collect::<Vec<_>>()
+                });
+                let document = &target.buffer.read(cx).document;
+                (document.text().clone(), document.revision(), scope)
+            });
+            let (text, revision, scope) = snapshot;
+            let work = cx.background_spawn(async move {
+                let content = text.to_string();
+                let is_cancelled = || cancel.load(Ordering::Relaxed);
+                let scope = scope
+                    .filter(|scope| !scope.is_empty())
+                    .unwrap_or_else(|| vec![0..content.len()]);
+                let mut matches = Vec::new();
+                let mut is_partial = false;
+                for range in scope {
+                    let left = LIMIT - matches.len();
+                    let found = finder.find_all(&content, range, left, &is_cancelled)?;
+                    matches.extend(found.matches);
+                    is_partial |= found.is_partial;
+                    if matches.len() >= LIMIT {
+                        break;
+                    }
+                }
+                let shown = match options {
+                    Some(options) => filter::lines(&text, &finder, options, &is_cancelled)?,
+                    None => None,
+                };
+                Ok::<_, String>((matches, is_partial, shown))
+            });
+            let result = work.await;
+            let _ = this.update(cx, |this, cx| {
+                let now = target.read(cx).buffer.read(cx).document.revision();
+                if now != revision || this.target.as_ref() != Some(&target) {
+                    // Edited meanwhile: another search is on its way.
+                    return;
+                }
+                match result {
+                    Ok((matches, is_partial, shown)) => {
+                        this.show(matches.into(), is_partial, cx);
+                        let filters = this.filters;
+                        target.update(cx, |target, cx| {
+                            let lines = shown.map(|shown| shown.lines.into());
+                            target.set_filter(lines.filter(|_| filters), cx);
+                        });
+                        if jump {
+                            this.jump(cx);
+                        }
+                    }
+                    Err(problem) => {
+                        this.problem = Some(problem.into());
+                        this.show(Arc::new([]), false, cx);
+                    }
+                }
+            });
+        }));
+    }
+
+    fn show(&mut self, matches: Arc<[Range<usize>]>, is_partial: bool, cx: &mut Context<Self>) {
+        self.matches = matches.clone();
+        self.is_partial = is_partial;
+        if let Some(target) = &self.target {
+            target.update(cx, |target, cx| target.set_matches(matches, cx));
+        }
+        cx.notify();
+    }
+
+    /// Goes to the first match after where the search began.
+    fn jump(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let origin = self.origin.clone().unwrap_or_default();
+        let from = origin.primary().start();
+        let index = match_from(&self.matches, from);
+        let hit = self.matches.get(index).or(self.matches.first()).cloned();
+        target.update(cx, |target, cx| match hit {
+            Some(hit) => target.look_at(hit, cx),
+            None => target.look_at(origin.primary().range(), cx),
+        });
+    }
+
+    /// Goes to the next or the previous match.
+    pub fn go(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let mut query = self.query(cx);
+        if query.find.is_empty() {
+            let Some(last) = cx.state().session.searches.first().cloned() else {
+                return;
+            };
+            self.find
+                .update(cx, |find, cx| find.set_text(&last, window, cx));
+            query.find = last;
+        }
+        self.keep_search(cx);
+        let command = if back {
+            Command::FindPrevious(query)
+        } else {
+            Command::FindNext(query)
+        };
+        self.run(command, window, cx);
+    }
+
+    /// Searches for something without opening the bar.
+    pub fn look_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.find
+            .update(cx, |find, cx| find.set_text(text, window, cx));
+        self.is_regex = false;
+        self.keep_search(cx);
+        if self.is_open {
+            self.search(false, Duration::ZERO, cx);
+        }
+    }
+
+    /// Runs a command on the text that is searched.
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(target) = &self.target {
+            target.update(cx, |target, cx| target.run(&command, window, cx));
+            self.origin = Some(target.read(cx).selections().clone());
+        }
+        cx.notify();
+    }
+
+    /// Remembers what was looked for.
+    fn keep_search(&self, cx: &mut Context<Self>) {
+        let text = self.find.read(cx).text(cx).to_string();
+        let with = self.replace.read(cx).text(cx).to_string();
+        cx.update_global(|state: &mut State, _| {
+            if !text.is_empty() {
+                remember(&mut state.session.searches, text, 50);
+            }
+            if !with.is_empty() {
+                remember(&mut state.session.replacements, with, 50);
+            }
+        });
+    }
+
+    fn replace_one(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let command = Command::Replace {
+            query: self.query(cx),
+            with: self.replace.read(cx).text(cx).to_string(),
+            preserve_case: self.preserve_case,
+        };
+        self.keep_search(cx);
+        self.run(command, window, cx);
+    }
+
+    fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let scope = target.read(cx).scope().cloned();
+        let command = Command::ReplaceAll {
+            query: self.query(cx),
+            with: self.replace.read(cx).text(cx).to_string(),
+            preserve_case: self.preserve_case,
+            in_selection: scope.is_some(),
+        };
+        self.keep_search(cx);
+        if let Some(scope) = scope {
+            target.update(cx, |target, cx| target.select(scope, window, cx));
+        }
+        self.run(command, window, cx);
+    }
+
+    pub fn toggle_filter(&mut self, cx: &mut Context<Self>) {
+        self.filters = !self.filters;
+        if !self.filters
+            && let Some(target) = &self.target
+        {
+            target.update(cx, |target, cx| target.set_filter(None, cx));
+        }
+        self.search(false, Duration::ZERO, cx);
+        cx.notify();
+    }
+
+    fn toggle_scope(&mut self, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let has_scope = target.read(cx).scope().is_some();
+        let selections = target.read(cx).selections().clone();
+        if !has_scope && !selections.has_ranges() {
+            cx.emit(FindEvent::Said("Select some text first".into(), true));
+            return;
+        }
+        target.update(cx, |target, cx| {
+            target.set_scope((!has_scope).then_some(selections), cx);
+        });
+        self.search(false, Duration::ZERO, cx);
+        cx.notify();
+    }
+
+    /// Marks every match with a pen, or takes those marks off again.
+    fn mark(&mut self, pen: u8, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        if query.find.is_empty() {
+            return;
+        }
+        if self.marked == Some(pen) {
+            self.marked = None;
+            self.run(Command::ClearMarks(Some(pen)), window, cx);
+        } else {
+            self.keep_search(cx);
+            self.run(Command::MarkMatches { query, pen }, window, cx);
+            self.marked = Some(pen);
+        }
+    }
+
+    fn set_regex(&mut self, is_regex: bool, cx: &mut Context<Self>) {
+        self.is_regex = is_regex;
+        let language = if is_regex {
+            cx.state().registry.by_name("regex")
+        } else {
+            None
+        };
+        let language = language.unwrap_or_else(pad_core::syntax::Language::plain);
+        let buffer = self.find.read(cx).buffer.clone();
+        buffer.update(cx, |buffer, cx| {
+            buffer.document.set_language(language);
+            cx.notify();
+        });
+        self.search(true, Duration::ZERO, cx);
+        cx.notify();
+    }
+
+    // ----- input ----------------------------------------------------------------------------
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        let in_replace = self.replace.focus_handle(cx).is_focused(window);
+        match event.keystroke.key.as_str() {
+            "enter" if modifiers.alt => self.select_all(window, cx),
+            "enter" if in_replace && modifiers.secondary(cx) => self.replace_all(window, cx),
+            "enter" if in_replace && !modifiers.shift => self.replace_one(window, cx),
+            "enter" => self.go(modifiers.shift, window, cx),
+            "up" | "down" if !modifiers.modified() => {
+                let older = event.keystroke.key == "up";
+                let session = &cx.state().session;
+                let (field, list) = if in_replace {
+                    (self.replace.clone(), session.replacements.clone())
+                } else {
+                    (self.find.clone(), session.searches.clone())
+                };
+                field.update(cx, |field, cx| {
+                    let current = field.text(cx).to_string();
+                    if let Some(text) = from_history(&list, &current, older) {
+                        field.set_text(&text, window, cx);
+                    }
+                });
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    /// A caret at every match.
+    fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        self.keep_search(cx);
+        self.run(Command::SelectMatches(query), window, cx);
+        cx.emit(FindEvent::FocusText);
+    }
+
+    fn open_menu(&mut self, event: &ClickEvent, cx: &mut Context<Self>) {
+        let this = cx.entity();
+        let line = |title: &str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let this = this.clone();
+            Line::new(title.to_owned(), move |window, cx| {
+                this.update(cx, |this, cx| act(this, window, cx));
+            })
+        };
+        let on_lines = |title: &str, action: LineAction| {
+            let this = this.clone();
+            Line::new(title.to_owned(), move |window, cx| {
+                this.update(cx, |this, cx| {
+                    let query = this.query(cx);
+                    this.run(Command::MatchingLines { query, action }, window, cx);
+                });
+            })
+        };
+        let around = [0, 1, 2, 3, 5, 10].map(|lines| {
+            let this = this.clone();
+            let title = match lines {
+                0 => "None".to_owned(),
+                lines => lines.to_string(),
+            };
+            Line::new(title, move |_, cx| {
+                this.update(cx, |this, cx| {
+                    this.filter.context = lines;
+                    if !this.filters {
+                        this.toggle_filter(cx);
+                    }
+                    this.search(false, Duration::ZERO, cx);
+                });
+            })
+            .checked(self.filter.context == lines)
+        });
+        let pens = PEN_NAMES.iter().enumerate().map(|(pen, name)| {
+            let this = this.clone();
+            Line::new(*name, move |window, cx| {
+                this.update(cx, |this, cx| this.mark(pen as u8, window, cx));
+            })
+        });
+        let recent = cx.state().session.searches.iter().take(15).map(|search| {
+            let (this, search) = (this.clone(), search.clone());
+            let title: String = search.chars().take(48).collect();
+            Line::new(title, move |window, cx| {
+                this.update(cx, |this, cx| {
+                    this.find
+                        .update(cx, |find, cx| find.set_text(&search, window, cx));
+                    this.search(true, Duration::ZERO, cx);
+                });
+            })
+        });
+        let lines = vec![
+            line("Select All Matches", Self::select_all),
+            line("Bookmark Matching Lines", |this, window, cx| {
+                let query = this.query(cx);
+                this.run(Command::BookmarkMatches(query), window, cx);
+            }),
+            on_lines("Copy Matching Lines", LineAction::Copy),
+            on_lines("Cut Matching Lines", LineAction::Cut),
+            on_lines("Delete Matching Lines", LineAction::Remove),
+            on_lines("Keep Only Matching Lines", LineAction::Keep),
+            Line::Separator,
+            Line::Submenu {
+                title: "Highlight Matches".into(),
+                lines: pens.collect(),
+            },
+            Line::Submenu {
+                title: "Lines Around Filtered Ones".into(),
+                lines: around.into(),
+            },
+            line("Hide Matching Lines Instead", |this, _, cx| {
+                this.filter.inverted = !this.filter.inverted;
+                if !this.filters {
+                    this.toggle_filter(cx);
+                }
+                this.search(false, Duration::ZERO, cx);
+            })
+            .checked(self.filter.inverted),
+            Line::Separator,
+            line("Keep Capitals When Replacing", |this, _, cx| {
+                this.preserve_case = !this.preserve_case;
+                cx.notify();
+            })
+            .checked(self.preserve_case),
+            line("Dot Matches Line Breaks", |this, _, cx| {
+                this.dot_all = !this.dot_all;
+                this.search(true, Duration::ZERO, cx);
+            })
+            .checked(self.dot_all),
+            Line::Separator,
+            Line::Submenu {
+                title: "Recent Searches".into(),
+                lines: recent.collect(),
+            },
+        ];
+        let position = event.position() + point(px(-12.0), px(18.0));
+        cx.emit(FindEvent::Menu(lines, position));
+    }
+
+    /// "3 of 12", or what is wrong.
+    fn status(&self, cx: &App) -> (String, bool) {
+        if let Some(problem) = &self.problem {
+            return (problem.to_string(), true);
+        }
+        if self.find.read(cx).text(cx).is_empty() {
+            return (String::new(), false);
+        }
+        let number = self.matches.len();
+        if number == 0 {
+            let is_busy = self.searching.is_some();
+            return match is_busy {
+                true => (String::new(), false),
+                false => ("No matches".to_owned(), true),
+            };
+        }
+        let current = self.target.as_ref().and_then(|target| {
+            let range = target.read(cx).selections().primary().range();
+            let index = match_from(&self.matches, range.start);
+            (self.matches.get(index) == Some(&range)).then_some(index + 1)
+        });
+        let many = if self.is_partial { "+" } else { "" };
+        let text = match current {
+            Some(current) => format!("{} of {}{many}", grouped(current), grouped(number)),
+            None => format!("{}{many}", count(number, "match", "matches")),
+        };
+        (text, false)
+    }
+}
+
+impl Render for FindBar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let skin = cx.skin();
+        let (status, is_problem) = self.status(cx);
+        let has_matches = !self.matches.is_empty();
+        let has_scope = self
+            .target
+            .as_ref()
+            .is_some_and(|target| target.read(cx).scope().is_some());
+        let shows_pens = self.width >= 800.0;
+        let shows_find_all = self.width >= 620.0;
+        let toggles = div()
+            .flex()
+            .flex_none()
+            .gap(px(2.0))
+            .mr(px(-6.0))
+            .child(
+                field_toggle(
+                    "find-case",
+                    Icon::CaseSensitive,
+                    "Match Case",
+                    self.match_case,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.match_case = !this.match_case;
+                    this.search(true, Duration::ZERO, cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                field_toggle(
+                    "find-word",
+                    Icon::WholeWord,
+                    "Whole Words",
+                    self.whole_word,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.whole_word = !this.whole_word;
+                    this.search(true, Duration::ZERO, cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                field_toggle(
+                    "find-regex",
+                    Icon::Regex,
+                    "Regular Expression",
+                    self.is_regex,
+                    cx,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.set_regex(!this.is_regex, cx))),
+            );
+        let field = |view: &Entity<EditorView>, label: &'static str, icon: Icon, after| {
+            let icon = div().text_color(skin.ink_faint).child(icon.sized(15.0));
+            let before = Some(icon.into_any_element());
+            ui::field_box(view, label, before, after, window, cx)
+                .flex_1()
+                .min_w(px(170.0))
+                .max_w(px(430.0))
+        };
+        let icon = |id: &'static str, icon: Icon, label: &'static str, is_on: bool| {
+            ui::icon_button(id, icon, label, 34.0, is_on, cx)
+                .rounded(px(9.0))
+                .when(is_on, |this| this.bg(skin.hover).text_color(skin.accent))
+        };
+        let pens = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(9.0))
+            .child(
+                div()
+                    .text_color(skin.ink_soft)
+                    .mr(px(-1.0))
+                    .child(Icon::Highlighter.sized(17.0)),
+            )
+            .children(PEN_NAMES.iter().enumerate().map(|(pen, name)| {
+                let is_on = self.marked == Some(pen as u8);
+                let ring = ui::focus_ring(&skin);
+                let label = format!("Highlight all matches in {}", name.to_lowercase());
+                div()
+                    .id(("pen", pen))
+                    .role(Role::Button)
+                    .aria_label(label.clone())
+                    .aria_toggled(is_on.into())
+                    .tab_index(0)
+                    .size(px(24.0))
+                    .rounded(px(12.0))
+                    .bg(skin.pens[pen])
+                    .border_1()
+                    .border_color(skin.ink.opacity(0.18))
+                    .when(!has_matches, |this| this.opacity(0.45))
+                    .when(is_on, |this| {
+                        this.shadow(vec![
+                            gpui::BoxShadow {
+                                color: skin.accent,
+                                offset: point(px(0.0), px(0.0)),
+                                blur_radius: px(0.0),
+                                spread_radius: px(4.0),
+                                inset: false,
+                            },
+                            gpui::BoxShadow {
+                                color: skin.sheet,
+                                offset: point(px(0.0), px(0.0)),
+                                blur_radius: px(0.0),
+                                spread_radius: px(2.0),
+                                inset: false,
+                            },
+                        ])
+                    })
+                    .focus_visible(move |style| style.shadow(ring.clone()))
+                    .tooltip(ui::tooltip(label, None))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.mark(pen as u8, window, cx);
+                    }))
+            }));
+        let first = div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap(px(6.0))
+            .child(field(
+                &self.find,
+                "Find",
+                Icon::Search,
+                Some(toggles.into_any_element()),
+            ))
+            .child(
+                div()
+                    .id("find-status")
+                    .role(Role::Status)
+                    .flex_none()
+                    .min_w(px(82.0))
+                    .max_w(px(240.0))
+                    .px(px(4.0))
+                    .truncate()
+                    .text_color(if is_problem {
+                        skin.on_removed
+                    } else {
+                        skin.ink_soft
+                    })
+                    .child(status),
+            )
+            .child(
+                icon("find-up", Icon::ArrowUp, "Previous Match", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx))),
+            )
+            .child(
+                icon("find-down", Icon::ArrowDown, "Next Match", false)
+                    .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx))),
+            )
+            .when(shows_find_all, |this| {
+                this.child(
+                    ui::button("find-all", "Find All", false, cx).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            let query = this.query(cx);
+                            this.keep_search(cx);
+                            if !query.find.is_empty() {
+                                cx.emit(FindEvent::List(query));
+                            }
+                        },
+                    )),
+                )
+            })
+            .child(
+                icon(
+                    "find-filter",
+                    Icon::Filter,
+                    "Show Only Matching Lines",
+                    self.filters,
+                )
+                .aria_toggled(self.filters.into())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx))),
+            )
+            .child(
+                icon(
+                    "find-scope",
+                    Icon::Selection,
+                    "Only in the Selection",
+                    has_scope,
+                )
+                .aria_toggled(has_scope.into())
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_scope(cx))),
+            )
+            .child(
+                icon("find-replace", Icon::Replace, "Replace", self.shows_replace)
+                    .aria_toggled(self.shows_replace.into())
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.shows_replace = !this.shows_replace;
+                        cx.notify();
+                    })),
+            )
+            .child(
+                icon("find-more", Icon::More, "More", false)
+                    .on_click(cx.listener(|this, event, _, cx| this.open_menu(event, cx))),
+            )
+            .child(div().flex_1())
+            .when(shows_pens, |this| this.child(pens))
+            .child(
+                icon("find-close", Icon::Close, "Close", false)
+                    .mr(px(-8.0))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close))),
+            );
+        let second = div()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap(px(8.0))
+            .child(field(&self.replace, "Replace with", Icon::Replace, None))
+            .child(
+                ui::button("replace-one", "Replace", false, cx)
+                    .ml(px(2.0))
+                    .when(!has_matches, |this| this.opacity(0.5))
+                    .on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))),
+            )
+            .child(
+                ui::button("replace-all", "Replace All", false, cx)
+                    .when(!has_matches, |this| this.opacity(0.5))
+                    .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
+            );
+        div()
+            .id("find-bar")
+            .role(Role::Search)
+            .aria_label("Find")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w_full()
+            .gap(px(9.0))
+            .pt(px(12.0))
+            .pb(px(11.0))
+            .px(px(18.0))
+            .border_b_1()
+            .border_color(skin.line)
+            .text_size(px(13.0))
+            .on_key_down(cx.listener(Self::on_key))
+            .on_action(cx.listener(|_, Run(command): &Run, _, cx| {
+                if *command == Command::Cancel {
+                    cx.emit(FindEvent::Close);
+                } else {
+                    cx.propagate();
+                }
+            }))
+            .child(first)
+            .when(self.shows_replace, |this| this.child(second))
+    }
+}

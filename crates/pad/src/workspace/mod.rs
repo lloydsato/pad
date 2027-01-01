@@ -2,17 +2,19 @@
 //! everything around them.
 
 mod chrome;
+pub mod file_search;
 mod files;
 mod find_bar;
 mod restore;
 mod results;
 mod sidebar;
+mod tree;
 
 use std::{ops::Range, path::PathBuf, time::Duration};
 
 use gpui::{
     Anchor, App, AppContext, BorrowAppContext, Context, Entity, FocusHandle, Focusable, Pixels,
-    Point, ScrollHandle, SharedString, Subscription, Task, WeakEntity, Window, px,
+    Point, ScrollHandle, SharedString, Subscription, Task, Window,
 };
 use pad_core::{
     Selection, Selections,
@@ -21,8 +23,9 @@ use pad_core::{
     settings::{Invisibles, LineNumbers, Wrap},
 };
 
-pub use files::{GoTo, open_windows, quit, schedule_session_save};
-pub use restore::{open_window, restore};
+pub use files::{GoTo, open_windows, prepare_to_quit, quit, schedule_session_save};
+pub use restore::{Wish, act_in_front, open_files, open_new_window, open_text, restore};
+pub use sidebar::file_icon;
 
 use crate::{
     buffer::{Buffer, BufferEvent},
@@ -34,7 +37,7 @@ use crate::{
     palette::{Mode, Palette},
     state::{AppState, State, update_settings},
 };
-use find_bar::FindBar;
+use find_bar::{FindBar, FindEvent};
 use results::Results;
 use sidebar::{Section, Sidebar};
 
@@ -49,6 +52,9 @@ pub struct Tab {
     pub id: usize,
     pub content: Content,
     pub is_pinned: bool,
+    /// Opened just to look at it: the next file that is looked at takes its
+    /// place.
+    pub is_preview: bool,
     /// Keeps showing the end of a file that others write to.
     pub follows: bool,
     _subscriptions: Vec<Subscription>,
@@ -65,7 +71,7 @@ impl Tab {
     pub fn name(&self, cx: &App) -> SharedString {
         match &self.content {
             Content::Page(buffer) => buffer.read(cx).name(),
-            Content::Compare(view) => view.read(cx).name(),
+            Content::Compare(view) => view.read(cx).name(cx),
         }
     }
 }
@@ -113,6 +119,14 @@ pub struct Workspace {
     tab_scroll: ScrollHandle,
     focus: FocusHandle,
     page_bounds: Option<gpui::Bounds<Pixels>>,
+    /// Where the window is on the screen.
+    pub place: gpui::Bounds<Pixels>,
+    /// Nothing is in it yet because what was open last time is being read.
+    is_loading: bool,
+    /// How many files are being read right now.
+    opening: usize,
+    /// What happens is only to show something for a moment.
+    is_looking: bool,
     _watching: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -132,19 +146,26 @@ impl Workspace {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
         let sidebar = cx.new(|cx| Sidebar::new(this.clone(), window, cx));
-        let find = cx.new(|cx| FindBar::new(this.clone(), window, cx));
+        let find = cx.new(|cx| FindBar::new(window, cx));
         let results = cx.new(|cx| Results::new(this.clone(), cx));
-        let watching = cx.spawn(async move |this: WeakEntity<Self>, cx| {
+        let watching = cx.spawn_in(window, async move |this, cx| {
             // Files change while this window is in front as well. Asking for
-            // the time of a few open files costs next to nothing.
-            loop {
+            // the time of a few open files costs next to nothing, and even less
+            // while nobody is looking.
+            for round in 0_usize.. {
                 cx.background_executor().timer(Duration::from_secs(1)).await;
-                let Ok(()) = this.update(cx, |this, cx| this.check_files(cx)) else {
+                let result = this.update_in(cx, |this, window, cx| {
+                    if window.is_window_active() || round % 4 == 0 {
+                        this.check_files(cx);
+                    }
+                });
+                if result.is_err() {
                     return;
-                };
+                }
             }
         });
         let subscriptions = vec![
+            cx.subscribe_in(&find, window, Self::find_event),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     this.check_files(cx);
@@ -154,7 +175,10 @@ impl Workspace {
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
             }),
-            cx.observe_window_bounds(window, |_, _, cx| schedule_session_save(cx)),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.place = window.bounds();
+                schedule_session_save(cx);
+            }),
         ];
         Self {
             tabs: Vec::new(),
@@ -185,6 +209,10 @@ impl Workspace {
             tab_scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             page_bounds: None,
+            place: window.bounds(),
+            is_loading: true,
+            opening: 0,
+            is_looking: false,
             _watching: watching,
             _subscriptions: subscriptions,
         }
@@ -234,10 +262,20 @@ impl Workspace {
         let subscriptions = match &content {
             Content::Page(buffer) => vec![
                 cx.observe(buffer, |_, _, cx| cx.notify()),
-                cx.subscribe_in(buffer, window, |this, _, event, window, cx| {
-                    if !matches!(event, BufferEvent::Edited) {
-                        this.update_title(window, cx);
+                cx.subscribe_in(buffer, window, move |this, buffer, event, window, cx| {
+                    match event {
+                        // What someone writes in is there to stay.
+                        BufferEvent::Edited => {
+                            if buffer.read(cx).needs_saving() {
+                                this.keep_tab(id, cx);
+                            }
+                        }
+                        BufferEvent::BackupFailed(message) => {
+                            this.say(message.clone(), true, cx);
+                        }
+                        BufferEvent::Changed | BufferEvent::Saved => {}
                     }
+                    this.update_title(window, cx);
                     schedule_session_save(cx);
                 }),
             ],
@@ -255,11 +293,53 @@ impl Workspace {
                 id,
                 content,
                 is_pinned: false,
+                is_preview: false,
                 follows: false,
                 _subscriptions: subscriptions,
             },
         );
         id
+    }
+
+    /// Keeps a tab that was only opened to look at something.
+    pub fn keep_tab(&mut self, id: usize, cx: &mut Context<Self>) {
+        if let Some(tab) = self.tab_mut(id)
+            && tab.is_preview
+        {
+            tab.is_preview = false;
+            cx.notify();
+        }
+    }
+
+    /// The same as showing a document, but the next one that is looked at takes
+    /// its place.
+    fn show_preview(
+        &mut self,
+        buffer: Entity<Buffer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let is_open = self.tabs.iter().any(|tab| tab.buffer() == Some(&buffer));
+        let old = self.tabs.iter().find(|tab| tab.is_preview);
+        let old = old.map(|tab| tab.id).filter(|_| !is_open);
+        self.show_buffer(buffer.clone(), window, cx);
+        if is_open {
+            return;
+        }
+        let new = self
+            .tabs
+            .iter_mut()
+            .find(|tab| tab.buffer() == Some(&buffer));
+        let Some(new) = new.map(|tab| {
+            tab.is_preview = true;
+            tab.id
+        }) else {
+            return;
+        };
+        if let Some(old) = old {
+            self.move_tab(new, Some(old), cx);
+            self.remove_tab(old, window, cx);
+        }
     }
 
     /// Opens a document in a tab of its own and shows it. An empty note that
@@ -311,12 +391,16 @@ impl Workspace {
         if let Some(index) = self.tabs.iter().position(|tab| tab.id == id) {
             self.tab_scroll.scroll_to_item(index);
         }
-        if self.find_open {
-            self.find.update(cx, |find, cx| find.target_changed(window, cx));
-        }
+        self.aim_find(cx);
         self.update_title(window, cx);
         schedule_session_save(cx);
         cx.notify();
+    }
+
+    /// Tells the find bar which text it is for.
+    fn aim_find(&self, cx: &mut Context<Self>) {
+        let view = self.active_view(cx);
+        self.find.update(cx, |find, cx| find.set_target(view, cx));
     }
 
     fn show_in_pane(
@@ -389,11 +473,8 @@ impl Workspace {
                 {
                     self.active_pane = pane;
                     self.update_title(window, cx);
-                    if self.find_open {
-                        self.find
-                            .update(cx, |find, cx| find.target_changed(window, cx));
-                    }
                 }
+                self.aim_find(cx);
                 cx.notify();
             }
             ViewEvent::Selected => {
@@ -403,9 +484,7 @@ impl Workspace {
                 cx.notify();
             }
             ViewEvent::Edited => {
-                if self.find_open {
-                    self.find.update(cx, |find, cx| find.text_edited(window, cx));
-                }
+                self.find.update(cx, |find, cx| find.target_edited(cx));
                 cx.notify();
             }
             ViewEvent::Scrolled => {
@@ -444,6 +523,7 @@ impl Workspace {
         }
         self.back.retain(|place| place.tab != id);
         self.forward.retain(|place| place.tab != id);
+        self.aim_find(cx);
         self.focus_text(window, cx);
         self.update_title(window, cx);
         schedule_session_save(cx);
@@ -486,6 +566,9 @@ impl Workspace {
 
     /// Puts the focus into the text, or on the window if there is none.
     pub fn focus_text(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_looking {
+            return;
+        }
         let focus = match self.active_view(cx) {
             Some(view) => view.focus_handle(cx),
             None => self.focus.clone(),
@@ -503,7 +586,10 @@ impl Workspace {
         let (path, is_edited) = match tab.buffer() {
             Some(buffer) => {
                 let buffer = buffer.read(cx);
-                (buffer.path.clone(), buffer.path.is_some() && buffer.needs_saving())
+                (
+                    buffer.path.clone(),
+                    buffer.path.is_some() && buffer.needs_saving(),
+                )
             }
             None => (None, false),
         };
@@ -573,8 +659,23 @@ impl Workspace {
         })
     }
 
+    /// Lets something go to a place just to show it, without remembering where
+    /// it was before and leaving the focus where it is.
+    pub fn only_looking(
+        &mut self,
+        go: impl FnOnce(&mut Self, &mut Context<Self>),
+        cx: &mut Context<Self>,
+    ) {
+        self.is_looking = true;
+        go(self, cx);
+        self.is_looking = false;
+    }
+
     /// Remembers the current place before going somewhere else.
     pub fn note_place(&mut self, cx: &App) {
+        if self.is_looking {
+            return;
+        }
         if let Some(place) = self.place(cx) {
             if self.back.last() != Some(&place) {
                 self.back.push(place);
@@ -637,7 +738,7 @@ impl Workspace {
             let palette = self.palette.as_ref().map(|(palette, _)| palette.clone());
             move |window, cx| {
                 if let Some(palette) = palette {
-                    palette.update(cx, |palette, cx| palette.refresh(window, cx));
+                    palette.update(cx, |palette, cx| palette.start(window, cx));
                 }
             }
         });
@@ -670,7 +771,13 @@ impl Workspace {
     ) {
         let has_selection = view.read(cx).selections().has_ranges();
         let needs = |line: Line| line.disabled(!has_selection);
-        let pens = ["mark-yellow", "mark-green", "mark-pink", "mark-blue", "mark-orange"];
+        let pens = [
+            "mark-yellow",
+            "mark-green",
+            "mark-pink",
+            "mark-blue",
+            "mark-orange",
+        ];
         let mut highlights: Vec<Line> = pens.iter().map(|id| Line::command(id, cx)).collect();
         highlights.push(Line::Separator);
         highlights.push(Line::command("clear-marks", cx));
@@ -692,10 +799,7 @@ impl Workspace {
         ];
         if let Some(link) = link_at_caret(view, cx) {
             lines.insert(0, Line::Separator);
-            lines.insert(
-                0,
-                Line::new("Open Link", move |_, cx| cx.open_url(&link)),
-            );
+            lines.insert(0, Line::new("Open Link", move |_, cx| cx.open_url(&link)));
         }
         self.open_menu(lines, position, Anchor::TopLeft, window, cx);
     }
@@ -705,6 +809,17 @@ impl Workspace {
     /// Editing commands that no focused text took, such as from the menu bar
     /// while the palette is open.
     fn run_in_text(&mut self, Run(command): &Run, window: &mut Window, cx: &mut Context<Self>) {
+        if *command == Command::Cancel {
+            // Nothing was left to cancel in the text itself.
+            if self.find_open {
+                self.hide_find(window, cx);
+            } else if self.results_open {
+                self.hide_results(window, cx);
+            } else {
+                self.focus_text(window, cx);
+            }
+            return;
+        }
         if let Some(view) = self.active_view(cx) {
             view.update(cx, |view, cx| {
                 view.run(command, window, cx);
@@ -788,11 +903,10 @@ impl Workspace {
                     cx.write_to_find_pasteboard(gpui::ClipboardItem::new_string(text));
                 }
             }
-            A::HideFind => self.hide_find(window, cx),
             A::FindInFiles => self.open_sidebar(Section::Search, true, window, cx),
             A::FilterLines => {
                 self.open_find(false, window, cx);
-                self.find.update(cx, |find, cx| find.toggle_filter(window, cx));
+                self.find.update(cx, |find, cx| find.toggle_filter(cx));
             }
 
             A::Palette => self.open_palette(Mode::Commands, window, cx),
@@ -922,6 +1036,7 @@ impl Workspace {
         };
         let mut tab = self.tabs.remove(index);
         tab.is_pinned = !tab.is_pinned;
+        tab.is_preview = false;
         let pinned = self.tabs.iter().filter(|tab| tab.is_pinned).count();
         self.tabs.insert(pinned, tab);
         schedule_session_save(cx);
@@ -980,6 +1095,80 @@ impl Workspace {
         cx.notify();
     }
 
+    fn find_event(
+        &mut self,
+        _: &Entity<FindBar>,
+        event: &FindEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FindEvent::Close => self.hide_find(window, cx),
+            FindEvent::FocusText => self.focus_text(window, cx),
+            FindEvent::Menu(lines, position) => {
+                self.open_menu(lines.clone(), *position, Anchor::TopLeft, window, cx);
+            }
+            FindEvent::List(query) => self.list_matches(query, cx),
+            FindEvent::Said(message, failed) => self.say(message.clone(), *failed, cx),
+        }
+    }
+
+    /// Lists every match in the document that is being worked in.
+    fn list_matches(&mut self, query: &pad_core::search::Query, cx: &mut Context<Self>) {
+        let (Some(buffer), Ok(finder)) =
+            (self.active_buffer(), pad_core::search::Finder::new(query))
+        else {
+            return;
+        };
+        let text = buffer.read(cx).document.text().clone();
+        let results = self.show_results(cx);
+        results.update(cx, |results, cx| results.begin(cx));
+        let work = cx.background_spawn(async move {
+            pad_core::files::search_text(&finder, &text.to_string(), 100_000)
+        });
+        cx.spawn(async move |_, cx| {
+            let found = work.await;
+            results.update(cx, |results, cx| {
+                let mut summary = pad_core::files::Summary {
+                    files_searched: 1,
+                    ..Default::default()
+                };
+                match found {
+                    Ok(lines) => results.add_buffer(&buffer, lines, cx),
+                    Err(problem) => summary.problem = Some(problem),
+                }
+                results.finish(summary, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Makes room for results below the text.
+    pub fn show_results(&mut self, cx: &mut Context<Self>) -> Entity<Results> {
+        self.results_open = true;
+        cx.notify();
+        self.results.clone()
+    }
+
+    pub fn hide_results(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.results_open = false;
+        self.focus_text(window, cx);
+        cx.notify();
+    }
+
+    /// Searches the open folders, as the form in the sidebar does.
+    pub fn find_in_files(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_sidebar(Section::Search, true, window, cx);
+        let search = self.sidebar.read(cx).search.clone();
+        let text = text.to_owned();
+        // After the sidebar has opened, which fills in what is selected.
+        window.defer(cx, move |window, cx| {
+            window.defer(cx, move |window, cx| {
+                search.update(cx, |search, cx| search.look_for(&text, window, cx));
+            });
+        });
+    }
+
     fn hide_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_open = false;
         self.find.update(cx, |find, cx| find.closed(cx));
@@ -1011,7 +1200,7 @@ impl Workspace {
     // ----- text tools ----------------------------------------------------------------------------------
 
     fn insert_date(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let now = jiff::Zoned::now();
+        let now = jiff::ZonedDateTime::now();
         let text = now.strftime("%Y-%m-%d %H:%M").to_string();
         self.run_in_text(&Run(Command::Insert(text)), window, cx);
     }
@@ -1060,11 +1249,6 @@ impl Workspace {
         }
     }
 
-    /// The selections of the active view, for others to look at.
-    pub fn selections(&self, cx: &App) -> Option<Selections> {
-        Some(self.active_view(cx)?.read(cx).selections().clone())
-    }
-
     /// Selects several ranges at once.
     pub fn select_ranges(
         &mut self,
@@ -1104,7 +1288,9 @@ fn link_at_caret(view: &Entity<EditorView>, cx: &App) -> Option<String> {
     let start = content[..at].rfind(is_break).map_or(0, |index| {
         index + content[index..].chars().next().map_or(1, char::len_utf8)
     });
-    let end = content[at..].find(is_break).map_or(content.len(), |index| at + index);
+    let end = content[at..]
+        .find(is_break)
+        .map_or(content.len(), |index| at + index);
     let word = content[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
     let is_link = ["https://", "http://", "mailto:"]
         .iter()
@@ -1148,4 +1334,3 @@ pub fn note_recent(path: &std::path::Path, is_folder: bool, cx: &mut App) {
         remember(list, path, 50);
     });
 }
-

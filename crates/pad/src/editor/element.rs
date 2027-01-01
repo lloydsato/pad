@@ -19,7 +19,7 @@ use pad_core::{
     theme::Margin,
 };
 
-use super::{EditorView, Kind, map, region};
+use super::{EditorView, Kind, Tint, ViewEvent, map, region};
 use crate::{
     assets::Icon,
     skin::{ActiveSkin, Skin},
@@ -310,8 +310,9 @@ impl EditorView {
         } else if settings.scroll_past_end && self.kind == Kind::Page {
             (row_count as f64 - 2.0_f64.min(rows_high)).max(0.0)
         } else {
-            (row_count as f64 - rows_high + 0.6).max(0.0)
+            (row_count as f64 - rows_high + 0.8).max(0.0)
         };
+        let before = self.position;
         self.follow_caret(&text, rows_high, text_width, cell);
         self.position.row = self.position.row.clamp(0.0, last_position);
         // Whole device pixels, so that text does not shimmer while scrolling.
@@ -355,6 +356,9 @@ impl EditorView {
             (widest + room - f32::from(text_width)).max(0.0)
         };
         self.position.x = self.position.x.clamp(0.0, widest_scroll);
+        if self.position != before && !is_field {
+            cx.emit(ViewEvent::Scrolled);
+        }
 
         let map_bounds = has_map.then(|| {
             Bounds::from_corners(
@@ -540,7 +544,7 @@ impl EditorView {
         if let Some(bounds) = frame.map_bounds {
             self.paint_map(bounds, frame, &skin, window, cx);
         }
-        self.paint_scrollbars(frame, &skin, window);
+        self.paint_scrollbars(frame, &skin, window, cx);
     }
 
     fn paint_field(
@@ -589,7 +593,18 @@ impl EditorView {
             Bounds::new(point(frame.bounds.left(), y), size(width, height))
         };
         let pixel = px(1.0 / window.scale_factor()).max(px(0.5));
-        if cx.settings().highlight_current_line {
+        if let Some(differences) = &self.differences {
+            let color = match differences.tint {
+                Tint::Removed => skin.removed,
+                Tint::Added => skin.added,
+            };
+            for row in frame.rows.iter().filter(|row| !row.row.filler) {
+                if differences.has_line(row.row.line) {
+                    window.paint_quad(fill(across(row.y, frame.line_height), color));
+                }
+            }
+        }
+        if cx.settings().highlight_current_line && self.kind == Kind::Page {
             let buffer = self.buffer.read(cx);
             let text = buffer.document.text();
             let mut lines: Vec<usize> = self
@@ -636,6 +651,24 @@ impl EditorView {
         if !self.is_field() {
             self.paint_guides(frame, text, skin, window, cx);
         }
+        if let Some(scope) = &self.scope {
+            let color = skin.accent.opacity(0.1);
+            for selection in scope.iter().filter(|selection| !selection.is_empty()) {
+                for area in areas(frame, &selection.range(), cell * 0.6) {
+                    window.paint_quad(fill(area, color));
+                }
+            }
+        }
+        if let Some(differences) = &self.differences {
+            let color = match differences.tint {
+                Tint::Removed => skin.on_removed,
+                Tint::Added => skin.on_added,
+            };
+            let color = color.opacity(if skin.is_dark { 0.34 } else { 0.22 });
+            for range in overlapping(&differences.words, &on_screen) {
+                paint_range(frame, range, window, |bounds| fill(bounds, color));
+            }
+        }
         for mark in document.marks().in_range(on_screen.clone()) {
             let pen = skin.pens[usize::from(mark.pen)];
             paint_range(frame, &mark.range, window, |bounds| fill(bounds, pen));
@@ -644,9 +677,11 @@ impl EditorView {
             let color = skin.ink_faint.opacity(0.2);
             paint_range(frame, range, window, |bounds| fill(bounds, color));
         }
-        let found = skin.pens[0].opacity(if skin.is_dark { 0.5 } else { 0.62 });
-        for range in overlapping(&self.matches, &on_screen) {
-            paint_range(frame, range, window, |bounds| fill(bounds, found));
+        for spots in self.stops.iter().flat_map(|stops| stops.others()) {
+            let color = skin.accent.opacity(0.45);
+            paint_range(frame, spots, window, |bounds| {
+                outline(bounds, color, Default::default())
+            });
         }
 
         let is_active = self.focus.is_focused(window) && window.is_window_active();
@@ -668,6 +703,20 @@ impl EditorView {
             for shape in region::outline(&areas, px(4.0)) {
                 window.paint_path(shape, color);
             }
+        }
+        // A frame around each match leaves the pens and the colours of the text
+        // as they are. The one that was gone to stands out.
+        let current = self.selections().primary().range();
+        for range in overlapping(&self.matches, &on_screen) {
+            let is_current = *range == current;
+            let (color, width) = if is_current {
+                (skin.accent, px(2.0))
+            } else {
+                (skin.ink.opacity(0.5), px(1.0))
+            };
+            paint_range(frame, range, window, |bounds| {
+                outline(bounds.dilate(px(1.0)), color, Default::default()).border_widths(width)
+            });
         }
         for &offset in self.brackets.iter().flatten() {
             if let Some(row) = frame.row_of(offset) {
@@ -927,7 +976,7 @@ impl EditorView {
             text.line_of(self.selections().primary().head)
         };
         let show_numbers = self.show_line_numbers(cx);
-        let shows_folds = self.hovered_line.is_some();
+        let shows_folds = self.hovered_line.is_some() && self.kind == Kind::Page;
         let mut previous = None;
         for row in frame.rows.iter().filter(|row| !row.row.filler) {
             let line = row.row.line;
@@ -1100,14 +1149,20 @@ impl EditorView {
         ))
     }
 
-    fn paint_scrollbars(&self, frame: &Frame, skin: &Skin, window: &mut Window) {
+    fn paint_scrollbars(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &App) {
+        let strength = self.bar_strength(cx);
+        if strength <= 0.0 {
+            return;
+        }
         let mouse = window.mouse_position();
         for thumb in [Self::vertical_thumb(frame), self.horizontal_thumb(frame)]
             .into_iter()
             .flatten()
         {
             let is_near = thumb.dilate(px(5.0)).contains(&mouse);
-            let color = skin.ink_faint.opacity(if is_near { 0.7 } else { 0.38 });
+            let color = skin
+                .ink_faint
+                .opacity(if is_near { 0.7 } else { 0.38 } * strength);
             window.paint_quad(fill(thumb, color).corner_radii(px(3.5)));
         }
     }

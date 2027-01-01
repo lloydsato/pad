@@ -7,6 +7,7 @@ use gpui::{App, AppContext, BorrowAppContext, Context, Entity, EventEmitter, Sha
 use pad_core::{
     Encoding, Selections, Text,
     document::Document,
+    editor_config::Wishes,
     session::{DocumentState, SavedStamp},
     storage::{self, Loaded, SaveError, Stamp},
     syntax::{Language, Symbol, symbols},
@@ -28,6 +29,17 @@ pub enum BufferEvent {
     /// Its name, file, state or language changed.
     Changed,
     Saved,
+    /// Unsaved text could not be kept safe.
+    BackupFailed(SharedString),
+}
+
+/// What is known about the copy of unsaved text on disk.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Backup {
+    Unknown,
+    None,
+    /// Made of the text at this revision.
+    Of(u64),
 }
 
 pub struct Buffer {
@@ -47,12 +59,13 @@ pub struct Buffer {
     pub selections: Selections,
     /// The longest line, by its length in bytes, as of a moment ago.
     pub longest_line: usize,
+    /// What the project it belongs to asks for.
+    wishes: Wishes,
     saving: bool,
     lexing: Option<Task<()>>,
     looking: Option<Task<()>>,
     backing_up: Option<Task<()>>,
-    /// The revision that the last backup was made of.
-    backed_up: Option<u64>,
+    backup: Backup,
 }
 
 impl EventEmitter<BufferEvent> for Buffer {}
@@ -84,11 +97,12 @@ impl Buffer {
             symbols: Arc::new([]),
             selections: Selections::default(),
             longest_line: 0,
+            wishes: Wishes::default(),
             saving: false,
             lexing: None,
             looking: None,
             backing_up: None,
-            backed_up: None,
+            backup: Backup::None,
         }
     }
 
@@ -98,6 +112,11 @@ impl Buffer {
             state.session.next_note += 1;
             state.session.next_note
         });
+        Self::note_called(Some(format!("Note {number}")), cx)
+    }
+
+    /// The same with a name that is known already.
+    pub fn note_called(title: Option<String>, cx: &mut App) -> Entity<Self> {
         let registry = cx.state().registry.clone();
         let settings = cx.settings();
         let plain = Language::plain();
@@ -107,7 +126,7 @@ impl Buffer {
         document.set_indent(settings.indent_for(&plain));
         cx.new(|cx| {
             let mut buffer = Self::build(document, cx);
-            buffer.title = Some(format!("Note {number}"));
+            buffer.title = title;
             buffer
         })
     }
@@ -135,13 +154,22 @@ impl Buffer {
         let language = language_for(&path, &first_line, cx);
         let registry = cx.state().registry.clone();
         let settings = cx.settings();
+        let wishes = loaded.wishes;
+        // A file goes on with the line endings it has, whatever anyone asks
+        // for: a mix of both is the worst there is.
         let ending = loaded.text.line_endings().dominant();
-        let indent = pad_core::document::Indent::detect(&loaded.text)
+        let mut indent = pad_core::document::Indent::detect(&loaded.text)
             .filter(|_| settings.detect_indent)
             .unwrap_or_else(|| settings.indent_for(&language));
+        indent.width = wishes.indent_width.unwrap_or(indent.width);
+        indent.tabs = wishes.indent_with_tabs.unwrap_or(indent.tabs);
         let mut document = Document::new(loaded.text, registry, language);
         document.opened_as(loaded.encoding);
-        document.set_line_ending(ending.unwrap_or_else(|| settings.default_line_ending()));
+        document.set_line_ending(
+            ending
+                .or(wishes.line_ending)
+                .unwrap_or_else(|| settings.default_line_ending()),
+        );
         document.set_indent(indent);
         document.read_only = loaded.is_read_only;
         cx.new(|cx| {
@@ -150,8 +178,33 @@ impl Buffer {
             buffer.stamp = loaded.stamp;
             buffer.is_binary = loaded.is_binary;
             buffer.had_errors = loaded.has_errors;
+            buffer.wishes = wishes;
             buffer
         })
+    }
+
+    /// A file that does not exist until it is saved.
+    pub fn to_be_created(path: PathBuf, cx: &mut App) -> Entity<Self> {
+        let wishes = if cx.settings().editor_config {
+            Wishes::of(&path)
+        } else {
+            Wishes::default()
+        };
+        let loaded = Loaded {
+            text: Text::new(),
+            encoding: wishes.encoding.unwrap_or(cx.settings().default_encoding()),
+            has_errors: false,
+            stamp: None,
+            is_binary: false,
+            is_read_only: false,
+            wishes,
+        };
+        Self::loaded(path, loaded, cx)
+    }
+
+    /// Where the project wants lines to end, if it says so.
+    pub fn line_length(&self) -> Option<usize> {
+        self.wishes.line_length
     }
 
     pub fn name(&self) -> SharedString {
@@ -196,6 +249,17 @@ impl Buffer {
             Some(_) => self.document.is_modified(),
             None => !self.document.text().is_empty(),
         }
+    }
+
+    /// Makes edits that do not come from a view, as one step to undo.
+    pub fn change_by(&mut self, edits: Vec<pad_core::Edit>, cx: &mut Context<Self>) {
+        if edits.is_empty() {
+            return;
+        }
+        self.document.history_mut().seal();
+        self.change(pad_core::Transaction::new(edits), cx);
+        self.document.history_mut().seal();
+        self.edited(cx);
     }
 
     /// Changes the text from outside any view, leaving selections in place.
@@ -284,47 +348,81 @@ impl Buffer {
 
     // ----- backups -------------------------------------------------------------
 
+    /// Sees to the backup in a moment: what was typed during the last second is
+    /// all that a power cut can cost.
     fn back_up_soon(&mut self, cx: &mut Context<Self>) {
         if self.backing_up.is_some() {
             return;
         }
-        // Waits for a pause, but not for long: what was typed during the last
-        // second is all that a power cut can cost.
         self.backing_up = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Duration::from_secs(1)).await;
-            let Ok(Some((work, revision))) = this.update(cx, |this, cx| {
+            let _ = this.update(cx, |this, cx| {
                 this.backing_up = None;
-                let work = this.back_up(cx)?;
-                Some((work, this.document.revision()))
-            }) else {
-                return;
-            };
-            if work.await {
-                let _ = this.update(cx, |this, _| this.backed_up = Some(revision));
-            }
+                this.back_up(cx);
+            });
         }));
     }
 
-    /// Writes unsaved text to where it is found again after a crash.
-    fn back_up(&mut self, cx: &mut Context<Self>) -> Option<Task<bool>> {
-        if !self.needs_saving() || self.backed_up == Some(self.document.revision()) {
+    /// What has to be done so that there is a backup of the text as it is if
+    /// something could be lost, and none otherwise.
+    fn backup_job(&mut self, cx: &App) -> Option<impl FnOnce() -> std::io::Result<()> + use<>> {
+        let wanted = if self.needs_saving() {
+            Backup::Of(self.document.revision())
+        } else {
+            Backup::None
+        };
+        if self.id == 0 || self.backup == wanted {
             return None;
         }
+        self.backup = wanted;
         let store = cx.state().store.clone();
-        let (id, text) = (self.id, self.document.text().clone());
-        Some(cx.background_spawn(async move { store.back_up(id, &text).is_ok() }))
+        let (id, number) = (self.id, store.number());
+        let text = (wanted != Backup::None).then(|| self.document.text().clone());
+        Some(move || match text {
+            Some(text) => store.back_up(id, &text, number),
+            None => store.forget_backup(id, number),
+        })
+    }
+
+    fn back_up(&mut self, cx: &mut Context<Self>) {
+        let Some(job) = self.backup_job(cx) else {
+            return;
+        };
+        let work = cx.background_spawn(async move { job() });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = work.await {
+                let _ = this.update(cx, |this, cx| {
+                    // Tried again after the next change.
+                    this.backup = Backup::Unknown;
+                    let reason = storage::explain(&error);
+                    let message = format!("Unsaved text could not be kept safe: {reason}");
+                    cx.emit(BufferEvent::BackupFailed(message.into()));
+                });
+            }
+        })
+        .detach();
     }
 
     /// The same at once, for when the app is about to quit.
     pub fn back_up_now(&mut self, cx: &mut Context<Self>) {
         self.backing_up = None;
-        let revision = self.document.revision();
-        if self.needs_saving() && self.backed_up != Some(revision) {
-            let store = cx.state().store.clone();
-            if store.back_up(self.id, self.document.text()).is_ok() {
-                self.backed_up = Some(revision);
-            }
+        if let Some(job) = self.backup_job(cx)
+            && job().is_err()
+        {
+            self.backup = Backup::Unknown;
         }
+    }
+
+    /// Removes the backup of a document whose changes are not wanted any more.
+    pub fn discard_backup(&mut self, cx: &mut Context<Self>) {
+        self.backing_up = None;
+        self.backup = Backup::None;
+        let store = cx.state().store.clone();
+        let (id, number) = (self.id, store.number());
+        cx.background_spawn(async move {
+            let _ = store.forget_backup(id, number);
+        })
+        .detach();
     }
 
     // ----- files ------------------------------------------------------------------
@@ -332,7 +430,17 @@ impl Buffer {
     /// Writes the document to a file. Typing can go on meanwhile.
     pub fn save(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Task<Result<(), SaveError>> {
         let settings = cx.settings();
-        let options = settings.tidy_for(self.document.language());
+        if settings.editor_config && self.path.as_ref() != Some(&path) {
+            self.wishes = Wishes::of(&path);
+            if let Some(encoding) = self.wishes.encoding.filter(Encoding::is_unicode)
+                && self.path.is_none()
+            {
+                self.document.set_encoding(encoding);
+            }
+        }
+        let mut options = settings.tidy_for(self.document.language());
+        options.trim_trailing = self.wishes.trim_trailing.unwrap_or(options.trim_trailing);
+        options.final_newline = self.wishes.final_newline.unwrap_or(options.final_newline);
         let edits = storage::tidy(self.document.text(), self.document.line_ending(), options);
         if !edits.is_empty() && !self.document.read_only {
             self.change(pad_core::Transaction::new(edits), cx);
@@ -370,10 +478,7 @@ impl Buffer {
                         this.set_language(language, cx);
                     }
                 }
-                if !this.needs_saving() {
-                    cx.state().store.forget_backup(this.id);
-                    this.backed_up = None;
-                }
+                this.back_up(cx);
                 cx.emit(BufferEvent::Saved);
                 cx.notify();
             });
@@ -466,8 +571,7 @@ impl Buffer {
         self.stamp = loaded.stamp;
         self.had_errors = loaded.has_errors;
         self.conflict = None;
-        cx.state().store.forget_backup(self.id);
-        self.backed_up = None;
+        self.back_up(cx);
         self.edited(cx);
     }
 
@@ -507,7 +611,6 @@ impl Buffer {
             indent: Some((indent.width, indent.tabs)),
             bookmarks: document.bookmarks().collect(),
             marks: document.marks().iter().cloned().collect(),
-            is_pinned: false,
             is_read_only: document.read_only,
         }
     }
@@ -516,6 +619,7 @@ impl Buffer {
     /// goes on using the same backup.
     pub fn adopt(&mut self, state: &DocumentState, backup: Option<Text>, cx: &mut Context<Self>) {
         self.id = state.id;
+        let has_backup = backup.is_some();
         if self.path.is_none() {
             self.title = state.title.clone();
         }
@@ -554,7 +658,13 @@ impl Buffer {
                     .add([mark.range.clone()], mark.pen);
             }
         }
-        self.backed_up = Some(self.document.revision());
+        // The text is what the backup says, or there is none.
+        self.backup = match has_backup {
+            true => Backup::Of(self.document.revision()),
+            false => Backup::None,
+        };
+        // A backup of what is in the file by now is of no use.
+        self.back_up(cx);
         self.keep_lexing(cx);
         self.look_over(Duration::ZERO, cx);
         cx.notify();

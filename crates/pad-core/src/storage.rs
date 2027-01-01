@@ -9,6 +9,7 @@ use std::{
 
 use crate::{
     document::SavePoint,
+    editor_config::Wishes,
     encoding::{self, Encoding},
     line_ending::LineEnding,
     text::Text,
@@ -57,6 +58,22 @@ pub struct Loaded {
     pub stamp: Option<Stamp>,
     pub is_binary: bool,
     pub is_read_only: bool,
+    /// What the project it belongs to asks for.
+    pub wishes: Wishes,
+}
+
+/// Reads a file to work on it, along with the `.editorconfig` files that apply
+/// to it if they are to be followed.
+pub fn open(path: &Path, encoding: Option<Encoding>, follows: bool) -> io::Result<Loaded> {
+    let wishes = if follows {
+        Wishes::of(path)
+    } else {
+        Wishes::default()
+    };
+    // Unicode can be told from the file itself, with more certainty.
+    let wished = wishes.encoding.filter(|encoding| !encoding.is_unicode());
+    let loaded = load(path, encoding.or(wished))?;
+    Ok(Loaded { wishes, ..loaded })
 }
 
 /// Reads a file, working out its encoding unless one is given.
@@ -83,6 +100,7 @@ pub fn load(path: &Path, encoding: Option<Encoding>) -> io::Result<Loaded> {
         stamp,
         is_binary: encoding::looks_binary(&bytes),
         is_read_only: metadata.permissions().readonly(),
+        wishes: Wishes::default(),
     })
 }
 

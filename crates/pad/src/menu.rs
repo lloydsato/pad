@@ -22,7 +22,10 @@ pub type Act = Rc<dyn Fn(&mut Window, &mut App)>;
 pub enum Line {
     Separator,
     Item(Item),
-    Submenu { title: SharedString, lines: Vec<Line> },
+    Submenu {
+        title: SharedString,
+        lines: Vec<Line>,
+    },
 }
 
 #[derive(Clone)]
@@ -219,7 +222,11 @@ impl Menu {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.submenu.as_ref().is_some_and(|(open, ..)| *open == index) {
+        if self
+            .submenu
+            .as_ref()
+            .is_some_and(|(open, ..)| *open == index)
+        {
             return;
         }
         let Line::Submenu { lines, .. } = &self.lines[index] else {
@@ -329,7 +336,10 @@ impl Menu {
             .shadow(ui::floating(&skin))
             .children(lines.into_iter().enumerate().map(|(index, line)| {
                 let is_chosen = self.chosen == Some(index)
-                    || self.submenu.as_ref().is_some_and(|(open, ..)| *open == index);
+                    || self
+                        .submenu
+                        .as_ref()
+                        .is_some_and(|(open, ..)| *open == index);
                 let row = |title: SharedString, is_disabled: bool| {
                     div()
                         .id(index)
@@ -355,38 +365,38 @@ impl Menu {
                         .h(px(1.0))
                         .bg(skin.line)
                         .into_any_element(),
-                    Line::Item(item) => row(item.title.clone(), item.is_disabled)
-                        .when(has_checks, |this| {
-                            this.child(
+                    Line::Item(item) => {
+                        row(item.title.clone(), item.is_disabled)
+                            .when(has_checks, |this| {
+                                this.child(div().w(px(14.0)).when(item.is_checked, |this| {
+                                    this.child(Icon::Check.sized(14.0))
+                                }))
+                            })
+                            .child(div().flex_1().truncate().child(item.title.clone()))
+                            .children(item.keys.as_ref().map(|keys| {
                                 div()
-                                    .w(px(14.0))
-                                    .when(item.is_checked, |this| this.child(Icon::Check.sized(14.0))),
-                            )
-                        })
-                        .child(div().flex_1().truncate().child(item.title.clone()))
-                        .children(item.keys.as_ref().map(|keys| {
-                            div()
-                                .pl(px(20.0))
-                                .text_color(if is_chosen {
-                                    skin.on_accent
-                                } else {
-                                    skin.ink_faint
-                                })
-                                .child(ui::readable_keys(keys).join(" "))
-                        }))
-                        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                            if *hovered {
-                                this.chosen = Some(index);
-                                this.submenu = None;
-                            } else if this.chosen == Some(index) {
-                                this.chosen = None;
-                            }
-                            cx.notify();
-                        }))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.choose(index, window, cx);
-                        }))
-                        .into_any_element(),
+                                    .pl(px(20.0))
+                                    .text_color(if is_chosen {
+                                        skin.on_accent
+                                    } else {
+                                        skin.ink_faint
+                                    })
+                                    .child(ui::readable_keys(keys).join(" "))
+                            }))
+                            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                                if *hovered {
+                                    this.chosen = Some(index);
+                                    this.submenu = None;
+                                } else if this.chosen == Some(index) {
+                                    this.chosen = None;
+                                }
+                                cx.notify();
+                            }))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.choose(index, window, cx);
+                            }))
+                            .into_any_element()
+                    }
                     Line::Submenu { title, lines } => row(title.clone(), lines.is_empty())
                         .relative()
                         .when(has_checks, |this| this.child(div().w(px(14.0))))
@@ -395,7 +405,8 @@ impl Menu {
                         .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                             if *hovered {
                                 this.chosen = Some(index);
-                                this.submenu = this.submenu.take().filter(|(open, ..)| *open == index);
+                                this.submenu =
+                                    this.submenu.take().filter(|(open, ..)| *open == index);
                                 if this.is_choosable(index) {
                                     this.open_submenu(index, false, window, cx);
                                 }
@@ -434,19 +445,17 @@ impl Render for Menu {
                 .position(position)
                 .anchor(anchor)
                 .snap_to_window_with_margin(px(8.0))
-                .child(
-                    div()
-                        .child(self.panel(cx))
-                        .on_mouse_down_out(cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
-                            // A press on an open submenu is not outside.
-                            let over_submenu = this.submenu.as_ref().is_some_and(|(_, menu, _)| {
-                                menu.read(cx).focus.contains_focused(window, cx)
-                            });
-                            if !over_submenu || event.button != MouseButton::Left {
-                                this.close(window, cx);
-                            }
-                        })),
-                ),
+                .child(div().child(self.panel(cx)).on_mouse_down_out(cx.listener(
+                    |this, event: &gpui::MouseDownEvent, window, cx| {
+                        // A press on an open submenu is not outside.
+                        let over_submenu = this.submenu.as_ref().is_some_and(|(_, menu, _)| {
+                            menu.read(cx).focus.contains_focused(window, cx)
+                        });
+                        if !over_submenu || event.button != MouseButton::Left {
+                            this.close(window, cx);
+                        }
+                    },
+                ))),
         )
         .with_priority(3)
         .into_any_element()

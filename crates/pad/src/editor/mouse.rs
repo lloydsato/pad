@@ -8,7 +8,7 @@ use gpui::{
 };
 use pad_core::{Edit, Selection, Selections, command::Command};
 
-use super::{EditorView, ViewEvent, element::Frame};
+use super::{EditorView, Kind, ViewEvent, element::Frame};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -237,7 +237,7 @@ impl EditorView {
             && row.row.is_last
             && Self::fold_sign(frame, row).contains(&position);
         let on_chevron = from_edge >= px(0.0) && from_edge < px(17.0);
-        if on_sign || on_chevron {
+        if (on_sign || on_chevron) && self.kind == Kind::Page {
             let buffer = self.buffer.clone();
             let toggled = buffer.update(cx, |buffer, _| {
                 self.editor.toggle_fold_at(&mut buffer.document, line)
@@ -601,15 +601,15 @@ impl EditorView {
             let row = frame.rows.iter().find(|other| other.row.index == row);
             row.map_or(usize::MAX, |row| row.row.line)
         });
-        // Scrollbars react to the mouse as well, which needs a repaint.
-        let over_bar = is_over
-            && (Self::vertical_thumb(frame)
-                .is_some_and(|thumb| thumb.dilate(px(12.0)).contains(&position))
-                || self
-                    .horizontal_thumb(frame)
-                    .is_some_and(|thumb| thumb.dilate(px(12.0)).contains(&position)));
-        if self.hovered_line != hovered || over_bar {
+        // Scrollbars show when the mouse comes close to where they are.
+        let near_bars = is_over
+            && ((Self::vertical_thumb(frame).is_some()
+                && position.x > frame.bounds.right() - px(22.0))
+                || (self.horizontal_thumb(frame).is_some()
+                    && position.y > frame.bounds.bottom() - px(22.0)));
+        if self.hovered_line != hovered || self.near_bars != near_bars || near_bars {
             self.hovered_line = hovered;
+            self.near_bars = near_bars;
             cx.notify();
         }
     }
