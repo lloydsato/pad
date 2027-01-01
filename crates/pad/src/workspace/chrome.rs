@@ -1,10 +1,10 @@
 //! Drawing a window.
 
 use gpui::{
-    Anchor, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, Entity, ExternalPaths,
-    FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role,
-    ScrollHandle, SharedString, Stateful, Window, WindowControlArea, canvas, div, fill, point,
-    prelude::*, px, relative,
+    Anchor, AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, Entity,
+    ExternalPaths, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels,
+    Render, Role, SharedString, Stateful, Window, WindowControlArea, canvas, div, linear_gradient,
+    point, prelude::*, px, relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -13,13 +13,14 @@ use crate::{
     assets::Icon,
     buffer::{Buffer, Conflict},
     commands::{self, AppCommand, Do},
-    editor::EditorView,
+    compare,
+    editor::{EditorView, MAP_FROM},
     frame, macros,
     menu::Line,
     problems, question,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Rounding},
+    ui::{self, Named, Rounding, Watched},
 };
 
 const TITLE_BAR: f32 = 44.0;
@@ -30,11 +31,26 @@ const RADIUS: f32 = 10.0;
 /// The least width of the sidebar and of the page.
 const SIDEBAR: f32 = 180.0;
 const PAGE: f32 = 340.0;
+/// The least width and height of each side of a split page.
+const SIDE: (f32, f32) = (200.0, 96.0);
+/// The icons in the title bar, and the one after the tabs.
+const ICON: f32 = 28.0;
+const PLUS: f32 = 26.0;
+/// What is always left of the title bar to move the window by.
+const SPACE: f32 = 24.0;
+const WINDOW_BUTTONS: f32 = 8.0 + 3.0 * ICON + 2.0 * 2.0;
 /// How far a tab curves out at its foot.
 const FOOT: f32 = 9.0;
 /// Where the strip of tabs fades out if there are more.
 const FADE: f32 = 16.0;
 const IS_MAC: bool = cfg!(target_os = "macos");
+
+/// How much of a length the first of two sides gets. Neither gets less than
+/// `least`, unless there is not enough for both.
+fn first_share(share: f32, length: f32, least: f32) -> f32 {
+    let least = least.min(length / 2.0).max(0.0);
+    (length * share).clamp(least, (length - least).max(least))
+}
 
 /// A tab while it is being dragged.
 #[derive(Clone)]
@@ -78,16 +94,26 @@ impl Workspace {
     /// How wide the sidebar can be now, if it is open at all. In a narrow window
     /// it gives way to the page, until there is nothing left of it.
     pub(super) fn room_for_sidebar(&self, window: &Window) -> Option<f32> {
-        let room = f32::from(frame::size(window).width) - PAGE - GAP;
+        let room = f32::from(frame::size(window).width) - self.least_page() - GAP;
         let is_enough = self.sidebar_open && room >= SIDEBAR;
         is_enough.then(|| self.sidebar_width.min(room))
+    }
+
+    fn least_page(&self) -> f32 {
+        let is_split = self.panes.len() > 1 && !self.split_down;
+        let compares = |tab: &super::Tab| matches!(tab.content, Content::Compare(_));
+        match self.active_tab().is_some_and(compares) {
+            _ if is_split => PAGE.max(2.0 * SIDE.0),
+            true => PAGE.max(2.0 * SIDE.0 + compare::LANE),
+            false => PAGE,
+        }
     }
 
     /// Makes a window wider if it is too narrow for the sidebar.
     pub(super) fn make_room_for_sidebar(&self, window: &mut Window) {
         if self.sidebar_open && self.room_for_sidebar(window).is_none() {
             let (outer, inner) = (window.viewport_size(), frame::size(window));
-            let width = px(SIDEBAR + PAGE + GAP) + outer.width - inner.width;
+            let width = px(SIDEBAR + self.least_page() + GAP) + outer.width - inner.width;
             window.resize(gpui::size(width, outer.height));
         }
     }
@@ -101,98 +127,119 @@ impl Workspace {
             && self.tab_scroll.offset().x >= px(-0.5)
     }
 
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let skin = cx.skin();
-        let is_fullscreen = window.is_fullscreen();
-        let has_lights = IS_MAC && !is_fullscreen;
+        let has_lights = IS_MAC && !window.is_fullscreen();
+        let start = if has_lights { 78.0 } else { 14.0 };
+        let menu = if IS_MAC { 0.0 } else { ICON + 4.0 };
+        let left = self.sidebar_shown.unwrap_or(start + menu + ICON + 4.0);
         let side = div()
             .flex()
             .flex_none()
             .items_center()
+            .w(px(left))
             .h(px(TAB))
-            .pl(px(if has_lights { 78.0 } else { 14.0 }))
-            .when_some(self.sidebar_shown, |this, width| {
-                this.w(px(width)).justify_between().pr(px(10.0))
+            .pl(px(start))
+            .map(|this| match self.sidebar_shown {
+                Some(_) => this.justify_between().pr(px(10.0)),
+                None => this.gap(px(4.0)),
             })
-            .when(self.sidebar_shown.is_none(), |this| {
-                this.gap(px(4.0)).pr(px(4.0))
+            .when(self.sidebar_shown.is_some() && IS_MAC, |this| {
+                this.justify_end()
             })
-            .child(if IS_MAC {
-                div().into_any_element()
-            } else {
-                let menu = ui::icon_button("main-menu", Icon::Menu, "Menu", 28.0, false, cx);
-                frame::pressable(menu)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        let lines = commands::menus(cx)
-                            .into_iter()
-                            .map(|(title, lines)| Line::Submenu {
-                                title: title.into(),
-                                lines: lines.into_iter().map(Line::from_menu).collect(),
-                            })
-                            .chain([
-                                Line::Separator,
-                                Line::command("settings", cx),
-                                Line::command("shortcuts", cx),
-                                Line::command("about", cx),
-                                Line::Separator,
-                                Line::command("quit", cx),
-                            ])
-                            .collect();
-                        let position = frame::inset(window) + point(px(12.0), px(TITLE_BAR));
-                        this.open_menu(lines, position, Anchor::TopLeft, window, cx);
-                    }))
-                    .into_any_element()
-            })
+            .children((!IS_MAC).then(|| {
+                let menu = ui::icon_button("main-menu", Icon::Menu, "Menu", ICON, false, cx);
+                frame::pressable(menu).on_click(cx.listener(|this, _, window, cx| {
+                    let lines = commands::menus(cx)
+                        .into_iter()
+                        .map(|(title, lines)| Line::Submenu {
+                            title: title.into(),
+                            lines: lines.into_iter().map(Line::from_menu).collect(),
+                        })
+                        .chain([
+                            Line::Separator,
+                            Line::command("settings", cx),
+                            Line::command("shortcuts", cx),
+                            Line::command("about", cx),
+                            Line::Separator,
+                            Line::command("quit", cx),
+                        ])
+                        .collect();
+                    let position = frame::inset(window) + point(px(12.0), px(TITLE_BAR));
+                    this.open_menu(lines, position, Anchor::TopLeft, window, cx);
+                }))
+            }))
             .child(frame::pressable(ui::command_button(
                 "toggle-sidebar",
                 Icon::PanelLeft,
-                28.0,
+                ICON,
                 false,
                 cx,
             )));
 
+        // What is at the right gives way to the tabs if it is of little use.
         let is_split = self.panes.len() > 1;
         let split = if is_split {
             "close-split"
         } else {
             "split-right"
         };
-        let has_map = cx.settings().document_map;
+        let has_buttons = frame::has_own_buttons(window);
+        let right = |icons: usize| {
+            let buttons = if has_buttons { WINDOW_BUTTONS } else { 0.0 };
+            6.0 + icons as f32 * (ICON + 2.0) + buttons + 10.0
+        };
+        let width = f32::from(frame::size(window).width);
+        let room = |icons: usize| width - left - right(icons) - PLUS - SPACE;
+        let has_map = self.room_for_map(window);
+        let has_split = is_split || room(1 + usize::from(has_map)) >= 200.0;
+        let icons = usize::from(has_map) + usize::from(has_split);
+        let room = room(icons);
+        self.keep_tab_in_view(room, cx);
+        let split = has_split
+            .then(|| frame::pressable(ui::command_button(split, Icon::Split, ICON, is_split, cx)));
+        let map = has_map.then(|| {
+            let is_on = cx.settings().document_map;
+            let map = ui::command_button("toggle-map", Icon::Map, ICON, is_on, cx);
+            frame::pressable(map)
+        });
         let bar = div().flex().flex_none().items_end().h(px(TITLE_BAR));
         self.grip
             .bar(bar)
             .child(side)
-            .child(self.tab_strip(&skin, cx))
+            .child(self.tab_strip(room, &skin, cx))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
+                    .justify_end()
                     .gap(px(2.0))
+                    .w(px(right(icons)))
                     .h(px(TAB))
-                    .pl(px(6.0))
                     .pr(px(10.0))
-                    .child(frame::pressable(ui::command_button(
-                        split,
-                        Icon::Split,
-                        28.0,
-                        is_split,
-                        cx,
-                    )))
-                    .child(frame::pressable(ui::command_button(
-                        "toggle-map",
-                        Icon::Map,
-                        28.0,
-                        has_map,
-                        cx,
-                    )))
-                    .when(frame::has_own_buttons(window), |this| {
-                        this.child(window_buttons(window, cx))
-                    }),
+                    .children(split)
+                    .children(map)
+                    .when(has_buttons, |this| this.child(window_buttons(window, cx))),
             )
     }
 
-    fn tab_strip(&self, skin: &Skin, cx: &mut Context<Self>) -> Div {
+    /// Whether a text is wide enough for a map beside it.
+    fn room_for_map(&self, window: &Window) -> bool {
+        let left = self.sidebar_shown.unwrap_or(GAP);
+        let page = f32::from(frame::size(window).width) - left - GAP;
+        let widest = match self.panes.len() > 1 && !self.split_down {
+            true => {
+                let first = first_share(self.split, page, SIDE.0);
+                first.max(page - first)
+            }
+            false => page,
+        };
+        widest > MAP_FROM
+    }
+
+    /// `room` is for the tabs alone.
+    fn tab_strip(&self, room: f32, skin: &Skin, cx: &mut Context<Self>) -> Div {
         let active = self.active_tab().map(|tab| tab.id);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let is_active = Some(tab.id) == active;
@@ -212,15 +259,13 @@ impl Workspace {
                 true => wrapper.pr(px(FOOT)),
                 false => wrapper.pr(px(FADE)).mr(px(-FADE)),
             };
-            wrapper.child(self.tab_button(tab, is_active, is_flush, skin, cx))
+            // All of the active one is in view, with the button that closes it.
+            let most = (room - 2.0 * FADE).clamp(64.0, 240.0);
+            let tab = self.tab_button(tab, is_active, is_flush, skin, cx);
+            wrapper.child(tab.max_w(px(most)))
         });
         let tabs: Vec<_> = tabs.collect();
-        // Painted once everything has its place, so that it is never outdated.
-        let (scroll, desk) = (self.tab_scroll.clone(), skin.desk);
-        let fades = canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| paint_fades(bounds, &scroll, desk, window),
-        );
+        let ends = ui::once_placed(cx, |this, strip, cx| this.strip_ends(strip, cx));
         let strip = |tabs: Stateful<Div>| {
             div()
                 .relative()
@@ -228,7 +273,7 @@ impl Workspace {
                 .flex_initial()
                 .min_w_0()
                 .child(tabs)
-                .child(fades.absolute().inset_0().size_full())
+                .child(ends.absolute().inset_0().size_full())
         };
         div()
             .flex()
@@ -240,7 +285,7 @@ impl Workspace {
                 div()
                     .id("tabs")
                     .role(Role::TabList)
-                    .named("Open documents")
+                    .aria_label("Open documents")
                     .flex()
                     .flex_initial()
                     .min_w_0()
@@ -260,7 +305,7 @@ impl Workspace {
                     .child(frame::pressable(ui::command_button(
                         "new-note",
                         Icon::Plus,
-                        26.0,
+                        PLUS,
                         false,
                         cx,
                     ))),
@@ -271,11 +316,113 @@ impl Workspace {
                     .id("tab-space")
                     .flex_1()
                     .h_full()
-                    .min_w(px(24.0))
+                    .min_w(px(SPACE))
                     .on_drop(cx.listener(|this, dragged: &DraggedTab, _, cx| {
                         this.move_tab(dragged.id, None, cx);
                     })),
             )
+    }
+
+    /// What lies over the strip of tabs at the ends where there are more: it
+    /// fades out there, with a button that leads to them.
+    fn strip_ends(&self, strip: Bounds<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let skin = cx.skin();
+        let scroll = &self.tab_scroll;
+        let last = self.tabs.len().saturating_sub(1);
+        let places = (0..self.tabs.len()).filter_map(|index| {
+            let place = scroll.bounds_for_item(index)?;
+            // Without what reaches over its neighbours.
+            let reach = |is_outer: bool| px(if is_outer { FOOT } else { FADE });
+            let left = place.left() + scroll.offset().x + reach(index == 0);
+            let right = place.right() + scroll.offset().x - reach(index == last);
+            Some((left, right))
+        });
+        let places: Vec<(Pixels, Pixels)> = places.collect();
+        let active = self.active_tab().map(|tab| tab.id);
+        let active = self.tabs.iter().position(|tab| Some(tab.id) == active);
+        let end = |is_left: bool| {
+            // How far from this end each tab begins and ends.
+            let tabs = places.iter().map(|(left, right)| match is_left {
+                true => (*left - strip.left(), *right - strip.left()),
+                false => (strip.right() - *right, strip.right() - *left),
+            });
+            let tabs: Vec<(Pixels, Pixels)> = tabs.collect();
+            let is_cut = |(near, _): &(Pixels, Pixels)| *near < px(-1.0);
+            let next = match is_left {
+                true => tabs.iter().rposition(is_cut),
+                false => tabs.iter().position(is_cut),
+            }?;
+            // What is too little of a tab to read any of it is left out. A tab
+            // begins with its name, but ends with the button that closes it.
+            let least = px(if is_left { 72.0 } else { 44.0 });
+            let rest = tabs[next].1;
+            let cover = match rest < least {
+                // The active one has a foot as well.
+                true if Some(next) == active => rest + px(FOOT),
+                true => rest,
+                false => px(0.0),
+            };
+            let cover = cover.max(px(FADE));
+            let at_end = |part: Div| match is_left {
+                true => part.absolute().left_0(),
+                false => part.absolute().right_0(),
+            };
+            // Nothing is left of the active tab where it ends, but if it is only
+            // beside that, its foot stays as it is.
+            let is_over_active = active
+                .and_then(|active| tabs.get(active))
+                .is_some_and(|(near, far)| *near < cover && *far > px(0.0));
+            let below = if is_over_active { 0.0 } else { 5.0 };
+            let part = || at_end(div()).top_0().bottom(px(below));
+            let is_cut = |(near, far): &(Pixels, Pixels)| (*near..*far).contains(&cover);
+            let fade = tabs.iter().any(is_cut).then(|| {
+                let stop = gpui::linear_color_stop;
+                let angle = if is_left { 90.0 } else { 270.0 };
+                let (from, to) = (stop(skin.desk, 0.0), stop(skin.desk.opacity(0.0), 1.0));
+                let fade = part().w(px(FADE)).bg(linear_gradient(angle, from, to));
+                match is_left {
+                    true => fade.ml(cover),
+                    false => fade.mr(cover),
+                }
+            });
+            let (icon, label) = match is_left {
+                true => (Icon::ChevronLeft, "Earlier Tabs"),
+                false => (Icon::ChevronRight, "Later Tabs"),
+            };
+            let (hover, ink) = (skin.hover, skin.ink);
+            let sign = at_end(div())
+                .top(px(TITLE_BAR - TAB + 5.0))
+                .w(px(FADE))
+                .h(px(TAB - 10.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(5.0))
+                .text_color(skin.ink_soft)
+                .group_hover(label, move |style| style.bg(hover).text_color(ink))
+                .child(icon.sized(14.0));
+            let button = part()
+                .w(cover)
+                .bg(skin.desk)
+                .id(label)
+                .group(label)
+                .role(Role::Button)
+                .named(label)
+                .child(sign)
+                .tooltip(ui::tooltip(label, None))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.tab_scroll.scroll_to_item(next);
+                    cx.notify();
+                }));
+            let end = div().absolute().inset_0();
+            Some(end.children(fade).child(frame::pressable(button)))
+        };
+        div()
+            .relative()
+            .size_full()
+            .children(end(true))
+            .children(end(false))
+            .into_any_element()
     }
 
     fn tab_button(
@@ -376,7 +523,6 @@ impl Workspace {
             .items_center()
             .gap(px(9.0))
             .h(px(TAB))
-            .max_w(px(240.0))
             .pl(px(14.0))
             .pr(px(14.0))
             .text_size(px(13.0))
@@ -524,7 +670,7 @@ impl Workspace {
         let skin = cx.skin();
         let is_split = self.panes.len() > 1;
         let (left, right) = if is_split && !self.split_down {
-            let left = width * self.split;
+            let left = first_share(self.split, width, SIDE.0);
             (left, width - left)
         } else {
             (width, width)
@@ -534,22 +680,49 @@ impl Workspace {
             return first.size_full();
         }
         let second = self.pane(1, right, window, cx);
-        let share = relative(self.split);
         let (first, second) = if self.split_down {
+            let height = match self.sides_bounds {
+                Some(bounds) => {
+                    let height = f32::from(bounds.size.height);
+                    px(first_share(self.split, height, SIDE.1)).into()
+                }
+                None => relative(self.split),
+            };
             (
-                first.w_full().h(share).flex_none(),
+                first.w_full().h(height).flex_none(),
                 second.w_full().flex_1().min_h_0(),
             )
         } else {
             (
-                first.h_full().w(share).flex_none(),
+                first.h_full().w(px(left)).flex_none(),
                 second.h_full().flex_1().min_w_0(),
             )
         };
+        let this = cx.weak_entity();
+        let measure = move |bounds, _: &mut Window, cx: &mut App| {
+            let note = |this: &mut Self, _: &mut Context<Self>| {
+                this.sides_bounds.replace(bounds) != Some(bounds)
+            };
+            if this.update(cx, note).unwrap_or(false) {
+                // While a window is drawn, a notice alone would be seen only
+                // when something else changes.
+                let this = this.clone();
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                });
+            }
+        };
         div()
+            .relative()
             .flex()
             .size_full()
             .when(self.split_down, |this| this.flex_col())
+            .child(
+                canvas(measure, |_, (), _, _| {})
+                    .absolute()
+                    .inset_0()
+                    .size_full(),
+            )
             .child(first)
             .child(self.divider(Edge::Split, !self.split_down, &skin, cx))
             .child(second)
@@ -632,13 +805,14 @@ impl Workspace {
                 self.sidebar_width = width.clamp(SIDEBAR, 520.0);
             }
             Edge::Split => {
-                if let Some(page) = self.page_bounds {
-                    let share = if self.split_down {
-                        (position.y - page.top()) / page.size.height
-                    } else {
-                        (position.x - page.left()) / page.size.width
+                if let Some(sides) = self.sides_bounds {
+                    let (at, length, least) = match self.split_down {
+                        true => (position.y - sides.top(), sides.size.height, SIDE.1),
+                        false => (position.x - sides.left(), sides.size.width, SIDE.0),
                     };
-                    self.split = share.clamp(0.15, 0.85);
+                    let length = f32::from(length).max(1.0);
+                    let first = first_share(f32::from(at) / length, length, least);
+                    self.split = first / length;
                 }
             }
             Edge::Results => {
@@ -660,7 +834,10 @@ impl Workspace {
             return base;
         };
         match &tab.content {
-            Content::Compare(view) => base.child(view.clone()),
+            Content::Compare(view) => {
+                view.update(cx, |view, _| view.width = width);
+                base.child(view.clone())
+            }
             Content::Page(buffer) => {
                 let Some(view) = self.view_in(index, cx) else {
                     return base;
@@ -695,7 +872,7 @@ impl Workspace {
         const SPACE: f32 = 5.0;
         const SIGN: f32 = 11.0;
         const MARGIN: f32 = 18.0;
-        let (mut folders, name, symbols) = {
+        let (mut folders, name, mut symbols) = {
             let buffer = buffer.read(cx);
             let mut parts: Vec<String> = match &buffer.path {
                 Some(path) => self
@@ -717,13 +894,17 @@ impl Workspace {
             let line = text.line_of(view.read(cx).selections().primary().head.min(text.len()));
             (parts, name, enclosing_symbols(&buffer.symbols, line))
         };
-        // Folders give way first, from the left. What is left after that gets
-        // shorter, the name of the file last of all.
+        // Folders give way first, from the left, and then symbols. What is left
+        // after that gets shorter, the name of the file last of all.
         let space = |text: &str| ui::text_width(text, 12.0, window) + SIGN + 2.0 * SPACE;
-        let fixed: f32 = symbols.iter().map(|name| space(name)).sum();
+        let widths: Vec<f32> = symbols.iter().map(|name| space(name)).collect();
+        let sign = space("…");
+        let room = width - 2.0 * MARGIN - space(&name);
+        let gone = symbols_to_drop(&widths, room - sign);
+        symbols.drain(..gone);
+        let room = room - widths[gone..].iter().sum::<f32>();
         let widths: Vec<f32> = folders.iter().map(|name| space(name)).collect();
-        let room = width - 2.0 * MARGIN - fixed - space(&name);
-        let dropped = folders_to_drop(&widths, space("…"), room);
+        let dropped = folders_to_drop(&widths, sign, room);
         if dropped > 0 {
             folders.splice(..dropped, ["…".to_owned()]);
         }
@@ -750,6 +931,7 @@ impl Workspace {
                 .min_w_0()
                 .truncate()
                 .when(symbols.is_empty(), |this| this.text_color(skin.ink))
+                .readable(&name)
                 .child(name),
         );
         for (index, name) in symbols.iter().enumerate() {
@@ -760,6 +942,7 @@ impl Workspace {
                     .min_w_0()
                     .flex_shrink(1000.0)
                     .truncate()
+                    .readable(name)
                     .when(is_last, |this| this.text_color(skin.ink))
                     .hover(|style| style.text_color(skin.accent))
                     .on_click(|_, window, cx| {
@@ -783,86 +966,64 @@ impl Workspace {
     }
 
     /// Something about the document that needs a decision.
-    fn notice(&self, buffer: &Entity<Buffer>, skin: &Skin, cx: &mut Context<Self>) -> Option<Div> {
+    fn notice(&self, buffer: &Entity<Buffer>, skin: &Skin, cx: &App) -> Option<Stateful<Div>> {
         let state = buffer.read(cx);
-        let bar = |icon: Icon, text: &str| ui::notice(icon, text, skin).border_b_1();
-        let small = |id: &'static str, title: &'static str| {
-            ui::button(id, title, false, cx)
-                .h(px(28.0))
-                .rounded(px(7.0))
+        let command = |id: &'static str, title: &'static str, command: AppCommand| {
+            ui::button(id, title, false, cx).on_click(move |_, window, cx| {
+                window.dispatch_action(Box::new(Do(command.clone())), cx);
+            })
         };
-        let buffer = buffer.clone();
-        match state.conflict {
-            Some(Conflict::Changed) => {
-                let keep = buffer.clone();
-                return Some(
-                    bar(
-                        Icon::Alert,
-                        "Another app changed this file while you were editing it.",
-                    )
-                    .child(
-                        small("notice-compare", "Compare").on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(Do(AppCommand::CompareWithSaved)), cx);
-                        }),
-                    )
-                    .child(
-                        small("notice-reload", "Use Theirs").on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(Do(AppCommand::Reload)), cx);
-                        }),
-                    )
-                    .child(small("notice-keep", "Keep Mine").on_click(move |_, _, cx| {
-                        keep.update(cx, |buffer, cx| {
-                            buffer.conflict = None;
-                            cx.notify();
-                        });
-                    })),
-                );
-            }
-            Some(Conflict::Deleted) => {
-                let keep = buffer.clone();
-                return Some(
-                    bar(
-                        Icon::Alert,
-                        "This file was moved or deleted. Its text is still here.",
-                    )
-                    .child(
-                        small("notice-save", "Save Again").on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(Do(AppCommand::Save)), cx);
-                        }),
-                    )
-                    .child(small("notice-fine", "OK").on_click(move |_, _, cx| {
-                        keep.update(cx, |buffer, cx| {
-                            buffer.conflict = None;
-                            cx.notify();
-                        });
-                    })),
-                );
-            }
-            None => {}
-        }
-        if state.is_binary || state.had_errors {
-            let text = if state.is_binary {
-                "This does not look like a text file. Saving changes may damage it."
-            } else {
-                "Some of this file does not make sense in this text encoding."
-            };
-            return Some(
-                bar(Icon::Info, text)
-                    .child(
-                        small("notice-encoding", "Choose Encoding").on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(Do(AppCommand::ChooseEncoding)), cx);
-                        }),
-                    )
-                    .child(small("notice-dismiss", "OK").on_click(move |_, _, cx| {
-                        buffer.update(cx, |buffer, cx| {
-                            buffer.is_binary = false;
-                            buffer.had_errors = false;
-                            cx.notify();
-                        });
-                    })),
-            );
-        }
-        None
+        let dismiss = |id: &'static str, title: &'static str| {
+            let buffer = buffer.clone();
+            ui::button(id, title, false, cx).on_click(move |_, _, cx| {
+                buffer.update(cx, |buffer, cx| {
+                    match buffer.conflict {
+                        Some(_) => buffer.conflict = None,
+                        None => (buffer.is_binary, buffer.had_errors) = (false, false),
+                    }
+                    cx.notify();
+                });
+            })
+        };
+        let (icon, text, buttons) = match state.conflict {
+            Some(Conflict::Changed) => (
+                Icon::Alert,
+                "Another app changed this file while you were editing it.",
+                vec![
+                    command("notice-compare", "Compare", AppCommand::CompareWithSaved),
+                    command("notice-reload", "Use Theirs", AppCommand::Reload),
+                    dismiss("notice-keep", "Keep Mine"),
+                ],
+            ),
+            Some(Conflict::Deleted) => (
+                Icon::Alert,
+                "This file was moved or deleted. Its text is still here.",
+                vec![
+                    command("notice-save", "Save Again", AppCommand::Save),
+                    dismiss("notice-fine", "OK"),
+                ],
+            ),
+            None if state.is_binary || state.had_errors => (
+                Icon::Info,
+                match state.is_binary {
+                    true => "This does not look like a text file. Saving changes may damage it.",
+                    false => "Some of this file does not make sense in this text encoding.",
+                },
+                vec![
+                    command(
+                        "notice-encoding",
+                        "Choose Encoding",
+                        AppCommand::ChooseEncoding,
+                    ),
+                    dismiss("notice-dismiss", "OK"),
+                ],
+            ),
+            None => return None,
+        };
+        let notice = ui::notice(icon, text, buttons, skin).border_b_1();
+        // In a page that is both narrow and low it leaves room for the text.
+        let notice = notice.id("notice").max_h(relative(0.5)).overflow_y_scroll();
+        Some(notice.role(Role::Alert).named(text))
     }
 
     fn results_panel(&self, height: f32, skin: &Skin, cx: &mut Context<Self>) -> Div {
@@ -883,7 +1044,7 @@ impl Workspace {
     }
 
     /// What is there when nothing is open.
-    fn welcome(&self, skin: &Skin, cx: &mut Context<Self>) -> Div {
+    fn welcome(&self, skin: &Skin, cx: &mut Context<Self>) -> Stateful<Div> {
         let row = |id: &'static str| {
             let entry = commands::find(id).expect("the command exists");
             let what = entry.what.clone();
@@ -919,7 +1080,7 @@ impl Workspace {
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open_paths(vec![path.clone()], window, cx);
                 }))
-                .child(div().flex_none().child(name))
+                .child(div().min_w_0().truncate().readable(&name).child(name))
                 .child(
                     div()
                         .flex_1()
@@ -930,14 +1091,18 @@ impl Workspace {
         });
         let recent: Vec<_> = recent.collect();
         div()
+            .id("welcome")
             .flex()
             .size_full()
-            .items_center()
-            .justify_center()
+            .overflow_y_scroll()
             .text_size(px(13.0))
             .child(
                 div()
-                    .w(px(420.0))
+                    .m_auto()
+                    .w(px(440.0))
+                    .max_w_full()
+                    .p(px(10.0))
+                    .flex_none()
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
@@ -960,34 +1125,88 @@ impl Workspace {
 
     // ----- status bar ------------------------------------------------------------------------
 
-    fn status_bar(&self, skin: &Skin, cx: &mut Context<Self>) -> Div {
-        let item = |id: &'static str, text: String, command: Option<AppCommand>| {
-            let item = div()
-                .id(id)
+    /// What matters most of this is there however narrow the window is, and
+    /// nothing is ever cut off but a message.
+    fn status_bar(&self, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> Div {
+        let mut items: Vec<Status> = Vec::new();
+        let button = |id: &'static str, text: String, command: AppCommand| {
+            ui::as_button(div().id(id), text.clone(), ui::focus_ring(skin))
                 .flex_none()
+                .flex()
+                .items_center()
                 .h(px(20.0))
                 .px(px(6.0))
                 .mx(px(-6.0))
-                .flex()
-                .items_center()
                 .rounded(px(5.0))
-                .child(text.clone());
-            item.when_some(command, |this, command| {
-                ui::as_button(this, text, ui::focus_ring(skin))
-                    .hover(|style| style.bg(skin.hover).text_color(skin.ink))
-                    .on_click(move |_, window, cx| {
-                        window.dispatch_action(Box::new(Do(command.clone())), cx);
-                    })
-            })
+                .hover(|style| style.bg(skin.hover).text_color(skin.ink))
+                .on_click(move |_, window, cx| {
+                    window.dispatch_action(Box::new(Do(command.clone())), cx);
+                })
+                .child(text)
         };
-        let mut left = div().flex().items_center().gap(px(18.0)).min_w_0();
-        let mut right = div().flex().flex_none().items_center().gap(px(18.0));
+        let width = |text: &str| ui::text_width(text, STATUS, window) + 1.0;
+        let plain = |matters: u8, id: &'static str, text: String, command: AppCommand| Status {
+            matters,
+            width: width(&text),
+            least: None,
+            is_right: false,
+            element: button(id, text, command).into_any_element(),
+        };
         if let Some(number) = macros::recording(cx) {
-            let label = "Stop recording the macro";
-            left = left.child(
-                ui::as_button(div().id("recording"), label, ui::focus_ring(skin))
+            let text = match number {
+                0 => "Recording macro".to_owned(),
+                number => format!("Recording macro, {}", count(number, "step", "steps")),
+            };
+            items.push(Status {
+                matters: 100,
+                width: ui::semibold_width(&text, STATUS, window) + 8.0 + 6.0 + 1.0,
+                least: None,
+                is_right: false,
+                element: button("recording", text, AppCommand::RecordMacro)
+                    .aria_label("Stop recording the macro")
+                    .gap(px(6.0))
+                    .flex_row_reverse()
+                    .text_color(skin.on_removed)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(ui::dot(gpui::rgb(0xE5_48_4D).into(), 8.0))
+                    .into_any_element(),
+            });
+        }
+        let view = self.active_view(cx);
+        if let Some(view) = &view {
+            let view = view.read(cx);
+            let buffer = view.buffer.read(cx);
+            let text = buffer.document.text();
+            let mut summary = selection_summary(view.selections(), text).into_iter();
+            if let Some(caret) = summary.next() {
+                let mut item = plain(80, "status-caret", caret, AppCommand::GoToLine);
+                // As much as it can become while typing, so that nothing else
+                // comes and goes all the time.
+                let lines = pad_core::editor::grouped(text.line_count());
+                let most = format!("Line {lines}, column 888");
+                item.width = item.width.max(width(&most));
+                items.push(item);
+            }
+            items.extend(summary.map(|more| Status {
+                matters: 75,
+                width: width(&more),
+                least: None,
+                is_right: false,
+                element: div().flex_none().child(more).into_any_element(),
+            }));
+        }
+        for script in self.scripts.iter().filter(|script| script.is_shown) {
+            let (id, title) = (script.running.id(), &script.running.title);
+            let label = format!("Stop {title}");
+            let text = format!("Running {title}");
+            let row = div().id(("script", id));
+            items.push(Status {
+                matters: 90,
+                width: width(&text) + 8.0 + 6.0,
+                least: Some(20.0),
+                is_right: false,
+                element: ui::as_button(row, label.clone(), ui::focus_ring(skin))
                     .flex()
-                    .flex_none()
                     .items_center()
                     .gap(px(6.0))
                     .h(px(20.0))
@@ -995,163 +1214,169 @@ impl Workspace {
                     .mx(px(-6.0))
                     .rounded(px(5.0))
                     .hover(|style| style.bg(skin.hover))
-                    .text_color(skin.on_removed)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(ui::dot(gpui::rgb(0xE5_48_4D).into(), 8.0))
-                    .child(match number {
-                        0 => "Recording macro".to_owned(),
-                        number => format!("Recording macro, {}", count(number, "step", "steps")),
-                    })
-                    .on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(Do(AppCommand::RecordMacro)), cx);
-                    }),
-            );
+                    .text_color(skin.ink)
+                    .tooltip(ui::tooltip(label, None))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(8.0))
+                            .rounded(px(2.0))
+                            .bg(skin.on_removed),
+                    )
+                    .child(div().truncate().child(text))
+                    .on_click(cx.listener(move |this, _, _, cx| this.stop_script(id, cx)))
+                    .into_any_element(),
+            });
         }
-        let scripts = self.scripts.iter().filter(|script| script.is_shown);
-        let scripts = scripts.map(|script| {
-            let (id, title) = (script.running.id(), &script.running.title);
-            let label = format!("Stop {title}");
-            ui::as_button(
-                div().id(("script", id)),
-                label.clone(),
-                ui::focus_ring(skin),
-            )
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .min_w(px(20.0))
-            .h(px(20.0))
-            .px(px(6.0))
-            .mx(px(-6.0))
-            .rounded(px(5.0))
-            .hover(|style| style.bg(skin.hover))
-            .text_color(skin.ink)
-            .tooltip(ui::tooltip(label, None))
-            .child(
-                div()
-                    .flex_none()
-                    .size(px(8.0))
-                    .rounded(px(2.0))
-                    .bg(skin.on_removed),
-            )
-            .child(div().truncate().child(format!("Running {title}")))
-            .on_click(cx.listener(move |this, _, _, cx| this.stop_script(id, cx)))
-        });
-        if let Some(view) = self.active_view(cx) {
+        if let Some(message) = &self.message {
+            let color = match message.failed {
+                true => skin.on_removed,
+                false => skin.ink,
+            };
+            items.push(Status {
+                matters: 95,
+                width: width(&message.text),
+                least: Some(60.0),
+                is_right: false,
+                element: div()
+                    .id("status-message")
+                    .role(Role::Status)
+                    .named(message.text.clone())
+                    .truncate()
+                    .text_color(color)
+                    .child(message.text.clone())
+                    .into_any_element(),
+            });
+        }
+        if let Some(view) = &view {
             let view = view.read(cx);
             let buffer = view.buffer.read(cx);
             let document = &buffer.document;
-            let text = document.text();
-            for (index, text) in selection_summary(view.selections(), text)
-                .into_iter()
-                .enumerate()
-            {
-                let id = if index == 0 {
-                    "status-caret"
-                } else {
-                    "status-more"
+            let is_quiet = self.message.is_none() && !view.selections().has_ranges();
+            if is_quiet {
+                let all = count(document.text().line_count(), "line", "lines");
+                let lines = match view.editor.display().filtered_lines() {
+                    Some(shown) => format!("{} of {all}", pad_core::editor::grouped(shown)),
+                    None => all,
                 };
-                let command = (index == 0).then_some(AppCommand::GoToLine);
-                left = left.child(item(id, text, command));
-            }
-            left = left.children(scripts);
-            if let Some(message) = &self.message {
-                left = left.child(
-                    div()
-                        .id("status-message")
-                        .role(Role::Status)
-                        .truncate()
-                        .text_color(if message.failed {
-                            skin.on_removed
-                        } else {
-                            skin.ink
-                        })
-                        .child(message.text.clone()),
-                );
-            } else if !view.selections().has_ranges() {
-                let shown = view.editor.display().filtered_lines();
-                let lines = match shown {
-                    Some(shown) => format!(
-                        "{} of {}",
-                        pad_core::editor::grouped(shown),
-                        count(text.line_count(), "line", "lines")
-                    ),
-                    None => count(text.line_count(), "line", "lines"),
-                };
-                left = left.child(item("status-lines", lines, Some(AppCommand::Statistics)));
+                items.push(plain(35, "status-lines", lines, AppCommand::Statistics));
             }
             if self.active_tab().is_some_and(|tab| tab.follows) {
-                left = left.child(item(
-                    "status-follow",
-                    "Following new lines".into(),
-                    Some(AppCommand::FollowFile),
-                ));
+                let text = "Following new lines".to_owned();
+                items.push(plain(65, "status-follow", text, AppCommand::FollowFile));
             }
-            if buffer.is_note() && self.message.is_none() && !view.selections().has_ranges() {
-                left = left.child(
-                    div()
-                        .truncate()
+            if buffer.is_note() && is_quiet {
+                let text = "Kept between launches, no file needed";
+                items.push(Status {
+                    matters: 10,
+                    width: width(text),
+                    least: None,
+                    is_right: false,
+                    element: div()
+                        .flex_none()
                         .text_color(skin.ink_faint)
-                        .child("Kept between launches, no file needed"),
-                );
-            }
-            if document.read_only {
-                right = right.child(item(
-                    "status-read-only",
-                    "Read-only".into(),
-                    Some(AppCommand::ToggleReadOnly),
-                ));
+                        .child(text)
+                        .into_any_element(),
+                });
             }
             let indent = document.indent();
-            let indent = if indent.tabs {
-                format!("Tabs: {}", indent.width)
-            } else {
-                format!("Spaces: {}", indent.width)
+            let indent = match indent.tabs {
+                true => format!("Tabs: {}", indent.width),
+                false => format!("Spaces: {}", indent.width),
             };
-            let endings = document.line_endings();
-            let ending = if endings.is_mixed() {
-                "Mixed line endings".to_owned()
-            } else {
-                document.line_ending().name().to_owned()
+            let ending = match document.line_endings().is_mixed() {
+                true => "Mixed line endings".to_owned(),
+                false => document.line_ending().name().to_owned(),
             };
-            right = right
-                .child(item(
-                    "status-indent",
-                    indent,
-                    Some(AppCommand::ChooseIndent),
-                ))
-                .child(item(
-                    "status-encoding",
-                    document.encoding().name().to_owned(),
-                    Some(AppCommand::ChooseEncoding),
-                ))
-                .child(item(
-                    "status-ending",
-                    ending,
-                    Some(AppCommand::ChooseLineEnding),
-                ))
-                .child(item(
-                    "status-language",
-                    document.language().name.clone(),
-                    Some(AppCommand::ChooseLanguage),
-                ));
-        } else if let Some(message) = &self.message {
-            left = left.child(message.text.clone());
+            let encoding = document.encoding().name().to_owned();
+            let language = document.language().name.clone();
+            let read_only = document.read_only.then(|| {
+                let text = "Read-only".to_owned();
+                plain(60, "status-read-only", text, AppCommand::ToggleReadOnly)
+            });
+            let right = read_only.into_iter().chain([
+                plain(40, "status-indent", indent, AppCommand::ChooseIndent),
+                plain(50, "status-encoding", encoding, AppCommand::ChooseEncoding),
+                plain(45, "status-ending", ending, AppCommand::ChooseLineEnding),
+                plain(70, "status-language", language, AppCommand::ChooseLanguage),
+            ]);
+            items.extend(right.map(|item| Status {
+                is_right: true,
+                ..item
+            }));
+        }
+        let room = f32::from(frame::size(window).width) - 2.0 * 16.0;
+        let widths: Vec<_> = items
+            .iter()
+            .map(|item| (item.matters, item.width, item.least))
+            .collect();
+        let widths = fit(&widths, room - 6.0);
+        let group = || div().flex().flex_none().items_center().gap(px(STATUS_GAP));
+        let (mut left, mut right) = (group(), group());
+        for (item, width) in items.into_iter().zip(widths) {
+            let Some(width) = width else { continue };
+            let element = match item.least {
+                Some(_) => div()
+                    .max_w(px(width))
+                    .child(item.element)
+                    .into_any_element(),
+                None => item.element,
+            };
+            if item.is_right {
+                right = right.child(element);
+            } else {
+                left = left.child(element);
+            }
         }
         div()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
-            .gap(px(24.0))
             .w_full()
             .h(px(28.0))
             .px(px(16.0))
-            .text_size(px(12.0))
+            .text_size(px(STATUS))
             .text_color(skin.ink_soft)
             .child(left)
             .child(right)
     }
+}
+
+/// The size of the letters in the status bar, and what is between two things.
+const STATUS: f32 = 12.0;
+const STATUS_GAP: f32 = 18.0;
+
+/// Something in the status bar.
+struct Status {
+    /// What matters more stays when there is less room.
+    matters: u8,
+    width: f32,
+    /// For what can be cut short.
+    least: Option<f32>,
+    is_right: bool,
+    element: AnyElement,
+}
+
+/// How wide each of these can be next to each other, if there is room for it at
+/// all. The ones that matter most come first, and what follows one that does not
+/// fit is left out as well: otherwise things would come and go in no order.
+fn fit(items: &[(u8, f32, Option<f32>)], room: f32) -> Vec<Option<f32>> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_key(|index| std::cmp::Reverse(items[*index].0));
+    let mut widths = vec![None; items.len()];
+    let mut left = room + STATUS_GAP;
+    for index in order {
+        let (_, width, least) = items[index];
+        let most = left - STATUS_GAP;
+        if width > most && least.is_none_or(|least| least > most) {
+            break;
+        }
+        let width = width.min(most);
+        widths[index] = Some(width);
+        left -= width + STATUS_GAP;
+    }
+    widths
 }
 
 /// Where the caret is, or what is selected.
@@ -1248,6 +1473,17 @@ fn folders_to_drop(widths: &[f32], sign: f32, room: f32) -> usize {
         .unwrap_or(widths.len())
 }
 
+/// How many symbols to leave out at the start so that something can be read of
+/// each of the others.
+fn symbols_to_drop(widths: &[f32], room: f32) -> usize {
+    const LEAST: f32 = 64.0;
+    let fits = |dropped: &usize| {
+        let least = widths[*dropped..].iter().map(|width| width.min(LEAST));
+        least.sum::<f32>() <= room
+    };
+    (0..widths.len()).find(fits).unwrap_or(widths.len())
+}
+
 fn parts_of(path: &std::path::Path) -> impl Iterator<Item = String> + '_ {
     path.components()
         .filter(|part| !matches!(part, std::path::Component::RootDir))
@@ -1274,25 +1510,6 @@ fn enclosing_symbols(symbols: &[pad_core::syntax::Symbol], line: usize) -> Vec<S
 
 /// The shape of the active tab: round at the top, and curving out at the foot
 /// so that it grows out of the page.
-/// Lets the strip of tabs fade out on the sides where there are more.
-fn paint_fades(strip: Bounds<Pixels>, scroll: &ScrollHandle, desk: Hsla, window: &mut Window) {
-    let scrolled = -scroll.offset().x;
-    // The foot of a tab at the edge stays as it is.
-    let size = gpui::size(px(FADE), strip.size.height - px(5.0));
-    let mut fade = |left: Pixels, from: Hsla, to: Hsla| {
-        let stop = gpui::linear_color_stop;
-        let gradient = gpui::linear_gradient(90.0, stop(from, 0.0), stop(to, 1.0));
-        window.paint_quad(fill(Bounds::new(point(left, strip.top()), size), gradient));
-    };
-    let clear = desk.opacity(0.0);
-    if scrolled > px(1.0) {
-        fade(strip.left(), desk, clear);
-    }
-    if scrolled < scroll.max_offset().x - px(1.0) {
-        fade(strip.right() - px(FADE), clear, desk);
-    }
-}
-
 fn paint_tab(bounds: Bounds<Pixels>, left_foot: bool, color: Hsla, window: &mut Window) {
     let (radius, foot) = (px(RADIUS), px(FOOT));
     // Curves that look like quarter circles.
@@ -1337,7 +1554,7 @@ fn paint_tab(bounds: Bounds<Pixels>, left_foot: bool, color: Hsla, window: &mut 
 /// Minimise, maximise and close, where the system does not draw them.
 fn window_buttons(window: &Window, cx: &App) -> Div {
     let button = |id, icon, label: &'static str, area| {
-        frame::pressable(ui::icon_button(id, icon, label, 28.0, false, cx))
+        frame::pressable(ui::icon_button(id, icon, label, ICON, false, cx))
             .window_control_area(area)
     };
     let (icon, label) = match window.is_maximized() {
@@ -1380,10 +1597,14 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
         self.sidebar_shown = self.room_for_sidebar(window);
-        let room = f32::from(frame::size(window).width) - self.sidebar_shown.unwrap_or(0.0);
-        if room != self.tab_room {
-            self.tab_room = room;
-            self.reveal_tab();
+        if let Some(width) = self.sidebar_shown {
+            self.sidebar.update(cx, |sidebar, _| sidebar.width = width);
+        }
+        if window.is_window_active() {
+            let on = self.switched_on(window, cx);
+            if cx.state().switched_on != on {
+                cx.defer(move |cx| commands::show_switches(on, cx));
+            }
         }
         let root = question::guard(div())
             .id("window")
@@ -1432,7 +1653,7 @@ impl Render for Workspace {
                     .child(self.page(window, cx))
                     .child(div().flex_none().w(px(GAP)).h_full()),
             )
-            .child(self.status_bar(&skin, cx))
+            .child(self.status_bar(&skin, window, cx))
             .children(self.palette.as_ref().map(|(palette, _)| palette.clone()))
             .child(self.grip.watch())
             .children(self.menu.as_ref().map(|(menu, _)| menu.clone()));
@@ -1443,6 +1664,40 @@ impl Render for Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_status_bar_has_what_matters_most() {
+        let items = [
+            (50, 100.0, None),
+            (90, 200.0, Some(40.0)),
+            (80, 100.0, None),
+            (10, 5.0, None),
+        ];
+        let fit = |room: f32| fit(&items, room);
+        let (gap, all) = (
+            STATUS_GAP,
+            [Some(100.0), Some(200.0), Some(100.0), Some(5.0)],
+        );
+        assert_eq!(fit(405.0 + 3.0 * gap), all);
+        assert_eq!(fit(404.0 + 3.0 * gap), [all[0], all[1], all[2], None]);
+        // Something small does not take the place of what matters more.
+        assert_eq!(fit(399.0 + 2.0 * gap), [None, all[1], all[2], None]);
+        assert_eq!(fit(200.0), [None, all[1], None, None]);
+        assert_eq!(fit(150.0), [None, Some(150.0), None, None]);
+        assert_eq!(fit(39.0), [None; 4]);
+        assert_eq!(fit(-50.0), [None; 4]);
+    }
+
+    #[test]
+    fn symbols_stay_readable_or_go() {
+        let widths = [90.0, 40.0, 120.0];
+        assert_eq!(symbols_to_drop(&widths, 168.0), 0);
+        assert_eq!(symbols_to_drop(&widths, 167.0), 1);
+        assert_eq!(symbols_to_drop(&widths, 103.0), 2);
+        assert_eq!(symbols_to_drop(&widths, 63.0), 3);
+        assert_eq!(symbols_to_drop(&widths, -10.0), 3);
+        assert_eq!(symbols_to_drop(&[], 100.0), 0);
+    }
 
     #[test]
     fn folders_make_room_for_what_matters_more() {

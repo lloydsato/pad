@@ -31,13 +31,13 @@ use crate::{
     assets::Icon,
     buffer::Buffer,
     commands,
-    editor::{EditorView, Run, ViewEvent},
+    editor::{EditorView, Run, ViewEvent, put_on_clipboard},
     frame, macros,
     menu::Closed,
     scripts,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
-    ui::{self, Named},
+    ui::{self, Named, Watched},
     workspace::{Workspace, file_icon, readable_path},
 };
 
@@ -59,6 +59,8 @@ pub enum Mode {
     Statistics,
     Characters,
     Snippets,
+    /// What was copied before.
+    Clips,
     PlayMacro,
     SaveMacro,
     Rename(PathBuf),
@@ -82,6 +84,7 @@ impl Mode {
             Self::Statistics => "Statistics",
             Self::Characters => "Characters",
             Self::Snippets => "Which snippet?",
+            Self::Clips => "Paste which copy?",
             Self::PlayMacro => "How many times?",
             Self::SaveMacro => "Name of the macro",
             Self::Rename(_) => "New name",
@@ -414,6 +417,7 @@ impl Palette {
             Mode::Statistics => matching(self.statistic_items(), &query),
             Mode::Characters => matching(self.character_items(cx), &query),
             Mode::Snippets => matching(self.snippet_items(cx), &query),
+            Mode::Clips => matching(clip_items(cx), &query),
             Mode::PlayMacro
             | Mode::SaveMacro
             | Mode::Rename(_)
@@ -609,11 +613,12 @@ impl Palette {
         for (_, encodings) in pad_core::encoding::groups() {
             for encoding in encodings {
                 let buffer = buffer.clone();
+                let (title, name) = (encoding.label(), encoding.name());
                 items.push(
-                    Item::new(encoding.label(), move |workspace, window, cx| {
+                    Item::new(title, move |workspace, window, cx| {
                         workspace.choose_encoding(buffer.clone(), encoding, window, cx);
                     })
-                    .detail(encoding.name())
+                    .detail(if name == title { "" } else { name })
                     .current(encoding == current),
                 );
             }
@@ -855,7 +860,7 @@ impl Palette {
             .collect()
     }
 
-    // ----- choosing ----------------------------------------------------------------------------
+    // ----- choosing ---------------------------------------------------------------------------
 
     fn step(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
         let count = self.items.len() as isize;
@@ -1073,19 +1078,29 @@ impl Palette {
                     })
                     .child(
                         div()
-                            .flex_1()
                             .min_w_0()
                             .truncate()
+                            .readable(&item.title)
                             .child(StyledText::new(item.title.clone()).with_highlights(highlights)),
                     )
                     .child(
+                        // Gives way long before the title does.
                         div()
-                            .flex_none()
-                            .max_w(px(300.0))
-                            .truncate()
-                            .text_size(px(12.0))
-                            .text_color(soft)
-                            .child(item.detail.clone()),
+                            .flex()
+                            .flex_1()
+                            .flex_basis(gpui::auto())
+                            .flex_shrink(1000.0)
+                            .justify_end()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w(px(300.0))
+                                    .truncate()
+                                    .text_size(px(12.0))
+                                    .text_color(soft)
+                                    .child(item.detail.clone()),
+                            ),
                     )
                     .children(item.keys.as_ref().map(|keys| {
                         div().flex().flex_none().gap(px(3.0)).children(
@@ -1197,6 +1212,41 @@ fn find_items(query: &str) -> Vec<Item> {
         )
         .icon(Icon::Search),
     ]
+}
+
+/// What was copied before, newest first. Choosing puts it on the clipboard
+/// again and pastes it.
+fn clip_items(cx: &App) -> Vec<Item> {
+    let clips = &cx.state().clips;
+    if clips.is_empty() {
+        return vec![nothing("Nothing has been copied in Pad yet")];
+    }
+    clips
+        .iter()
+        .map(|clip| {
+            let first = clip
+                .text
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty());
+            let title: String = match first {
+                Some(line) => line.chars().take(200).collect(),
+                None => "Only blanks".to_owned(),
+            };
+            let detail = match clip.text.lines().count() {
+                0 | 1 => count(clip.text.chars().count(), "character", "characters"),
+                lines => count(lines, "line", "lines"),
+            };
+            let clip = clip.clone();
+            Item::new(title, move |workspace, window, cx| {
+                put_on_clipboard(clip.clone(), cx);
+                if let Some(view) = workspace.active_view(cx) {
+                    view.update(cx, |view, cx| view.run(&Command::Paste, window, cx));
+                }
+            })
+            .detail(detail)
+        })
+        .collect()
 }
 
 fn theme_items(cx: &App) -> Vec<Item> {
@@ -1393,10 +1443,11 @@ impl Render for Palette {
                 div().child(line()).child(footer().child(text))
             }));
         deferred(
-            div()
+            frame::cornered(div(), window)
                 .absolute()
                 .inset_0()
                 .size_full()
+                .above_the_rest()
                 .occlude()
                 .flex()
                 .flex_col()

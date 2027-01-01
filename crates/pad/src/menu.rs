@@ -4,8 +4,8 @@ use std::{rc::Rc, time::Duration};
 
 use gpui::{
     Anchor, App, AppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
-    Pixels, Point, Render, Role, ScrollHandle, SharedString, Subscription, Task, Window, anchored,
-    deferred, div, point, prelude::*, px,
+    Pixels, Point, Render, Role, ScrollHandle, SharedString, Subscription, Task, Window, div,
+    point, prelude::*, px,
 };
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     frame,
     skin::ActiveSkin,
     state::AppState,
-    ui::{self, Named},
+    ui::{self, Named, Watched},
 };
 
 /// How long an open submenu stays when the pointer crosses other lines on its
@@ -77,7 +77,8 @@ impl Line {
             return Self::Separator;
         };
         let keys = entry.keys(&cx.settings()).into_iter().next();
-        Self::of(entry.title.to_owned(), entry.what.clone(), keys)
+        let is_on = cx.state().switched_on.contains(&entry.id);
+        Self::of(entry.title.to_owned(), entry.what.clone(), keys).checked(is_on)
     }
 
     fn of(title: String, what: What, keys: Option<String>) -> Self {
@@ -93,7 +94,12 @@ impl Line {
     pub fn from_menu(line: MenuLine) -> Self {
         match line {
             MenuLine::Separator => Self::Separator,
-            MenuLine::Item { title, what, keys } => Self::of(title, what, keys),
+            MenuLine::Item {
+                title,
+                what,
+                keys,
+                is_on,
+            } => Self::of(title, what, keys).checked(is_on),
             MenuLine::Submenu { title, lines } => Self::Submenu {
                 title: title.into(),
                 lines: lines.into_iter().map(Self::from_menu).collect(),
@@ -311,6 +317,8 @@ impl Menu {
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
+        let modifiers = event.keystroke.modifiers;
+        let is_plain = !(modifiers.control || modifiers.alt || modifiers.platform);
         self.turning = None;
         match key {
             "down" => self.step(true, cx),
@@ -342,7 +350,7 @@ impl Menu {
                     self.choose(index, window, cx);
                 }
             }
-            letter if letter.chars().count() == 1 => {
+            letter if letter.chars().count() == 1 && is_plain => {
                 // Goes to the next entry that starts with the letter.
                 let from = self.chosen.map_or(0, |index| index + 1);
                 let count = self.lines.len();
@@ -387,6 +395,7 @@ impl Menu {
             .track_scroll(&self.scroll);
         div()
             .id("menu")
+            .above_the_rest()
             .role(Role::Menu)
             .key_context(ui::IN_POPUP)
             .occlude()
@@ -480,18 +489,7 @@ impl Menu {
                                 self.submenu
                                     .as_ref()
                                     .filter(|(open, ..)| *open == index)
-                                    .map(|(_, menu, _)| {
-                                        // Above the lines that come after this one.
-                                        let margin = gap + frame::inset(window).x;
-                                        let menu = anchored()
-                                            .snap_to_window_with_margin(margin)
-                                            .child(menu.clone());
-                                        div()
-                                            .absolute()
-                                            .top(px(-5.0))
-                                            .right(px(-3.0))
-                                            .child(deferred(menu).with_priority(ui::POPUP))
-                                    }),
+                                    .map(|(_, menu, _)| ui::submenu(menu.clone())),
                             )
                             .into_any_element(),
                     }

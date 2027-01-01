@@ -716,9 +716,11 @@ impl Layout {
     fn for_width(width: f32, status: f32) -> Self {
         let rest = width - Self::ALWAYS - status;
         if rest < Self::LEAST {
+            // The six buttons below the field always fit.
+            let row = width - 2.0 * MARGIN + STATUS_MARGIN - 6.0 * BUTTON - 7.0 * GAP;
             return Self {
                 field: width - Self::AROUND - BUTTON - GAP,
-                status,
+                status: status.min(row).max(0.0),
                 is_stacked: true,
                 shows_find_all: false,
                 shows_pens: false,
@@ -748,6 +750,7 @@ impl Render for FindBar {
             .is_some_and(|target| target.read(cx).scope().is_some());
         let room = ui::text_width(USUAL, SIZE, window);
         let layout = Layout::for_width(self.width, room + 2.0 * STATUS_MARGIN);
+        let room = room.min(layout.status - 2.0 * STATUS_MARGIN);
         let (status, is_problem) = self.status(room, window, cx);
         let toggles = div()
             .flex()
@@ -870,20 +873,20 @@ impl Render for FindBar {
                 skin.ink_soft
             })
             .child(status);
-        let controls = vec![
+        let controls = [
             icon("find-up", Icon::ArrowUp, "Previous Match", false)
                 .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx)))
                 .into_any_element(),
             icon("find-down", Icon::ArrowDown, "Next Match", false)
                 .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx)))
                 .into_any_element(),
-            if layout.shows_find_all {
-                ui::button("find-all", "Find All", false, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.list(cx)))
-                    .into_any_element()
-            } else {
-                gpui::Empty.into_any_element()
-            },
+        ];
+        let find_all = layout.shows_find_all.then(|| {
+            ui::button("find-all", "Find All", false, cx)
+                .on_click(cx.listener(|this, _, _, cx| this.list(cx)))
+                .into_any_element()
+        });
+        let more = [
             icon(
                 "find-filter",
                 Icon::Filter,
@@ -913,6 +916,7 @@ impl Render for FindBar {
                 .on_click(cx.listener(|this, event, _, cx| this.open_menu(event, cx)))
                 .into_any_element(),
         ];
+        let controls = controls.into_iter().chain(find_all).chain(more);
         let close = icon("find-close", Icon::Close, "Close", false)
             .mr(px(-8.0))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close)));
@@ -1013,9 +1017,17 @@ mod tests {
             last = layout.field;
         }
         assert_eq!(last, Layout::MOST);
-        // The second row, in the smallest window there can be.
-        let layout = Layout::for_width(404.0, 106.0);
-        let buttons = 6.0 * (BUTTON + GAP) + 2.0 * GAP;
-        assert!(layout.is_stacked && 2.0 * MARGIN + layout.status + buttons <= 404.0);
+        // The second row, down to the narrowest page there can be.
+        for width in 300..600 {
+            let width = width as f32;
+            let layout = Layout::for_width(width, 106.0);
+            let row = layout.status - STATUS_MARGIN + 6.0 * BUTTON + 7.0 * GAP;
+            assert!(!layout.is_stacked || 2.0 * MARGIN + row <= width);
+            // Enough for `8,888/8,888`.
+            assert!(
+                width < 340.0 || layout.status >= 78.0,
+                "{width}: {layout:?}"
+            );
+        }
     }
 }

@@ -41,6 +41,7 @@ icons! {
     CaseSensitive = "case-sensitive",
     Check = "check",
     ChevronDown = "chevron-down",
+    ChevronLeft = "chevron-left",
     ChevronRight = "chevron-right",
     Alert = "circle-alert",
     Copy = "copy",

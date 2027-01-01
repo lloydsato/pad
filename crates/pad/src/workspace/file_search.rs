@@ -12,8 +12,9 @@ use std::{
 };
 
 use gpui::{
-    AppContext, BorrowAppContext, Context, Entity, Focusable, IntoElement, KeyDownEvent,
-    PromptLevel, Render, Role, SharedString, Task, WeakEntity, Window, div, prelude::*, px,
+    Anchor, App, AppContext, BorrowAppContext, Bounds, Context, Entity, Focusable, IntoElement,
+    KeyDownEvent, PathPromptOptions, Pixels, PromptLevel, Render, Role, SharedString, Task,
+    WeakEntity, Window, div, point, prelude::*, px,
 };
 use pad_core::{
     Text,
@@ -29,11 +30,23 @@ use crate::{
     assets::Icon,
     buffer::Buffer,
     editor::{EditorView, Run},
+    menu::Line,
     question,
     skin::ActiveSkin,
     state::{self, AppState, State},
     ui,
 };
+
+/// Where to search.
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Place {
+    /// In every folder that is open, or else in the documents.
+    #[default]
+    Folders,
+    /// In what is open in the window, saved or not.
+    Documents,
+    Folder(PathBuf),
+}
 
 pub struct FileSearch {
     workspace: WeakEntity<Workspace>,
@@ -43,8 +56,7 @@ pub struct FileSearch {
     match_case: bool,
     whole_word: bool,
     is_regex: bool,
-    /// Only this folder instead of all that are open.
-    within: Option<PathBuf>,
+    place: Place,
     /// Tells the search that is running to stop.
     cancel: Arc<AtomicBool>,
     running: Option<Task<()>>,
@@ -77,7 +89,7 @@ impl FileSearch {
             match_case: false,
             whole_word: false,
             is_regex: false,
-            within: None,
+            place: Place::default(),
             cancel: Arc::default(),
             running: None,
             searched: None,
@@ -100,7 +112,7 @@ impl FileSearch {
     }
 
     /// Whether something is typed here.
-    pub fn has_focus(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         let fields = [&self.find, &self.replace, &self.files];
         fields
             .iter()
@@ -108,8 +120,109 @@ impl FileSearch {
     }
 
     pub fn look_in(&mut self, folder: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
-        self.within = Some(folder);
+        self.place = Place::Folder(folder);
         cx.notify();
+    }
+
+    fn choose_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let chosen = match paths.await {
+                Ok(Ok(chosen)) => chosen,
+                Ok(Err(error)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.problem = Some(format!("No dialog could be opened: {error}").into());
+                        cx.notify();
+                    });
+                    return;
+                }
+                Err(_) => return,
+            };
+            if let Some(folder) = chosen.and_then(|paths| paths.into_iter().next()) {
+                let _ = this.update_in(cx, |this, window, cx| this.look_in(folder, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Offers everything there is to search in.
+    fn choose_place(&mut self, at: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let this = cx.weak_entity();
+        let line = |title: String, place: Place| {
+            let this = this.clone();
+            let is_chosen = self.place == place;
+            Line::new(title, move |_, cx| {
+                let _ = this.update(cx, |this, cx| {
+                    this.place = place.clone();
+                    cx.notify();
+                });
+            })
+            .checked(is_chosen)
+        };
+        let folders = self.folders(cx);
+        let mut lines = Vec::new();
+        match &*folders {
+            [] => {}
+            [folder] => lines.push(line(name_of(folder), Place::Folders)),
+            _ => {
+                lines.push(line(ALL_FOLDERS.to_owned(), Place::Folders));
+                let each = folders.iter();
+                lines.extend(each.map(|path| line(name_of(path), Place::Folder(path.clone()))));
+            }
+        }
+        if let Place::Folder(folder) = &self.place
+            && !(folders.len() > 1 && folders.contains(folder))
+        {
+            lines.push(line(self.title(&folders), self.place.clone()));
+        }
+        let documents = line(DOCUMENTS.to_owned(), Place::Documents);
+        lines.push(documents.checked(self.searches_documents(&folders)));
+        lines.push(Line::Separator);
+        lines.push(Line::new("Choose Folder…", {
+            let this = this.clone();
+            move |window, cx| {
+                let _ = this.update(cx, |this, cx| this.choose_folder(window, cx));
+            }
+        }));
+        let _ = self.workspace.update(cx, |workspace, cx| {
+            let position = at.bottom_left() + point(px(0.0), px(4.0));
+            workspace.open_menu(lines, position, Anchor::TopLeft, window, cx);
+        });
+    }
+
+    fn folders(&self, cx: &App) -> Vec<PathBuf> {
+        self.workspace
+            .read_with(cx, |workspace, _| workspace.folders.clone())
+            .unwrap_or_default()
+    }
+
+    /// Without a folder the documents are all there is.
+    fn searches_documents(&self, folders: &[PathBuf]) -> bool {
+        self.place == Place::Documents || self.place == Place::Folders && folders.is_empty()
+    }
+
+    /// What the place to search in is called.
+    fn title(&self, folders: &[PathBuf]) -> String {
+        match (&self.place, folders) {
+            (Place::Documents, _) | (Place::Folders, []) => DOCUMENTS.to_owned(),
+            (Place::Folders, [folder]) => name_of(folder),
+            (Place::Folders, _) => ALL_FOLDERS.to_owned(),
+            (Place::Folder(path), _) => {
+                let root = folders.iter().find(|folder| path.starts_with(folder));
+                match root.and_then(|root| Some((root, path.strip_prefix(root).ok()?))) {
+                    Some((root, rest)) => {
+                        let path = Path::new(&name_of(root)).join(rest);
+                        path.to_string_lossy().trim_end_matches('/').to_owned()
+                    }
+                    None => readable_path(path),
+                }
+            }
+        }
     }
 
     /// Searches for a text right away.
@@ -119,7 +232,7 @@ impl FileSearch {
         self.run(false, window, cx);
     }
 
-    fn query(&self, cx: &gpui::App) -> Query {
+    fn query(&self, cx: &App) -> Query {
         Query {
             find: self.find.read(cx).text(cx).to_string(),
             mode: if self.is_regex {
@@ -168,15 +281,32 @@ impl FileSearch {
         results.update(cx, |results, cx| results.begin(cx));
 
         let settings = cx.settings();
+        let in_documents = self.searches_documents(&folders);
         let scope = Scope {
-            folders: match &self.within {
-                Some(folder) => vec![folder.clone()],
-                None => folders,
+            folders: match &self.place {
+                Place::Folder(folder) => vec![folder.clone()],
+                _ => folders,
             },
             files: self.files.read(cx).text(cx).to_string(),
             skip_ignored: !settings.search_ignored_files,
             include_hidden: settings.search_hidden_files,
         };
+        // Documents are looked for by name as well.
+        let mut problem = None;
+        let documents: Vec<(Entity<Buffer>, Text)> = buffers
+            .iter()
+            .filter(|_| in_documents)
+            .filter(|buffer| {
+                let buffer = buffer.read(cx);
+                let name = PathBuf::from(buffer.name().to_string());
+                let included = scope.includes(buffer.path.as_deref().unwrap_or(&name));
+                included.unwrap_or_else(|message| {
+                    problem = Some(message);
+                    false
+                })
+            })
+            .map(|buffer| (buffer.clone(), buffer.read(cx).document.text().clone()))
+            .collect();
         // Text that is not saved yet counts as it is on screen.
         let open: HashMap<PathBuf, Text> = buffers
             .iter()
@@ -187,24 +317,13 @@ impl FileSearch {
                 is_changed.then(|| (path, buffer.document.text().clone()))
             })
             .collect();
-        // Notes are in no folder, and without a folder the open documents are
-        // all there is to search.
-        let searches_folders = !scope.folders.is_empty();
-        let others: Vec<(Entity<Buffer>, Text)> = buffers
-            .iter()
-            .filter(|buffer| !searches_folders || buffer.read(cx).path.is_none())
-            .filter(|_| self.within.is_none())
-            .map(|buffer| (buffer.clone(), buffer.read(cx).document.text().clone()))
-            .collect();
-
         let (batch, cancel) = (Batch::default(), self.cancel.clone());
         let is_done = Arc::new(AtomicBool::new(false));
         let work = cx.background_spawn({
             let (batch, cancel, is_done) = (batch.clone(), cancel.clone(), is_done.clone());
-            let texts: Vec<Text> = others.iter().map(|(_, text)| text.clone()).collect();
+            let texts: Vec<Text> = documents.iter().map(|(_, text)| text.clone()).collect();
             async move {
                 let mut in_buffers = Vec::new();
-                let mut problem = None;
                 for text in &texts {
                     match files::search_text(&finder, &text.to_string(), 100_000) {
                         Ok(lines) => in_buffers.push(lines),
@@ -214,7 +333,9 @@ impl FileSearch {
                         }
                     }
                 }
-                let mut summary = if searches_folders {
+                let mut summary = if in_documents {
+                    Summary::default()
+                } else {
                     files::search(
                         &scope,
                         &finder,
@@ -222,8 +343,6 @@ impl FileSearch {
                         &|path: &Path| open.get(path).map(ToString::to_string),
                         &|found| batch.lock().unwrap().push(found),
                     )
-                } else {
-                    Summary::default()
                 };
                 summary.files_searched += texts.len();
                 summary.problem = summary.problem.or(problem);
@@ -243,7 +362,7 @@ impl FileSearch {
             let (summary, in_buffers) = work.await;
             results.update(cx, |results, cx| {
                 results.add_files(take(), cx);
-                for ((buffer, _), lines) in others.iter().zip(in_buffers) {
+                for ((buffer, _), lines) in documents.iter().zip(in_buffers) {
                     results.add_buffer(buffer, lines, cx);
                 }
                 results.finish(summary, cx);
@@ -432,6 +551,16 @@ impl FileSearch {
     }
 }
 
+const DOCUMENTS: &str = "Open Documents";
+const ALL_FOLDERS: &str = "All Open Folders";
+
+fn name_of(folder: &Path) -> String {
+    match folder.file_name() {
+        Some(name) => name.to_string_lossy().into_owned(),
+        None => folder.to_string_lossy().into_owned(),
+    }
+}
+
 /// The search before or after the one in a field.
 pub fn from_history(searches: &[String], current: &str, older: bool) -> Option<String> {
     let at = searches.iter().position(|search| search == current);
@@ -450,7 +579,7 @@ pub fn field_toggle(
     icon: Icon,
     label: &'static str,
     is_on: bool,
-    cx: &gpui::App,
+    cx: &App,
 ) -> gpui::Stateful<gpui::Div> {
     let look = if is_on {
         ui::Look::Filled
@@ -512,18 +641,28 @@ impl Render for FileSearch {
                     cx.notify();
                 })),
             );
-        let (folders, has_folder) = self
-            .workspace
-            .read_with(cx, |workspace, _| {
-                let folders = &workspace.folders;
-                (folders.len(), !folders.is_empty())
-            })
-            .unwrap_or((0, false));
-        let place = match &self.within {
-            Some(folder) => format!("In {}", readable_path(folder)),
-            None if folders > 1 => "In all open folders".to_owned(),
-            None if has_folder => "In the open folder".to_owned(),
-            None => "In open documents. Open a folder to search all of it".to_owned(),
+        let folders = self.folders(cx);
+        let icon = match self.searches_documents(&folders) {
+            true => Icon::Notebook,
+            false => Icon::Folder,
+        };
+        let choose = cx.listener(|this, at, window, cx| this.choose_place(*at, window, cx));
+        let place = ui::drop_down(
+            "place",
+            "Search in",
+            self.title(&folders),
+            Some(icon),
+            cx,
+            choose,
+        )
+        // Like the fields above it.
+        .h(px(34.0))
+        .px(px(10.0))
+        .gap(px(9.0))
+        .rounded(px(9.0));
+        let place = match &self.place {
+            Place::Folder(folder) => place.tooltip(ui::tooltip(readable_path(folder), None)),
+            _ => place,
         };
         div()
             .id("file-search")
@@ -532,6 +671,9 @@ impl Render for FileSearch {
             .gap(px(8.0))
             .size_full()
             .px(px(12.0))
+            // What scrolls cuts off the ring around a field at its edge.
+            .pt(px(4.0))
+            .pb(px(12.0))
             .overflow_y_scroll()
             .text_color(skin.ink)
             .on_key_down(cx.listener(Self::on_key))
@@ -572,34 +714,13 @@ impl Render for FileSearch {
                 )
                 .tooltip(ui::tooltip("Such as *.txt, docs/** or !*.log", None)),
             )
+            .child(place)
             .child(
+                // One below the other if the sidebar is narrow.
                 div()
                     .flex()
-                    .items_center()
-                    .justify_between()
-                    .text_size(px(12.0))
-                    .text_color(skin.ink_soft)
-                    .child(div().min_w_0().child(place))
-                    .when(self.within.is_some(), |this| {
-                        this.child(
-                            ui::icon_button(
-                                "search-everywhere",
-                                Icon::Close,
-                                "Search All Folders",
-                                20.0,
-                                false,
-                                cx,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.within = None;
-                                cx.notify();
-                            })),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .flex()
+                    .flex_shrink_0()
+                    .flex_wrap()
                     .gap(px(8.0))
                     .pt(px(2.0))
                     .child(if is_running {
@@ -627,6 +748,7 @@ impl Render for FileSearch {
             )
             .children(self.problem.clone().map(|problem| {
                 div()
+                    .flex_shrink_0()
                     .text_size(px(12.0))
                     .text_color(skin.on_removed)
                     .child(problem)

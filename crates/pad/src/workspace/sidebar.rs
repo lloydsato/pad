@@ -27,12 +27,13 @@ use crate::{
     menu::Line,
     palette::Mode,
     skin::{ActiveSkin, Skin},
-    ui::{self, Named},
+    ui::{self, Named, Watched},
 };
 
 const ROW: f32 = 26.0;
 const TITLE: f32 = 32.0;
 const INDENT: f32 = 14.0;
+const DEEPEST_SYMBOL: usize = 8;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Section {
@@ -104,6 +105,8 @@ impl Row {
 
 pub struct Sidebar {
     workspace: WeakEntity<Workspace>,
+    /// How much room there is for it.
+    pub width: f32,
     pub section: Section,
     pub(super) tree: Tree,
     pub search: Entity<FileSearch>,
@@ -148,6 +151,7 @@ impl Sidebar {
         ];
         Self {
             workspace,
+            width: 0.0,
             section: Section::Files,
             tree: Tree::default(),
             search,
@@ -679,9 +683,9 @@ impl Sidebar {
             .gap(px(4.0))
             .px(px(14.0))
             .pt(px(4.0))
-            .pb(px(8.0))
+            .pb(px(4.0))
             .role(Role::TabList)
-            .named("Sidebar")
+            .named("Sidebar sections")
             .children(Section::ALL.into_iter().map(|(section, icon, label)| {
                 let is_on = self.section == section;
                 let look = if is_on {
@@ -700,7 +704,28 @@ impl Sidebar {
             }))
     }
 
-    fn row(&self, index: usize, row: &Row, skin: &Skin, cx: &mut Context<Self>) -> AnyElement {
+    /// How many levels there are in what is listed.
+    fn deepest(&self, rows: &[Row], cx: &App) -> usize {
+        let buffer = self.buffer(cx).map(|buffer| buffer.read(cx));
+        let symbols = buffer.map(|buffer| &buffer.symbols);
+        let depths = rows.iter().map(|row| match row {
+            Row::Tree(TreeRow::Node { depth, .. }) => *depth,
+            Row::Symbol(index) => symbols
+                .and_then(|symbols| symbols.get(*index))
+                .map_or(0, |symbol| symbol.depth.min(DEEPEST_SYMBOL)),
+            _ => 0,
+        });
+        depths.max().unwrap_or(0)
+    }
+
+    fn row(
+        &self,
+        index: usize,
+        row: &Row,
+        step: f32,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Row::Title { text, folder } = row {
             return self.title_row(index, text, folder.as_deref(), skin, cx);
         }
@@ -743,8 +768,8 @@ impl Sidebar {
             });
         match row {
             Row::Tab(id) => self.tab_row(base, *id, skin, cx),
-            Row::Tree(row) => self.tree_row(base, row, skin, cx),
-            Row::Symbol(symbol) => self.symbol_row(base, *symbol, skin, cx),
+            Row::Tree(row) => self.tree_row(base, row, step, skin, cx),
+            Row::Symbol(symbol) => self.symbol_row(base, *symbol, step, skin, cx),
             Row::Bookmark(line) => self.line_row(base, *line, None, skin, cx),
             Row::Mark(mark) => {
                 let found = self.buffer(cx).and_then(|buffer| {
@@ -921,12 +946,13 @@ impl Sidebar {
         &self,
         base: Stateful<Div>,
         row: &TreeRow,
+        step: f32,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
             TreeRow::Note { text, depth } => base
-                .pl(px(27.0 + *depth as f32 * INDENT))
+                .pl(px(27.0 + *depth as f32 * step))
                 .text_color(skin.ink_faint)
                 .child(div().truncate().child(text.clone()))
                 .into_any_element(),
@@ -952,7 +978,7 @@ impl Sidebar {
                     _ => file_icon(name),
                 };
                 let is_hidden = name.starts_with('.');
-                base.pl(px(8.0 + *depth as f32 * INDENT))
+                base.pl(px(8.0 + *depth as f32 * step))
                     .named(name.clone())
                     .aria_level(depth + 1)
                     .when(*is_folder, |this| this.aria_expanded(*is_expanded))
@@ -973,7 +999,7 @@ impl Sidebar {
                             .gap(px(6.0))
                             .when(is_hidden, |this| this.text_color(skin.ink_faint))
                             .child(icon.sized(15.0))
-                            .child(div().flex_1().truncate().child(name.clone())),
+                            .child(div().flex_1().truncate().readable(name).child(name.clone())),
                     )
                     .into_any_element()
             }
@@ -984,6 +1010,7 @@ impl Sidebar {
         &self,
         base: Stateful<Div>,
         index: usize,
+        step: f32,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -996,12 +1023,18 @@ impl Sidebar {
         };
         let line = self.caret_line(cx);
         let is_current = is_current_symbol(&buffer.symbols, index, line);
-        base.pl(px(8.0 + symbol.depth.min(8) as f32 * INDENT))
+        base.pl(px(8.0 + symbol.depth.min(DEEPEST_SYMBOL) as f32 * step))
             .named(format!("{} {}", symbol.kind.label(), symbol.name))
             .aria_selected(is_current)
             .when(is_current, |this| this.bg(skin.hover).text_color(skin.ink))
             .child(kind_badge(symbol.kind, skin))
-            .child(div().flex_1().truncate().child(symbol.name.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .truncate()
+                    .readable(&symbol.name)
+                    .child(symbol.name.clone()),
+            )
             .child(
                 div()
                     .flex_none()
@@ -1126,6 +1159,15 @@ pub fn file_icon(name: &str) -> Icon {
     }
 }
 
+/// How far each level is indented. Where the sidebar is narrow, and something is
+/// deep down, the names need the room more.
+fn indent(width: f32, deepest: usize) -> f32 {
+    // Everything else in a row, and as much of a name as can be read.
+    const REST: f32 = 64.0 + 80.0;
+    let step = (width - REST) / deepest.max(1) as f32;
+    step.clamp(2.0, INDENT)
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
@@ -1150,13 +1192,15 @@ impl Render for Sidebar {
         if !has_focus {
             self.chosen = None;
         }
+        let step = indent(self.width, self.deepest(&rows, cx));
         let list = ui::long_list("rows", &scroll, &heights, window, |index| {
-            self.row(index, &rows[index], &skin, cx)
+            self.row(index, &rows[index], step, &skin, cx)
         })
         .role(Role::List)
         .track_focus(&self.focus)
         .pb(px(8.0))
         .on_key_down(cx.listener(Self::on_key));
+        let base = base.child(div().flex_none().h(px(4.0)));
         base.when(self.section == Section::Symbols, |this| {
             let icon = Icon::Filter.sized(14.0).into_any_element();
             let filter = &self.symbol_filter;

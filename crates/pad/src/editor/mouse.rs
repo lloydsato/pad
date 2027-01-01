@@ -3,10 +3,14 @@
 use std::{ops::Range, time::Duration};
 
 use gpui::{
-    Context, DispatchPhase, Entity, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, Pixels, Point, ScrollEvent, Window, px,
+    Context, CursorStyle, DispatchPhase, Entity, Hitbox, Modifiers, ModifiersChangedEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window,
+    px,
 };
-use pad_core::{Edit, Selection, Selections, command::Command};
+use pad_core::{
+    Edit, Selection, Selections,
+    links::{link_at, whole_address},
+};
 
 use super::{EditorView, Kind, ViewEvent, element::Frame};
 use crate::frame;
@@ -38,10 +42,33 @@ pub enum Drag {
         from: Point<Pixels>,
         to: Option<usize>,
     },
+    /// A web address, to be opened when the button goes up over it.
+    Link(Range<usize>),
     /// Distance between the mouse and the start of the thumb.
     Vertical(Pixels),
     Horizontal(Pixels),
     Map,
+}
+
+/// What the pointer is over within the text.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Over {
+    #[default]
+    Text,
+    /// A web address that a click opens, because ⌘ or Ctrl is held.
+    Link(Range<usize>),
+    /// A scrollbar or a sign to click on.
+    Control,
+}
+
+impl Over {
+    pub fn cursor(&self) -> CursorStyle {
+        match self {
+            Self::Text => CursorStyle::IBeam,
+            Self::Link(_) => CursorStyle::PointingHand,
+            Self::Control => CursorStyle::Arrow,
+        }
+    }
 }
 
 pub fn listen(
@@ -92,9 +119,23 @@ pub fn listen(
                 let is_over = hitbox.is_hovered(window);
                 let in_text = text_hitbox.is_hovered(window);
                 view.update(cx, |view, cx| {
-                    view.mouse_moved(event.position, is_over, in_text, cx);
+                    view.mouse_moved(event.position, event.modifiers, is_over, in_text, cx);
                 });
             }
+        }
+    });
+    window.on_modifiers_changed({
+        let (view, hitbox, text_hitbox) = (view.clone(), hitbox.clone(), text_hitbox.clone());
+        move |event: &ModifiersChangedEvent, window, cx| {
+            let state = view.read(cx);
+            if state.is_field() || state.drag.is_some() {
+                return;
+            }
+            let (is_over, in_text) = (hitbox.is_hovered(window), text_hitbox.is_hovered(window));
+            let position = window.mouse_position();
+            view.update(cx, |view, cx| {
+                view.mouse_moved(position, event.modifiers, is_over, in_text, cx);
+            });
         }
     });
     window.on_mouse_event({
@@ -133,12 +174,16 @@ pub fn listen(
                 } else {
                     y = 0.0;
                 }
+                // What a field is in may scroll, a field of one line never does.
+                if matches!(view.kind, Kind::Field { .. }) && y != 0.0 {
+                    return;
+                }
                 view.scroll_by(-x, -y, cx);
                 if view.drag.is_some() {
                     view.mouse_dragged(event.position, window, cx);
                 }
+                cx.stop_propagation();
             });
-            cx.stop_propagation();
         }
     });
 }
@@ -173,7 +218,8 @@ impl EditorView {
                 if let Some(text) = cx.read_from_primary().and_then(|item| item.text()) {
                     let offset = self.offset_at(position, cx);
                     self.select(Selections::single(Selection::caret(offset)), window, cx);
-                    self.run(&Command::Insert(text), window, cx);
+                    let insert = pad_core::command::Command::Insert(text);
+                    self.run(&insert, window, cx);
                 }
             }
             _ => {}
@@ -308,6 +354,10 @@ impl EditorView {
             return;
         }
         if modifiers.secondary(cx) && !self.is_field() && event.click_count == 1 {
+            if let Some(link) = self.link_under(position, cx) {
+                self.drag = Some(Drag::Link(link));
+                return;
+            }
             // Another caret, or one less.
             let existing = self
                 .selections()
@@ -409,6 +459,7 @@ impl EditorView {
                 self.drag_map(position, &frame, cx);
                 return;
             }
+            Drag::Link(_) => return,
             Drag::Text { range, from, to } => {
                 let distance = (position - from).magnitude();
                 if to.is_some() || distance > 4.0 {
@@ -526,6 +577,12 @@ impl EditorView {
                 to: Some(to),
                 ..
             } => self.drop_text(range, to, copies, window, cx),
+            Drag::Link(link) => {
+                if self.link_under(position, cx) == Some(link.clone()) {
+                    self.over = Over::Text;
+                    cx.open_url(&whole_address(&self.text(cx).slice(link)));
+                }
+            }
             Drag::Select { .. } | Drag::Column { .. } => {
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 if let Some(text) = self.all_selected_text(cx) {
@@ -588,9 +645,53 @@ impl EditorView {
         }
     }
 
+    /// The web address at a place in the window.
+    fn link_under(&self, position: Point<Pixels>, cx: &gpui::App) -> Option<Range<usize>> {
+        let frame = self.frame.as_ref()?;
+        let row = frame.rows.iter().find(|row| {
+            !row.row.filler && (row.y..row.y + frame.line_height).contains(&position.y)
+        })?;
+        let text = self.buffer.read(cx).document.text();
+        // The place between two letters that is the nearest can be the end.
+        let offset = frame.offset_at(position)?;
+        let link = link_at(text, offset).or_else(|| link_at(text, text.prev_grapheme(offset)))?;
+        let shown = link.start.max(row.row.range.start)..link.end.min(row.row.range.end);
+        let x = position.x - frame.origin_x;
+        let is_on_it =
+            !shown.is_empty() && (row.x_of(shown.start)..=row.x_of(shown.end)).contains(&x);
+        is_on_it.then_some(link)
+    }
+
+    /// What the pointer is over, if it is in the text or what belongs to it.
+    fn what_is_under(
+        &self,
+        position: Point<Pixels>,
+        modifiers: Modifiers,
+        frame: &Frame,
+        cx: &gpui::App,
+    ) -> Over {
+        let on_bar = Self::vertical_thumb(frame)
+            .is_some_and(|thumb| position.x >= thumb.left() - px(5.0))
+            || self
+                .horizontal_thumb(frame)
+                .is_some_and(|thumb| position.y >= thumb.top() - px(3.0));
+        let on_sign = frame.rows.iter().any(|row| {
+            row.row.folded > 0 && row.row.is_last && Self::fold_sign(frame, row).contains(&position)
+        });
+        let beside_text = position.x < frame.bounds.left() + frame.gutter + px(17.0);
+        if on_bar || on_sign || beside_text {
+            return Over::Control;
+        }
+        let link = modifiers
+            .secondary(cx)
+            .then(|| self.link_under(position, cx));
+        link.flatten().map_or(Over::Text, Over::Link)
+    }
+
     fn mouse_moved(
         &mut self,
         position: Point<Pixels>,
+        modifiers: Modifiers,
         is_over: bool,
         in_text: bool,
         cx: &mut Context<Self>,
@@ -611,9 +712,18 @@ impl EditorView {
                 && position.x > frame.bounds.right() - px(22.0))
                 || (self.horizontal_thumb(frame).is_some()
                     && position.y > frame.bounds.bottom() - px(22.0)));
-        if self.hovered_line != hovered || self.near_bars != near_bars || near_bars {
+        let over = match in_text {
+            true => self.what_is_under(position, modifiers, frame, cx),
+            false => Over::Text,
+        };
+        if self.hovered_line != hovered
+            || self.near_bars != near_bars
+            || near_bars
+            || self.over != over
+        {
             self.hovered_line = hovered;
             self.near_bars = near_bars;
+            self.over = over;
             cx.notify();
         }
     }

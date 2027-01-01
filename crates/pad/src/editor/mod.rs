@@ -31,8 +31,15 @@ use pad_core::{
 
 pub use assist::{Differences, Tint};
 pub use element::Frame;
+pub use map::FROM as MAP_FROM;
 
-use crate::{assets::CODE_FONT, buffer::Buffer, macros, metrics::FontMetrics, state::AppState};
+use crate::{
+    assets::CODE_FONT,
+    buffer::Buffer,
+    macros,
+    metrics::FontMetrics,
+    state::{self, AppState},
+};
 
 /// After scrolling, scrollbars start to fade at the first and are gone at the
 /// second.
@@ -101,6 +108,7 @@ pub struct EditorView {
     /// What it came to so far, and how many steps could be undone before it.
     composed: Option<(String, usize)>,
     drag: Option<mouse::Drag>,
+    over: mouse::Over,
     autoscroll: Option<Task<()>>,
     /// Whether the caret is at the visible part of its blinking.
     caret_shown: bool,
@@ -170,10 +178,13 @@ impl EditorView {
                 this.close_offers(cx);
                 this.blinking = None;
                 this.drag = None;
+                this.over = mouse::Over::Text;
                 cx.notify();
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 this.wake_caret(window, cx);
+                // Nobody says when a key goes up in another app.
+                this.over = mouse::Over::Text;
                 cx.notify();
             }),
         ];
@@ -190,6 +201,7 @@ impl EditorView {
             composing: None,
             composed: None,
             drag: None,
+            over: mouse::Over::Text,
             autoscroll: None,
             caret_shown: true,
             blinking: None,
@@ -433,7 +445,7 @@ impl EditorView {
             (result, edited, moved)
         });
         if context.copied {
-            write_clipboard(context.clip, cx);
+            put_on_clipboard(context.clip, cx);
         }
         result
     }
@@ -561,6 +573,10 @@ impl EditorView {
             }),
             _ => Wrap::Off,
         }
+    }
+
+    pub fn is_wrapped(&self, cx: &App) -> bool {
+        self.wrap(cx) != Wrap::Off
     }
 
     /// Where the view is scrolled to.
@@ -976,7 +992,9 @@ fn read_clipboard(is_field: bool, cx: &gpui::App) -> Clip {
     Clip { text, shape }
 }
 
-fn write_clipboard(clip: Clip, cx: &gpui::App) {
+/// Copies something, and remembers it for pasting it again later.
+pub fn put_on_clipboard(clip: Clip, cx: &mut App) {
+    state::remember_clip(clip.clone(), cx);
     let item = match clip.shape {
         ClipShape::Plain => ClipboardItem::new_string(clip.text),
         shape => ClipboardItem::new_string_with_json_metadata(clip.text, shape),

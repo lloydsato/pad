@@ -9,6 +9,8 @@ use super::{EditorView, ViewEvent, element::Frame};
 use crate::skin::Skin;
 
 pub const WIDTH: f32 = 92.0;
+/// How wide a text has to be to have one.
+pub const FROM: f32 = 560.0;
 /// Height of a row.
 const ROW: f32 = 3.0;
 const LEFT: f32 = 8.0;

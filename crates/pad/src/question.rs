@@ -15,7 +15,7 @@ use crate::{
     editor::Run,
     frame,
     skin::ActiveSkin,
-    ui::{self, Named},
+    ui::{self, Named, Watched},
 };
 
 /// The last question of every window. Its other end goes away with the answer.
@@ -181,6 +181,7 @@ impl Render for Question {
                     .text_size(px(15.0))
                     .line_height(px(21.0))
                     .font_weight(FontWeight::SEMIBOLD)
+                    .readable(&self.message)
                     .child(self.message.clone()),
             )
             .children(self.detail.clone().map(|detail| {
@@ -202,6 +203,7 @@ impl Render for Question {
             );
         // Everything else in the window waits.
         frame::cover(window)
+            .above_the_rest()
             .occlude()
             .cursor_default()
             .on_any_mouse_down(|_, window, cx| {

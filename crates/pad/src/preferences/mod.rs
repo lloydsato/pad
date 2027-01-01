@@ -4,13 +4,13 @@
 mod rows;
 mod shortcuts;
 
-use std::{cell::Cell, rc::Rc};
+use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
     IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Subscription,
     Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions,
-    canvas, div, point, prelude::*, px, size,
+    div, point, prelude::*, px, size,
 };
 use pad_core::command::Command;
 
@@ -25,7 +25,7 @@ use crate::{
     problems, scripts,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Rounding},
+    ui::{self, Named, Rounding, Watched},
 };
 use rows::Row;
 use shortcuts::Capture;
@@ -85,6 +85,24 @@ impl Section {
     }
 }
 
+const NAVIGATION: f32 = 212.0;
+/// Beside the settings, and how wide they are at most: a switch should not be
+/// far from what it is for.
+const MARGIN: f32 = 28.0;
+const WIDEST: f32 = 720.0;
+/// The room of the button that closes the window.
+const CLOSE: f32 = 42.0;
+
+/// The room for the page beside the names of the sections.
+fn page_width(window: &Window) -> f32 {
+    f32::from(frame::size(window).width) - NAVIGATION - 8.0
+}
+
+/// How much of it is left empty on both sides.
+fn side(window: &Window) -> f32 {
+    ((page_width(window) - WIDEST) / 2.0).max(MARGIN).floor()
+}
+
 pub struct Preferences {
     section: Section,
     search: Entity<EditorView>,
@@ -137,7 +155,7 @@ pub fn open(section: Section, cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(880.0), px(680.0)), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(size(px(740.0), px(440.0))),
+        window_min_size: Some(frame::smallest(740.0, 440.0)),
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
             appears_transparent: true,
@@ -189,6 +207,10 @@ impl Preferences {
                     this.read_files(cx);
                 }
                 cx.notify();
+            }),
+            // A button that is gone once it was pressed takes the focus along.
+            cx.on_focus_lost(window, |_, window, cx| {
+                cx.defer_in(window, |this, window, cx| window.focus(&this.focus, cx));
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
@@ -354,7 +376,7 @@ impl Preferences {
             .flex_col()
             .flex_none()
             .gap(px(2.0))
-            .w(px(212.0))
+            .w(px(NAVIGATION))
             .px(px(12.0))
             .children(Section::ALL.into_iter().map(|section| {
                 let is_on = self.section == section && !is_searching;
@@ -408,11 +430,14 @@ impl Preferences {
                 crate::state::update_settings(cx, |settings| put_back(settings));
             })
         });
+        // What is wide goes below the text if that would get too narrow.
         div()
             .flex()
             .flex_none()
+            .flex_wrap()
             .items_center()
-            .gap(px(16.0))
+            .gap_x(px(16.0))
+            .gap_y(px(8.0))
             .w_full()
             .min_h(px(61.0))
             .py(px(12.0))
@@ -422,8 +447,10 @@ impl Preferences {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .flex_basis(px(150.0))
                     .min_w_0()
                     .gap(px(2.0))
+                    .watched(|| format!("the text {}", row.title), 120.0)
                     .child(div().text_size(px(14.0)).child(row.title))
                     .when(!row.about.is_empty(), |this| {
                         this.child(
@@ -434,8 +461,16 @@ impl Preferences {
                         )
                     }),
             )
-            .children(put_back)
-            .children(row.control)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .ml_auto()
+                    .gap(px(16.0))
+                    .children(put_back)
+                    .children(row.control),
+            )
             .into_any_element()
     }
 
@@ -499,7 +534,7 @@ impl Preferences {
         let parts = if query.is_empty() {
             let mut parts = Vec::new();
             if self.section == Section::Appearance {
-                parts.push(self.theme_tiles(&skin, cx));
+                parts.push(self.theme_tiles(&skin, window, cx));
             }
             let rows = self.section_rows(self.section, window, cx);
             parts.extend(self.rows(rows, &skin, cx));
@@ -515,7 +550,7 @@ impl Preferences {
             .flex_1()
             .min_h_0()
             .w_full()
-            .px(px(28.0))
+            .px(px(side(window)))
             .pb(px(20.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
@@ -532,50 +567,9 @@ impl Preferences {
         cx: &mut Context<Self>,
         open: impl Fn(&mut Self, Bounds<Pixels>, &mut Window, &mut Context<Self>) + 'static,
     ) -> AnyElement {
-        let skin = cx.skin();
-        let value = value.into();
-        let ring = ui::outer_focus_ring(&skin, false);
-        let hover = skin.hover;
-        let place = Rc::new(Cell::new(Bounds::default()));
-        let placed = place.clone();
-        div()
-            .id(id)
-            .role(Role::ComboBox)
-            .named(label)
-            .aria_value(value.clone())
-            .tab_index(0)
-            .relative()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
+        let open = cx.listener(move |this, bounds, window, cx| open(this, *bounds, window, cx));
+        ui::drop_down(id, label, value, None, cx, open)
             .w(px(200.0))
-            .h(px(32.0))
-            .pl(px(12.0))
-            .pr(px(10.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(skin.line)
-            .bg(skin.field)
-            .text_size(px(13.0))
-            .hover(move |style| style.bg(hover))
-            .focus_visible(move |style| style.shadow(ring.clone()))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                open(this, place.get(), window, cx);
-            }))
-            .child(
-                canvas(move |bounds, _, _| placed.set(bounds), |_, (), _, _| {})
-                    .absolute()
-                    .inset_0()
-                    .size_full(),
-            )
-            .child(div().flex_1().min_w_0().truncate().child(value))
-            .child(
-                div()
-                    .text_color(skin.ink_soft)
-                    .child(Icon::ChevronDown.sized(14.0)),
-            )
             .into_any_element()
     }
 }
@@ -595,31 +589,41 @@ impl Render for Preferences {
             frame::pressable(close).on_click(|_, window, _| window.remove_window())
         });
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
+        let side = side(window);
+        // The button that closes the window is in the same row.
+        let end = match buttons {
+            Some(_) => (side - CLOSE).max(MARGIN),
+            None => side,
+        };
         let header = div()
             .flex()
             .flex_none()
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .px(px(28.0))
+            .pl(px(side))
+            .pr(px(end))
             .pt(px(18.0))
             .pb(px(12.0))
             .child(
                 div()
                     .id("title")
                     .role(Role::Heading)
+                    .flex_none()
                     .text_size(px(20.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             )
-            .child(frame::pressable(div().w(px(220.0))).child(ui::field_box(
-                &self.search,
-                "Search settings",
-                Some(icon.into_any_element()),
-                None,
-                window,
-                cx,
-            )));
+            .child(
+                frame::pressable(div().w(px(220.0)).min_w(px(110.0))).child(ui::field_box(
+                    &self.search,
+                    "Search settings",
+                    Some(icon.into_any_element()),
+                    None,
+                    window,
+                    cx,
+                )),
+            );
         let message = self.message.clone().map(|(text, failed)| {
             div()
                 .id("message")
@@ -628,7 +632,7 @@ impl Render for Preferences {
                 .flex_none()
                 .items_center()
                 .min_h(px(40.0))
-                .px(px(28.0))
+                .px(px(side))
                 .border_t_1()
                 .border_color(skin.line)
                 .text_color(if failed {
@@ -638,7 +642,7 @@ impl Render for Preferences {
                 })
                 .child(text)
         });
-        let asking = self.capture_bar(&skin, cx);
+        let asking = self.capture_bar(side, &skin, cx);
         let root = div()
             .key_context("Settings")
             .track_focus(&self.focus)
@@ -691,7 +695,8 @@ impl Render for Preferences {
                                     .items_center()
                                     .child(div().flex_1().min_w_0().child(header))
                                     .children(buttons.map(|buttons| {
-                                        div().flex_none().pr(px(14.0)).pt(px(6.0)).child(buttons)
+                                        let place = div().flex_none().w(px(CLOSE));
+                                        place.pt(px(6.0)).child(buttons)
                                     })),
                             ),
                         ),

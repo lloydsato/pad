@@ -2,11 +2,11 @@
 //! shortcuts and the shortcut settings are all made from it, so they cannot
 //! disagree with each other.
 
-use std::{collections::HashMap, rc::Rc, sync::OnceLock};
+use std::{collections::HashMap, rc::Rc, sync::OnceLock, time::Duration};
 
 use gpui::{
-    Action, App, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu, MenuItem,
-    OperatingSystem, OsAction, SystemMenuType,
+    Action, App, BorrowAppContext, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu,
+    MenuItem, OperatingSystem, OsAction, SystemMenuType,
 };
 use pad_core::{
     command::{Arrangement, Command, LineAction, LineOperation, Motion, Sequence},
@@ -14,7 +14,11 @@ use pad_core::{
     transform::{Blanks, Case, Convert, Digest, Sort, SortKey},
 };
 
-use crate::{editor::Run, state::AppState};
+use crate::{
+    editor::Run,
+    state::{AppState, State},
+    system,
+};
 
 /// What the app does, as opposed to what is done to text.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -77,6 +81,7 @@ pub enum AppCommand {
     SplitRight,
     SplitDown,
     CloseSplit,
+    ScrollTogether,
     ToggleReadOnly,
     FollowFile,
     FullScreen,
@@ -91,6 +96,8 @@ pub enum AppCommand {
     InspectCharacters,
     CopyDataPath,
     AlignTable,
+    OpenLink,
+    PasteFromHistory,
     InsertDate,
     InsertSnippet,
     Complete,
@@ -311,6 +318,7 @@ fn build() -> Vec<Entry> {
     text!("copy-append", "Copy and Append", C::CopyAppend, "cmd-shift-c", "=");
     text!("paste", "Paste", C::Paste, "cmd-v", "ctrl-v, shift-insert");
     text!("paste-plain", "Paste as Typed Text", C::PastePlain, "cmd-shift-v", "=");
+    app!("paste-from-history", "Paste from History…", A::PasteFromHistory, "cmd-alt-v", "=");
     page!("new-line-below", "Insert Line Below", C::NewLineBelow, "cmd-enter", "=");
     page!("new-line-above", "Insert Line Above", C::NewLineAbove, "cmd-shift-enter", "=");
     page!("new-line-plain", "Line Break Without Indent", C::NewLinePlain, "shift-enter", "shift-enter");
@@ -426,6 +434,7 @@ fn build() -> Vec<Entry> {
     app!("go-back", "Back", A::GoBack, "ctrl--", "alt-left");
     app!("go-forward", "Forward", A::GoForward, "ctrl-shift--", "alt-right");
     page!("matching-bracket", "Matching Bracket", C::Move(M::MatchingBracket), "ctrl-m", "ctrl-m");
+    app!("open-link", "Open Link", A::OpenLink, "", "");
     page!("next-change", "Next Change", C::Move(M::NextChange), "ctrl-alt-down", "alt-f5");
     page!("previous-change", "Previous Change", C::Move(M::PreviousChange), "ctrl-alt-up", "alt-shift-f5");
     app!("next-tab", "Next Tab", A::NextTab, "ctrl-tab, cmd-shift-]", "ctrl-tab, ctrl-pagedown");
@@ -476,6 +485,7 @@ fn build() -> Vec<Entry> {
     app!("split-right", "Split Side by Side", A::SplitRight, "cmd-\\", "=");
     app!("split-down", "Split Above and Below", A::SplitDown, "cmd-shift-\\", "=");
     app!("close-split", "Close Split", A::CloseSplit, "", "");
+    app!("scroll-together", "Scroll Both Sides Together", A::ScrollTogether, "", "");
     app!("full-screen", "Full Screen", A::FullScreen, "ctrl-cmd-f", "f11");
     page!("fold", "Fold", C::Fold, "cmd-alt-[", "ctrl-shift-[");
     page!("unfold", "Unfold", C::Unfold, "cmd-alt-]", "ctrl-shift-]");
@@ -834,7 +844,8 @@ pub const MENUS: &[Layout] = &[
     (
         "Edit",
         &[
-            "undo", "redo", "-", "cut", "copy", "copy-append", "paste", "paste-plain", "-",
+            "undo", "redo", "-", "cut", "copy", "copy-append", "paste", "paste-plain",
+            "paste-from-history", "-",
             "indent", "outdent", "toggle-comment", "toggle-block-comment", "-",
             "Lines:", "duplicate-lines", "delete-lines", "move-lines-up", "move-lines-down",
             "join-lines", "new-line-below", "new-line-above", "-", "reverse-lines",
@@ -883,7 +894,7 @@ pub const MENUS: &[Layout] = &[
             "toggle-sidebar", "show-files", "show-symbols", "show-bookmarks", "-", "toggle-map",
             "toggle-wrap", "toggle-line-numbers", "toggle-invisibles", "toggle-ruler", "-",
             "zoom-in", "zoom-out", "zoom-reset", "choose-theme", "-", "split-right",
-            "split-down", "close-split", "-",
+            "split-down", "close-split", "scroll-together", "-",
             "Folding:", "fold", "unfold", "fold-all", "unfold-all", "-", "fold-level-1",
             "fold-level-2", "fold-level-3", ".",
             "follow-file", "toggle-read-only", "-", "full-screen",
@@ -893,8 +904,8 @@ pub const MENUS: &[Layout] = &[
         "Go",
         &[
             "command-palette", "go-to-file", "go-to-symbol", "go-to-line", "-", "go-back",
-            "go-forward", "-", "matching-bracket", "next-change", "previous-change", "-",
-            "next-tab", "previous-tab", "other-side",
+            "go-forward", "-", "matching-bracket", "open-link", "next-change",
+            "previous-change", "-", "next-tab", "previous-tab", "other-side",
         ],
     ),
     (
@@ -908,6 +919,40 @@ pub const MENUS: &[Layout] = &[
     ),
 ];
 
+/// What can be switched on and off. These have a check mark in the menus while
+/// they are on.
+pub const SWITCHES: &[&str] = &[
+    "toggle-sidebar",
+    "toggle-map",
+    "toggle-wrap",
+    "toggle-line-numbers",
+    "toggle-invisibles",
+    "toggle-ruler",
+    "scroll-together",
+    "follow-file",
+    "toggle-read-only",
+    "full-screen",
+    "record-macro",
+];
+
+/// Changes the check marks in the menus to what is on in the window in front.
+pub fn show_switches(on: Vec<&'static str>, cx: &mut App) {
+    cx.update_global(|state: &mut State, _| state.switched_on = on);
+    mark_menu_bar(cx);
+}
+
+/// The menus that the system shows have to be told.
+fn mark_menu_bar(cx: &App) {
+    if cfg!(target_os = "macos") {
+        let on = &cx.state().switched_on;
+        let marks: Vec<(&str, bool)> = SWITCHES
+            .iter()
+            .filter_map(|id| Some((find(id)?.title, on.contains(id))))
+            .collect();
+        system::mark_menu_items(&marks);
+    }
+}
+
 /// A line of a menu, for drawing menus where the system does not.
 #[derive(Clone)]
 pub enum MenuLine {
@@ -916,11 +961,24 @@ pub enum MenuLine {
         title: String,
         what: What,
         keys: Option<String>,
+        is_on: bool,
     },
     Submenu {
         title: &'static str,
         lines: Vec<MenuLine>,
     },
+}
+
+impl MenuLine {
+    /// Something that is not in the table.
+    pub fn new(title: String, command: AppCommand) -> Self {
+        Self::Item {
+            title,
+            what: What::App(command),
+            keys: None,
+            is_on: false,
+        }
+    }
 }
 
 /// The menus with everything in them that depends on the moment: recent files,
@@ -953,6 +1011,7 @@ fn lines(ids: &mut dyn Iterator<Item = &'static str>, cx: &App) -> Vec<MenuLine>
                             title: entry.title.to_owned(),
                             what: entry.what.clone(),
                             keys: entry.keys(&settings).into_iter().next(),
+                            is_on: cx.state().switched_on.contains(&entry.id),
                         });
                     }
                 }
@@ -960,6 +1019,16 @@ fn lines(ids: &mut dyn Iterator<Item = &'static str>, cx: &App) -> Vec<MenuLine>
         }
     }
     result
+}
+
+/// Makes the menu bar anew soon, because recent files are in it. Each time
+/// costs a little memory for good, so it waits until no more files are opened.
+pub fn refresh_menus(cx: &mut App) {
+    let making = cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_secs(1)).await;
+        cx.update(set_menus);
+    });
+    cx.update_global(|state: &mut State, _| state.making_menus = Some(making));
 }
 
 /// Gives the system the menus for its menu bar.
@@ -1032,6 +1101,16 @@ pub fn set_menus(cx: &mut App) {
         ),
     );
     cx.set_menus(all);
+    // What is always the same there. The system adds recent files and the open
+    // windows.
+    cx.set_dock_menu(
+        ["new-note", "new-window"]
+            .into_iter()
+            .flat_map(single)
+            .collect(),
+    );
+    system::finish_menu_bar();
+    mark_menu_bar(cx);
 }
 
 #[cfg(test)]

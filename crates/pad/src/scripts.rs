@@ -15,7 +15,7 @@ use gpui::App;
 use pad_core::{Edit, Selections, Text, storage::explain};
 
 use crate::{
-    commands::{AppCommand, MenuLine, What},
+    commands::{AppCommand, MenuLine},
     macros::{folder_for, is_file_name, names},
 };
 
@@ -28,20 +28,13 @@ pub fn all(cx: &App) -> Vec<String> {
 }
 
 pub fn menu_lines(cx: &App) -> Vec<MenuLine> {
-    let item = |name: String| MenuLine::Item {
-        title: title(&name),
-        what: What::App(AppCommand::RunScript(name)),
-        keys: None,
-    };
+    let item = |name: String| MenuLine::new(title(&name), AppCommand::RunScript(name));
     let mut lines: Vec<MenuLine> = all(cx).into_iter().map(item).collect();
     if !lines.is_empty() {
         lines.push(MenuLine::Separator);
     }
-    lines.push(MenuLine::Item {
-        title: "Open Scripts Folder".to_owned(),
-        what: What::App(AppCommand::OpenScripts),
-        keys: None,
-    });
+    let folder = MenuLine::new("Open Scripts Folder".to_owned(), AppCommand::OpenScripts);
+    lines.push(folder);
     lines
 }
 

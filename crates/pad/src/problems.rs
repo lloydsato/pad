@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use gpui::{App, BorrowAppContext, Div, ParentElement, Role, Stateful, Styled, prelude::*, px};
+use gpui::{App, BorrowAppContext, Div, Role, Stateful, Styled, prelude::*};
 
 use crate::{
     assets::Icon,
@@ -65,27 +65,22 @@ pub fn forget(which: impl Fn(&Problem) -> bool, cx: &mut App) {
 pub fn bar(cx: &App) -> Option<Stateful<Div>> {
     let skin = cx.skin();
     let problem = cx.state().problems.first()?.clone();
-    let button = |id: &'static str, title: &'static str| {
-        ui::button(id, title, false, cx)
-            .h(px(28.0))
-            .rounded(px(7.0))
-    };
     let text = problem.text();
     let Problem { about, file, .. } = problem;
+    let open = file.map(|file| {
+        ui::button("open-problem", "Open File", false, cx).on_click(move |_, window, cx| {
+            let open = AppCommand::OpenPath(file.clone());
+            window.dispatch_action(Box::new(Do(open)), cx);
+        })
+    });
+    let fine = ui::button("forget-problem", "OK", false, cx).on_click(move |_, _, cx| {
+        forget(|problem| problem.about == about, cx);
+    });
     Some(
-        ui::notice(Icon::Alert, &text, &skin)
+        ui::notice(Icon::Alert, &text, open.into_iter().chain([fine]), &skin)
             .id("problem")
             .role(Role::Alert)
             .named(text)
-            .border_t_1()
-            .children(file.map(|file| {
-                button("open-problem", "Open File").on_click(move |_, window, cx| {
-                    let open = AppCommand::OpenPath(file.clone());
-                    window.dispatch_action(Box::new(Do(open)), cx);
-                })
-            }))
-            .child(button("forget-problem", "OK").on_click(move |_, _, cx| {
-                forget(|problem| problem.about == about, cx);
-            })),
+            .border_t_1(),
     )
 }

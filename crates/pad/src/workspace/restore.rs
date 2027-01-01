@@ -459,7 +459,7 @@ pub fn open_window(
     let bounds = place(state, cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
-        window_min_size: Some(size(px(420.0), px(300.0))),
+        window_min_size: Some(frame::smallest(420.0, 300.0)),
         titlebar: Some(TitlebarOptions {
             title: Some("Pad".into()),
             appears_transparent: true,

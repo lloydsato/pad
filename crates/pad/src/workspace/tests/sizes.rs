@@ -1,0 +1,600 @@
+//! The windows at every size, from the smallest to the largest: nothing is cut
+//! off, squeezed or on top of something else, and what does not fit can be
+//! scrolled to.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use gpui::{Decorations, Tiling};
+
+use super::*;
+use crate::ui::names::{self, Place};
+
+/// Less than this is a matter of rounding.
+const SLACK: Pixels = px(1.0);
+
+/// Sizes from the largest to `least`, close together where little fits.
+/// `EVERY_WIDTH=1` tries all of them, which takes a while.
+fn sizes((width, height): (usize, usize)) -> Vec<(f32, f32)> {
+    let step = match std::env::var_os("EVERY_WIDTH") {
+        Some(_) => 1,
+        None => 17,
+    };
+    let narrow = (width..1120).step_by(step);
+    let widths = narrow.chain([1120, 1280, 1440, 1920, 2560, 3440]);
+    let heights = [height, 420.max(height), 560, 800, 1300];
+    let mut sizes: Vec<(f32, f32)> = widths
+        .enumerate()
+        .map(|(index, width)| (width as f32, heights[index % heights.len()] as f32))
+        .chain(heights.map(|height| (width as f32, height as f32)))
+        .chain([(3440.0, 1300.0)])
+        .collect();
+    sizes.reverse();
+    sizes
+}
+
+fn visible(place: &Place) -> Bounds<Pixels> {
+    place.bounds.intersect(&place.opening)
+}
+
+fn is_inside(inner: &Bounds<Pixels>, outer: &Bounds<Pixels>) -> bool {
+    inner.left() >= outer.left() - SLACK
+        && inner.right() <= outer.right() + SLACK
+        && inner.top() >= outer.top() - SLACK
+        && inner.bottom() <= outer.bottom() + SLACK
+}
+
+fn is_cut_at_a_side(place: &Place) -> bool {
+    visible(place).size.width < place.bounds.size.width - SLACK
+}
+
+fn is_cut_above_or_below(place: &Place) -> bool {
+    visible(place).size.height < place.bounds.size.height - SLACK
+}
+
+/// What a control says, and not a control of its own.
+fn is_text(place: &Place) -> bool {
+    place.name.starts_with("the text ")
+}
+
+impl Bench {
+    /// Draws a window, and tells where everything is.
+    fn places(&mut self, window: AnyWindowHandle) -> Vec<Place> {
+        let draw = |_: gpui::AnyView, window: &mut Window, cx: &mut App| {
+            names::take_places();
+            window.draw(cx).clear(cx);
+            names::take_places()
+        };
+        self.cx.update_window(window, draw).unwrap()
+    }
+
+    fn scroll(&mut self, window: AnyWindowHandle, position: Point<Pixels>, by: Pixels) {
+        let mut cx = gpui::VisualTestContext::from_window(window, &self.cx);
+        cx.simulate_mouse_move(position, None, Modifiers::none());
+        cx.simulate_event(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), by)),
+            ..Default::default()
+        });
+    }
+
+    /// Whether scrolling brings something into view that is cut off.
+    fn can_be_reached(&mut self, window: AnyWindowHandle, place: &Place) -> bool {
+        let opening = place.opening;
+        let by = match place.bounds.bottom() > opening.bottom() {
+            true => opening.bottom() - place.bounds.bottom(),
+            false => opening.top() - place.bounds.top(),
+        };
+        self.scroll(window, opening.center(), by);
+        let places = self.places(window);
+        self.scroll(window, opening.center(), -by);
+        let found = places.iter().filter(|found| found.name == place.name);
+        let found: Vec<&Place> = found.collect();
+        let is_shown = found.iter().any(|place| !is_cut_above_or_below(place));
+        if !is_shown {
+            println!("scrolled by {by:?}, it goes from {place:?} to {found:?}");
+        }
+        is_shown
+    }
+
+    /// The names of all tabs, and where the active one is. After scrolling by
+    /// hand it may be anywhere, until the app brings it into view again.
+    fn tabs(&mut self) -> (BTreeSet<String>, Option<Bounds<Pixels>>) {
+        let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            let tabs = workspace.tabs.iter();
+            let names = tabs.clone().map(|tab| tab.name(cx).to_string()).collect();
+            let active = workspace.active_tab().map(|tab| tab.id);
+            let index = tabs.clone().position(|tab| Some(tab.id) == active);
+            let strip = &workspace.tab_scroll;
+            let place = index.and_then(|index| strip.bounds_for_item(index));
+            let place = place.map(|place| place + strip.offset());
+            (names, place, workspace.tabs_look, strip.offset().x)
+        };
+        let (names, active, look, offset) = self.window.update(&mut self.cx, look).unwrap();
+        let is_scrolled = match self.strip {
+            Some((before, was_at, was_scrolled)) if before == look => {
+                was_scrolled || was_at != offset
+            }
+            _ => false,
+        };
+        self.strip = Some((look, offset, is_scrolled));
+        (names, active.filter(|_| !is_scrolled))
+    }
+
+    /// What is wrong with how a window looks, and everything that was looked at.
+    pub(super) fn look_at(&mut self, window: AnyWindowHandle) -> (BTreeSet<String>, Vec<Place>) {
+        let mut places = self.places(window);
+        let mut faults = BTreeSet::new();
+        let again = self.places(window);
+        if again != places {
+            let gone = places.iter().filter(|place| !again.contains(place));
+            let new = again.iter().filter(|place| !places.contains(place));
+            let (gone, new) = (gone.take(4), new.take(4));
+            println!("gone: {:?}", gone.collect::<Vec<_>>());
+            println!("new: {:?}", new.collect::<Vec<_>>());
+            faults.insert("The window looks different when it is drawn again".to_owned());
+        }
+        let (tabs, active) = self.tabs();
+        let inset =
+            |_: gpui::AnyView, window: &mut Window, _: &mut App| crate::frame::inset(window);
+        let strip = self.cx.update_window(window, inset).unwrap().y + px(44.0);
+        let is_main = window == self.window.into();
+        let is_tab = |place: &Place| {
+            let name = place.name.trim_start_matches("Close ");
+            let name = name.trim_end_matches(", unsaved changes");
+            is_main && place.bounds.top() < strip && tabs.contains(name)
+        };
+        // Tabs may be scrolled away, unless they are the active one.
+        let is_active =
+            |place: &Place| active.is_some_and(|active| active.contains(&place.bounds.center()));
+        let may_be_cut = |place: &Place| is_tab(place) && !is_active(place);
+        let is_end = |place: &Place| ["Earlier Tabs", "Later Tabs"].contains(&&*place.name);
+        // What lies over everything else is looked at alone.
+        let is_above = |place: &Place| place.name == "above the rest";
+        if let Some(above) = places.iter().rposition(is_above) {
+            places.drain(..=above);
+        }
+        for place in &places {
+            let (name, size) = (&place.name, place.bounds.size);
+            if is_cut_at_a_side(place) && !may_be_cut(place) {
+                faults.insert(format!("“{name}” is cut off at a side"));
+            }
+            if size.width < px(place.least) - SLACK || size.height < px(14.0) {
+                faults.insert(format!("“{name}” is squeezed"));
+            }
+        }
+        for (index, one) in places.iter().enumerate() {
+            for other in &places[index + 1..] {
+                let (a, b) = (visible(one), visible(other));
+                let both = a.intersect(&b).size;
+                let is_over = both.width > SLACK && both.height > SLACK;
+                let is_meant = may_be_cut(one) && is_end(other);
+                if is_over && !is_meant && !is_inside(&a, &b) && !is_inside(&b, &a) {
+                    let (one, other) = (&one.name, &other.name);
+                    faults.insert(format!("“{one}” and “{other}” are on top of each other"));
+                }
+            }
+        }
+        // The last of what is cut off in each place that scrolls.
+        let mut cut: Vec<&Place> = places
+            .iter()
+            .filter(|place| !is_text(place) && !is_tab(place))
+            .filter(|place| is_cut_above_or_below(place))
+            .collect();
+        cut.sort_by(|a, b| b.bounds.bottom().partial_cmp(&a.bounds.bottom()).unwrap());
+        let mut looked: Vec<Bounds<Pixels>> = Vec::new();
+        for place in cut {
+            if !looked.contains(&place.opening) {
+                looked.push(place.opening);
+                if !self.can_be_reached(window, place) {
+                    faults.insert(format!("“{}” cannot be reached", place.name));
+                }
+            }
+        }
+        (faults, places)
+    }
+}
+
+/// One window, to be looked at in many sizes.
+struct Gallery {
+    bench: Bench,
+    window: AnyWindowHandle,
+    least: (usize, usize),
+    /// How high everything with a name is where there is room enough. Nothing
+    /// for what contains something else, which can grow.
+    heights: BTreeMap<String, Vec<Option<Pixels>>>,
+    faults: BTreeMap<String, Vec<(f32, f32)>>,
+}
+
+impl Gallery {
+    fn new(bench: Bench) -> Self {
+        Self {
+            window: bench.window.into(),
+            bench,
+            least: (420, 300),
+            heights: BTreeMap::new(),
+            faults: BTreeMap::new(),
+        }
+    }
+
+    fn resize(&mut self, (width, height): (f32, f32)) {
+        let margins = self.bench.cx.update_window(self.window, |_, window, _| {
+            window.viewport_size() - crate::frame::size(window)
+        });
+        let size = size(px(width), px(height)) + margins.unwrap();
+        self.bench.cx.simulate_window_resize(self.window, size);
+        self.bench.settle();
+    }
+
+    fn look(&mut self, size: (f32, f32)) {
+        self.resize(size);
+        let (mut faults, places) = self.bench.look_at(self.window);
+        for place in &places {
+            let (name, height) = (&place.name, place.bounds.size.height);
+            let usual = self.heights.entry(name.clone()).or_insert_with(|| {
+                let same = places.iter().filter(|other| other.name == *name);
+                let height = |place: &Place| {
+                    let is_in = |other: &&Place| is_inside(&other.bounds, &place.bounds);
+                    let is_alone = places.iter().filter(is_in).count() == 1;
+                    is_alone.then_some(place.bounds.size.height)
+                };
+                same.map(height).collect()
+            });
+            let is_usual =
+                |usual: &Option<Pixels>| usual.is_none_or(|usual| (usual - height).abs() <= SLACK);
+            // Only a text can take more lines where it is narrow.
+            if !is_text(place) && !usual.iter().any(is_usual) {
+                faults.insert(format!("“{name}” is not always as high"));
+            }
+        }
+        for fault in faults {
+            self.faults.entry(fault).or_default().push(size);
+        }
+    }
+
+    /// Looks at everything there is at all sizes.
+    fn walk(&mut self, what: &str) {
+        self.heights.clear();
+        for size in sizes(self.least) {
+            self.look(size);
+        }
+        let faults = std::mem::take(&mut self.faults);
+        for (fault, sizes) in &faults {
+            let (widest, narrowest) = (sizes[0], sizes[sizes.len() - 1]);
+            println!(
+                "{what}: {fault}, {} times from {widest:?} to {narrowest:?}",
+                sizes.len()
+            );
+        }
+        assert!(faults.is_empty(), "{what}");
+    }
+}
+
+const LONG: &str = "a-component-with-a-very-long-name.integration.test.tsx";
+const REPORT: &str = "Quarterly Report (final) (really final) 2026-12-31.md";
+const DEEP: &str = "deep/down/in/many/folders/inside of/each other";
+const JAPANESE: &str = "とても長い名前のファイルがここにあります.txt";
+
+impl Bench {
+    /// A project with names as people really have them.
+    fn with_long_names(cx: &mut TestAppContext) -> Self {
+        let mut bench = Self::new(cx);
+        let folder = bench
+            .files
+            .path()
+            .join("a folder with a rather long name as well");
+        let deep = folder.join(DEEP);
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("found.rs"), CODE).unwrap();
+        for name in [LONG, REPORT, JAPANESE] {
+            fs::write(bench.files.path().join(name), CODE).unwrap();
+            fs::write(folder.join(name), PROSE).unwrap();
+        }
+        let files = bench.files.path().to_owned();
+        bench.run(A::OpenPath(files));
+        bench
+    }
+}
+
+/// Changes what a document was read from, as another app would.
+fn write_over(bench: &mut Bench, name: &str) {
+    bench.wait(1000);
+    fs::write(bench.files.path().join(name), "something else\n").unwrap();
+    bench.wait(5000);
+}
+
+#[gpui::test]
+fn nothing_open(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    Gallery::new(bench).walk("nothing open yet");
+    bench = Bench::with_long_names(cx);
+    for name in [LONG, REPORT, JAPANESE, "main.rs", "data.json"] {
+        bench.open(name);
+        bench.run(A::CloseTab);
+    }
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("files that were open before");
+    gallery.bench.run(A::ToggleSidebar);
+    gallery.walk("files that were open before, without the sidebar");
+}
+
+#[gpui::test]
+fn one_text(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("one text");
+    gallery.bench.run(A::ToggleSidebar);
+    gallery.walk("one text without the sidebar");
+}
+
+#[gpui::test]
+fn folders_in_folders(cx: &mut TestAppContext) {
+    let bench = Bench::with_long_names(cx);
+    let mut gallery = Gallery::new(bench);
+    gallery.resize((1000.0, 1300.0));
+    gallery
+        .bench
+        .press("a folder with a rather long name as well");
+    for name in DEEP.split('/') {
+        gallery.bench.press(name);
+    }
+    let places = gallery.bench.places(gallery.window);
+    assert!(places.iter().any(|place| place.name == "found.rs"));
+    gallery.walk("folders in folders");
+}
+
+#[gpui::test]
+fn many_tabs_with_long_names(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    for name in ["main.rs", REPORT, "data.json", JAPANESE, "table.csv", LONG] {
+        bench.open(name);
+    }
+    bench.type_in("changed");
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("the last of many tabs");
+    gallery.bench.run(A::Tab(2));
+    gallery.walk("one of many tabs");
+    gallery.bench.run(A::SplitRight);
+    gallery.walk("many tabs and two sides");
+    gallery.bench.run(A::CloseSplit);
+    gallery.bench.run(A::SplitDown);
+    gallery.walk("many tabs and one side below the other");
+}
+
+#[gpui::test]
+fn finding_and_replacing(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open(LONG);
+    bench.run(A::Find);
+    bench.type_in("name");
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("finding");
+    gallery.bench.run(A::Replace);
+    gallery.walk("replacing");
+    gallery.bench.run(A::SplitRight);
+    gallery.walk("replacing in one of two sides");
+    gallery.bench.run(A::CloseSplit);
+    gallery.bench.press("Regular Expression");
+    gallery.bench.type_in("(");
+    gallery.walk("replacing with a mistake in the pattern");
+}
+
+#[gpui::test]
+fn finding_in_files(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open(LONG);
+    bench.run(A::FindInFiles);
+    bench.type_in("name");
+    bench.keys("enter");
+    bench.wait(500);
+    let mut gallery = Gallery::new(bench);
+    for width in [180.0, 248.0, 520.0] {
+        let set = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            workspace.sidebar_width = width;
+            cx.notify();
+        };
+        let window = gallery.bench.window;
+        window.update(&mut gallery.bench.cx, set).unwrap();
+        gallery.walk(&format!("matches in files, and {width} for the sidebar"));
+    }
+}
+
+#[gpui::test]
+fn two_texts_compared(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open(LONG);
+    bench.type_in("changed\n");
+    bench.run(A::CompareWithSaved);
+    bench.wait(500);
+    Gallery::new(bench).walk("a comparison");
+}
+
+#[gpui::test]
+fn changes_by_another_app(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open(LONG);
+    bench.type_in("changed");
+    write_over(&mut bench, LONG);
+    assert!(bench.place_of("Keep Mine", bench.window.into()).is_some());
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("changed by another app");
+    gallery.bench.run(A::SplitRight);
+    gallery.walk("changed by another app, on two sides");
+    gallery.bench.run(A::CloseSplit);
+    gallery.bench.run(A::SplitDown);
+    gallery.walk("changed by another app, above and below");
+    gallery.bench.run(A::CloseSplit);
+    gallery.bench.run(A::Replace);
+    gallery.walk("changed by another app while replacing");
+    gallery.bench.run(A::FindInFiles);
+    gallery.bench.type_in("name");
+    gallery.bench.keys("enter");
+    gallery.bench.wait(500);
+    gallery.walk("changed by another app while searching in files");
+}
+
+#[gpui::test]
+fn messages_and_mistakes(cx: &mut TestAppContext) {
+    let bench = Bench::with_long_names(cx);
+    let settings = bench.home.path().join("settings.toml");
+    fs::write(&settings, "# Mine\ntab-width = 3\nfont = \n").unwrap();
+    let mut bench = bench.restart();
+    bench.open(LONG);
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("a mistake in the settings");
+    gallery.bench.press("OK");
+    gallery.bench.run(A::RecordMacro);
+    for _ in 0..12 {
+        gallery.bench.type_in("x");
+        gallery.bench.edit(Command::Move(Motion::Left));
+    }
+    gallery.walk("recording");
+    let say = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let text = "“a-component-with-a-very-long-name.integration.test.tsx” could not be saved: \
+            there is no space left on the disk";
+        workspace.say(text.to_owned(), true, cx);
+    };
+    let window = gallery.bench.window;
+    window.update(&mut gallery.bench.cx, say).unwrap();
+    gallery.walk("a long message while recording");
+}
+
+#[gpui::test]
+fn the_other_parts_of_the_sidebar(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open(LONG);
+    bench.edit(Command::ToggleBookmark);
+    bench.run(A::ShowSymbols);
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("symbols");
+    gallery.bench.run(A::ShowBookmarks);
+    gallery.walk("bookmarks");
+}
+
+/// What opens above everything else.
+#[gpui::test]
+fn lists_and_menus(cx: &mut TestAppContext) {
+    for (command, text, what) in [
+        (A::Palette, "", "the palette"),
+        (A::Palette, "line", "commands with a word"),
+        (A::Palette, "nothing like this", "nothing found"),
+        (A::GoToFile, "a", "files"),
+        (A::GoToSymbol, "", "symbols of a text"),
+        (A::ChooseEncoding, "", "encodings"),
+        (A::ChooseLanguage, "", "languages"),
+        (A::ChooseTheme, "", "themes"),
+        (A::Versions, "", "older versions"),
+    ] {
+        let mut bench = Bench::with_long_names(cx);
+        bench.open(LONG);
+        bench.type_in("changed");
+        bench.run(A::Save);
+        bench.wait(1000);
+        let mut gallery = Gallery::new(bench);
+        gallery.bench.run(command);
+        gallery.bench.type_in(text);
+        gallery.walk(what);
+    }
+}
+
+impl Gallery {
+    fn click_at(&mut self, x: f32, y: f32, button: MouseButton) {
+        let window = self.window;
+        self.bench.click_in(window, point(px(x), px(y)), button, 1);
+        self.bench.settle();
+    }
+}
+
+#[gpui::test]
+fn menus(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    for name in ["main.rs", REPORT, LONG] {
+        bench.open(name);
+    }
+    let mut gallery = Gallery::new(bench);
+    gallery.resize((900.0, 600.0));
+    gallery.click_at(600.0, 200.0, MouseButton::Right);
+    gallery.walk("the menu of a text");
+    gallery.bench.keys("escape");
+    gallery.bench.open(LONG);
+    gallery.resize((900.0, 600.0));
+    let tab = gallery
+        .bench
+        .places(gallery.window)
+        .into_iter()
+        .find(|place| place.name == LONG);
+    let tab = tab.unwrap().bounds.center();
+    gallery.click_at(tab.x.into(), tab.y.into(), MouseButton::Right);
+    gallery.walk("the menu of a tab");
+    gallery.bench.keys("escape");
+    if !cfg!(target_os = "macos") {
+        gallery.resize((900.0, 600.0));
+        gallery.bench.press("Menu");
+        gallery.walk("the menu of the window");
+        for _ in 0..8 {
+            gallery.bench.keys("down right");
+            gallery.walk("a menu in the menu of the window");
+            gallery.bench.keys("left");
+        }
+    }
+}
+
+#[gpui::test]
+fn questions(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.cx.update(question::draw_here);
+    bench.open(LONG);
+    bench.type_in("changed");
+    bench.run(A::CloseTab);
+    Gallery::new(bench).walk("a question");
+}
+
+#[gpui::test]
+fn suggestions(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open("main.rs");
+    bench.type_in("na");
+    bench.wait(500);
+    Gallery::new(bench).walk("suggestions");
+}
+
+#[gpui::test]
+fn settings(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.run(A::Settings);
+    let window = bench.settings_window().expect("no settings window");
+    let mut gallery = Gallery::new(bench);
+    (gallery.window, gallery.least) = (window.into(), (740, 440));
+    for section in Section::ALL {
+        gallery
+            .bench
+            .cx
+            .update(|cx| crate::preferences::open(section, cx));
+        gallery.walk(&format!("the settings, {section:?}"));
+    }
+    gallery.bench.cx.simulate_input(window.into(), "line");
+    gallery.walk("found in the settings");
+}
+
+/// Where the desktop leaves it to the app to draw the borders of its windows.
+#[gpui::test]
+fn with_borders_of_its_own(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.cx.update(question::draw_here);
+    bench.open("main.rs");
+    bench.open(LONG);
+    bench.type_in("changed");
+    let borders = Decorations::Client {
+        tiling: Tiling::default(),
+    };
+    let window = bench.window.into();
+    bench.cx.simulate_window_decorations_change(window, borders);
+    bench.settle();
+    let mut gallery = Gallery::new(bench);
+    gallery.walk("one text");
+    gallery.bench.run(A::Palette);
+    gallery.walk("the palette");
+    gallery.bench.keys("escape");
+    gallery.bench.run(A::CloseTab);
+    gallery.walk("a question");
+}

@@ -12,7 +12,13 @@ mod sidebar;
 mod tests;
 mod tree;
 
-use std::{ops::Range, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    hash::{Hash, Hasher},
+    ops::Range,
+    path::PathBuf,
+    rc::Rc,
+    time::Duration,
+};
 
 use gpui::{
     Anchor, App, AppContext, BorrowAppContext, Context, Entity, FocusHandle, Focusable, Pixels,
@@ -22,6 +28,7 @@ use pad_core::{
     Selection, Selections,
     command::Command,
     editor::Times,
+    links::{link_at, whole_address},
     session::remember,
     settings::{Invisibles, LineNumbers, Wrap},
 };
@@ -34,9 +41,9 @@ pub use sidebar::file_icon;
 
 use crate::{
     buffer::{Buffer, BufferEvent},
-    commands::{AppCommand, Do, MenuLine, What},
+    commands::{AppCommand, Do, MenuLine, refresh_menus},
     compare::CompareView,
-    editor::{EditorView, Kind, Run, ViewEvent},
+    editor::{EditorView, Kind, Position, Run, ViewEvent},
     frame::Grip,
     macros,
     menu::{Closed, Line, Menu},
@@ -106,6 +113,8 @@ pub struct Workspace {
     split_down: bool,
     /// How much of the page the first side gets.
     split: f32,
+    /// Both sides are scrolled together, this many rows apart.
+    apart: Option<f64>,
     pub folders: Vec<PathBuf>,
     sidebar: Entity<Sidebar>,
     sidebar_open: bool,
@@ -129,10 +138,13 @@ pub struct Workspace {
     /// What was closed last, newest at the end.
     closed: Vec<files::ClosedTab>,
     tab_scroll: ScrollHandle,
-    /// How much room there was for tabs when they were drawn last.
-    tab_room: f32,
+    /// Stands for what the tabs looked like when the active one was brought into
+    /// view last.
+    tabs_look: u64,
     focus: FocusHandle,
     page_bounds: Option<gpui::Bounds<Pixels>>,
+    /// Where both sides of a split page are, without what is above and below.
+    sides_bounds: Option<gpui::Bounds<Pixels>>,
     /// Nothing is in it yet because what was open last time is being read.
     is_loading: bool,
     /// How many files are being read right now.
@@ -188,6 +200,12 @@ impl Workspace {
                 }
                 cx.notify();
             }),
+            // What had the keyboard is gone, such as the sidebar when the window
+            // gets too narrow for it. This is found out while drawing, and the
+            // text takes letters only once it is drawn with the focus.
+            cx.on_focus_lost(window, |_, window, cx| {
+                cx.defer_in(window, |this, window, cx| this.focus_text(window, cx));
+            }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
             }),
@@ -207,6 +225,7 @@ impl Workspace {
             active_pane: 0,
             split_down: false,
             split: 0.5,
+            apart: None,
             folders: Vec::new(),
             sidebar,
             sidebar_open: true,
@@ -227,9 +246,10 @@ impl Workspace {
             forward: Vec::new(),
             closed: Vec::new(),
             tab_scroll: ScrollHandle::new(),
-            tab_room: 0.0,
+            tabs_look: 0,
             focus: cx.focus_handle(),
             page_bounds: None,
+            sides_bounds: None,
             is_loading: true,
             opening: 0,
             is_looking: false,
@@ -433,6 +453,23 @@ impl Workspace {
         }
     }
 
+    /// Does that whenever something was different the last time: how much room
+    /// there is, which tab is active, or how wide the tabs are. In between the
+    /// strip can be scrolled to any other tab.
+    fn keep_tab_in_view(&mut self, room: f32, cx: &App) {
+        let mut hasher = rustc_hash::FxHasher::default();
+        room.to_bits().hash(&mut hasher);
+        self.active_tab().map(|tab| tab.id).hash(&mut hasher);
+        for tab in &self.tabs {
+            (tab.id, tab.name(cx), tab.is_preview).hash(&mut hasher);
+        }
+        let look = hasher.finish();
+        if self.tabs_look != look {
+            self.tabs_look = look;
+            self.reveal_tab();
+        }
+    }
+
     /// Shows a tab on the active side.
     pub fn activate(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.show_in_pane(self.active_pane, id, window, cx);
@@ -488,7 +525,44 @@ impl Workspace {
                 self.panes[pane].views.push((id, view, subscription));
             }
         }
+        // Other texts go together from where they are now.
+        self.apart = self.apart.and_then(|_| self.measure_apart(cx));
         cx.notify();
+    }
+
+    /// The texts on both sides, while the page is split.
+    fn both_views(&self, cx: &App) -> Option<[Entity<EditorView>; 2]> {
+        Some([self.view_in(0, cx)?, self.view_in(1, cx)?])
+    }
+
+    /// How many rows further down the second side is than the first.
+    fn measure_apart(&self, cx: &App) -> Option<f64> {
+        let [first, second] = self.both_views(cx)?;
+        Some(second.read(cx).position().row - first.read(cx).position().row)
+    }
+
+    /// Lets the other side follow one that was scrolled. It waits at its ends
+    /// until the distance fits again.
+    fn scroll_along(&mut self, view: &Entity<EditorView>, cx: &mut Context<Self>) {
+        let (Some(apart), Some([first, second])) = (self.apart, self.both_views(cx)) else {
+            return;
+        };
+        let (other, apart) = match *view == first {
+            true => (second, apart),
+            false => (first, -apart),
+        };
+        let row = view.read(cx).position().row + apart;
+        other.update(cx, |other, cx| {
+            let last = other.frame().map_or(row, |frame| frame.last_position);
+            let row = row.clamp(0.0, last.max(0.0));
+            other.set_position(
+                Position {
+                    row,
+                    ..other.position()
+                },
+                cx,
+            );
+        });
     }
 
     pub fn watch_view(
@@ -534,6 +608,7 @@ impl Workspace {
                 cx.notify();
             }
             ViewEvent::Scrolled => {
+                self.scroll_along(view, cx);
                 schedule_session_save(cx);
                 if let Some((palette, _)) = &self.palette {
                     palette.update(cx, |_, cx| cx.notify());
@@ -671,6 +746,7 @@ impl Workspace {
             let kept = self.panes.swap_remove(self.active_pane);
             self.panes = vec![kept];
             self.active_pane = 0;
+            self.apart = None;
             self.focus_text(window, cx);
             schedule_session_save(cx);
             cx.notify();
@@ -855,9 +931,9 @@ impl Workspace {
                 lines: highlights,
             },
         ];
-        if let Some(link) = link_at_caret(view, cx) {
+        if link_at_caret(view, cx).is_some() {
             lines.insert(0, Line::Separator);
-            lines.insert(0, Line::new("Open Link", move |_, cx| cx.open_url(&link)));
+            lines.insert(0, Line::command("open-link", cx));
         }
         self.open_menu(lines, position, Anchor::TopLeft, window, cx);
     }
@@ -1035,6 +1111,16 @@ impl Workspace {
             A::SplitRight => self.split(false, window, cx),
             A::SplitDown => self.split(true, window, cx),
             A::CloseSplit => self.close_split(window, cx),
+            A::ScrollTogether => {
+                if self.panes.len() > 1 {
+                    self.apart = match self.apart {
+                        None => self.measure_apart(cx),
+                        Some(_) => None,
+                    };
+                } else {
+                    self.say("The page is not split", true, cx);
+                }
+            }
             A::ToggleReadOnly => {
                 if let Some(buffer) = self.active_buffer() {
                     buffer.update(cx, |buffer, cx| {
@@ -1055,6 +1141,14 @@ impl Workspace {
             A::Statistics => self.open_palette(Mode::Statistics, window, cx),
             A::InspectCharacters => self.open_palette(Mode::Characters, window, cx),
             A::CopyDataPath => self.copy_data_path(cx),
+            A::OpenLink => {
+                let link = self.active_view(cx);
+                match link.and_then(|view| link_at_caret(&view, cx)) {
+                    Some(link) => cx.open_url(&link),
+                    None => self.say("There is no web address at the cursor", true, cx),
+                }
+            }
+            A::PasteFromHistory => self.open_palette(Mode::Clips, window, cx),
             A::AlignTable => self.align_table(cx),
             A::InsertDate => macros::quietly(cx, |cx| self.insert_date(window, cx)),
             A::InsertSnippet => self.open_palette(Mode::Snippets, window, cx),
@@ -1087,6 +1181,43 @@ impl Workspace {
             _ => cx.propagate(),
         }
         cx.notify();
+    }
+
+    /// What is switched on here, for the check marks in the menus.
+    fn switched_on(&self, window: &Window, cx: &App) -> Vec<&'static str> {
+        let settings = cx.settings();
+        let view = self.active_view(cx);
+        let buffer = self.active_buffer();
+        let switches = [
+            ("toggle-sidebar", self.sidebar_shown.is_some()),
+            ("toggle-map", settings.document_map),
+            (
+                "toggle-wrap",
+                view.is_some_and(|view| view.read(cx).is_wrapped(cx)),
+            ),
+            (
+                "toggle-line-numbers",
+                settings.line_numbers != LineNumbers::Off,
+            ),
+            (
+                "toggle-invisibles",
+                settings.invisibles == Invisibles::Always,
+            ),
+            ("toggle-ruler", !settings.rulers.is_empty()),
+            ("scroll-together", self.apart.is_some()),
+            (
+                "follow-file",
+                self.active_tab().is_some_and(|tab| tab.follows),
+            ),
+            (
+                "toggle-read-only",
+                buffer.is_some_and(|buffer| buffer.read(cx).document.read_only),
+            ),
+            ("full-screen", window.is_fullscreen()),
+            ("record-macro", macros::recording(cx).is_some()),
+        ];
+        let on = switches.into_iter().filter(|(_, is_on)| *is_on);
+        on.map(|(id, _)| id).collect()
     }
 
     fn active_path(&self, cx: &App) -> Option<PathBuf> {
@@ -1340,26 +1471,14 @@ fn set_zoom(cx: &mut App, change: impl Fn(f32) -> f32) {
     cx.refresh_windows();
 }
 
-/// A web address around the caret.
+/// A web address at the caret.
 fn link_at_caret(view: &Entity<EditorView>, cx: &App) -> Option<String> {
     let view = view.read(cx);
     let text = view.buffer.read(cx).document.text();
     let head = view.selections().primary().head;
-    let line = text.line_of(head);
-    let content = text.line(line);
-    let at = head - text.line_start(line);
-    let is_break = |c: char| c.is_whitespace() || "\"'<>`()[]{}".contains(c);
-    let start = content[..at].rfind(is_break).map_or(0, |index| {
-        index + content[index..].chars().next().map_or(1, char::len_utf8)
-    });
-    let end = content[at..]
-        .find(is_break)
-        .map_or(content.len(), |index| at + index);
-    let word = content[start..end].trim_end_matches(['.', ',', ';', ':', '!', '?']);
-    let is_link = ["https://", "http://", "mailto:"]
-        .iter()
-        .any(|scheme| word.len() > scheme.len() && word.starts_with(scheme));
-    is_link.then(|| word.to_owned())
+    // Right after its end is close enough.
+    let link = link_at(text, head).or_else(|| link_at(text, text.prev_grapheme(head)))?;
+    Some(whole_address(&text.slice(link)))
 }
 
 /// Remembers where the window in front is, so that the next one can go beside
@@ -1369,18 +1488,20 @@ fn remember_position(window: &Window, cx: &mut App) {
     cx.update_global(|state: &mut State, _| state.place = Some(place));
 }
 
+/// How many of them are in the menu.
+const RECENT_FILES: usize = 12;
+const RECENT_FOLDERS: usize = 6;
+
 /// Recently opened files and folders, for the menu.
 pub fn recent_lines(cx: &App) -> Vec<MenuLine> {
     let session = &cx.state().session;
-    let item = |path: &PathBuf| MenuLine::Item {
-        title: readable_path(path),
-        what: What::App(AppCommand::OpenPath(path.clone())),
-        keys: None,
-    };
-    let mut lines: Vec<MenuLine> = session.recent_files.iter().take(12).map(item).collect();
+    let item =
+        |path: &PathBuf| MenuLine::new(readable_path(path), AppCommand::OpenPath(path.clone()));
+    let files = session.recent_files.iter().take(RECENT_FILES);
+    let mut lines: Vec<MenuLine> = files.map(item).collect();
     if !session.recent_folders.is_empty() {
         lines.push(MenuLine::Separator);
-        lines.extend(session.recent_folders.iter().take(6).map(item));
+        lines.extend(session.recent_folders.iter().take(RECENT_FOLDERS).map(item));
     }
     lines
 }
@@ -1396,12 +1517,17 @@ pub fn readable_path(path: &std::path::Path) -> String {
 pub fn note_recent(path: &std::path::Path, is_folder: bool, cx: &mut App) {
     cx.add_recent_document(path);
     let path = path.to_owned();
-    cx.update_global(|state: &mut State, _| {
-        let list = if is_folder {
-            &mut state.session.recent_folders
+    let has_changed = cx.update_global(|state: &mut State, _| {
+        let (list, shown) = if is_folder {
+            (&mut state.session.recent_folders, RECENT_FOLDERS)
         } else {
-            &mut state.session.recent_files
+            (&mut state.session.recent_files, RECENT_FILES)
         };
+        let before: Vec<PathBuf> = list.iter().take(shown).cloned().collect();
         remember(list, path, 50);
+        list[..list.len().min(shown)] != before
     });
+    if has_changed {
+        refresh_menus(cx);
+    }
 }

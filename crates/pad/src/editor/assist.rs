@@ -24,7 +24,7 @@ use crate::{
     macros::{self, Step},
     skin::ActiveSkin,
     state::AppState,
-    ui::{self, Named},
+    ui::{self, Named, Watched},
 };
 
 /// Something to write, offered below the caret.
@@ -147,6 +147,7 @@ impl EditorView {
         if self.seen == revision {
             return;
         }
+        self.over = super::mouse::Over::Text;
         match document.changes_since(self.seen) {
             Some(list) => {
                 for applied in list {
@@ -683,6 +684,7 @@ impl EditorView {
         .h(px(rows * ROW));
         let popup = div()
             .id("offers")
+            .above_the_rest()
             .role(Role::ListBox)
             .named("Suggestions")
             .occlude()

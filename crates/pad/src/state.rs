@@ -14,6 +14,7 @@ use gpui::{
     WindowAppearance,
 };
 use pad_core::{
+    editor::Clip,
     session::{Session, Store},
     settings::{Appearance, Settings},
     snippets::{self, Snippet},
@@ -65,6 +66,16 @@ pub struct State {
     /// Where the window in front is. Asking the window itself does not work
     /// while it is busy, and a new window is mostly opened from another one.
     pub place: Option<Bounds<Pixels>>,
+    /// What was copied lately, newest first. It is nowhere but here, and gone
+    /// when the app ends.
+    pub clips: Vec<Clip>,
+    /// The commands that are switched on in the window in front, for the check
+    /// marks in the menus.
+    pub switched_on: Vec<&'static str>,
+    /// Makes the menu bar anew in a moment.
+    pub making_menus: Option<Task<()>>,
+    /// Whether what is open is about to be written down.
+    pub saves_session: bool,
     /// What is being written in the background.
     unfinished: Vec<oneshot::Receiver<()>>,
     started: Instant,
@@ -151,6 +162,10 @@ impl State {
             folder,
             buffers: Vec::new(),
             waiting: Vec::new(),
+            clips: Vec::new(),
+            switched_on: Vec::new(),
+            making_menus: None,
+            saves_session: false,
             unfinished: Vec::new(),
             zoom: 1.0,
             place: None,
@@ -261,6 +276,38 @@ pub fn bind_keys(cx: &mut App) {
     problems::forget(|problem| problem.about == IN_SHORTCUTS, cx);
     problems::report(Problem::of(IN_SHORTCUTS, mistakes, Some(&file)), cx);
     crate::commands::set_menus(cx);
+}
+
+/// Keeps what was copied, for pasting it again when something else has been
+/// copied since.
+pub fn remember_clip(clip: Clip, cx: &mut App) {
+    /// More than that is hard to choose from, and too much to hold on to.
+    const MOST: usize = 30;
+    const MOST_BYTES: usize = 16 << 20;
+    if clip.text.is_empty() {
+        return;
+    }
+    cx.update_global(|state: &mut State, _| {
+        let clips = &mut state.clips;
+        clips.retain(|known| known.text != clip.text);
+        // What was added to takes the place of what it was added to.
+        if let Some(last) = clips.first()
+            && clip.text.len() > last.text.len()
+            && clip.text.starts_with(&last.text)
+            && clip.text[last.text.len()..].starts_with(['\n', '\r'])
+        {
+            clips.remove(0);
+        }
+        clips.insert(0, clip);
+        let mut bytes = 0;
+        let fitting = clips.iter().take(MOST).take_while(|clip| {
+            bytes += clip.text.len();
+            bytes <= MOST_BYTES
+        });
+        // The last one stays, however large it is.
+        let kept = fitting.count().max(1);
+        clips.truncate(kept);
+    });
 }
 
 /// Does something in the background that the app waits for before it ends, such

@@ -72,6 +72,7 @@ impl Preferences {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let side = super::side(window);
         let matching = self.matching_commands(query, cx);
         let mut parts = Vec::new();
         let mut group = "";
@@ -88,7 +89,7 @@ impl Preferences {
         if parts.is_empty() {
             return div()
                 .flex_1()
-                .px(px(28.0))
+                .px(px(side))
                 .pt(px(40.0))
                 .text_color(skin.ink_soft)
                 .child(format!("No command has to do with “{query}”"))
@@ -115,7 +116,7 @@ impl Preferences {
                     .into_any_element(),
                 Part::Command(id) => self.shortcut_row(id.to_owned(), None, skin, cx),
             };
-            div().px(px(28.0)).h_full().child(row).into_any_element()
+            div().px(px(side)).h_full().child(row).into_any_element()
         });
         div()
             .flex_1()
@@ -421,7 +422,12 @@ impl Preferences {
     }
 
     /// Says what is going on while a shortcut is being pressed.
-    pub(super) fn capture_bar(&self, skin: &Skin, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn capture_bar(
+        &self,
+        side: f32,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let capture = self.capture.as_ref()?;
         let title = commands::title_of(&capture.id);
         let keys = ui::readable_keys(&capture.keys).join(" ");
@@ -459,7 +465,7 @@ impl Preferences {
             .items_center()
             .gap(px(10.0))
             .min_h(px(54.0))
-            .px(px(28.0))
+            .px(px(side))
             .border_t_1()
             .border_color(skin.line)
             .child(div().flex_1().min_w_0().child(text))

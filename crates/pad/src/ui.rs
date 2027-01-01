@@ -1,12 +1,12 @@
 //! The parts every window is made of.
 
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext, Bounds, BoxShadow, Context, Div, ElementId, Entity, Hsla,
-    IntoElement, KeyContext, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point,
-    Render, Role, SharedString, Stateful, TextRun, Window, anchored, canvas, deferred, div, font,
-    point, prelude::*, px,
+    Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, BoxShadow, Context, Div,
+    ElementId, Entity, Font, FontWeight, Hsla, IntoElement, KeyContext, KeyDownEvent, MouseButton,
+    MouseDownEvent, PathBuilder, Pixels, Point, Render, Role, SharedString, Size, Stateful,
+    TextRun, Window, anchored, canvas, deferred, div, font, point, prelude::*, px,
 };
 
 use crate::{
@@ -23,11 +23,22 @@ pub const FONT: &str = ".SystemUIFont";
 
 /// How wide a line of [`FONT`] is.
 pub fn text_width(text: &str, size: f32, window: &Window) -> f32 {
+    width_of(text, font(FONT), size, window)
+}
+
+/// The same for bolder letters, which are wider.
+pub fn semibold_width(text: &str, size: f32, window: &Window) -> f32 {
+    let mut font = font(FONT);
+    font.weight = FontWeight::SEMIBOLD;
+    width_of(text, font, size, window)
+}
+
+fn width_of(text: &str, font: Font, size: f32, window: &Window) -> f32 {
     // The name of a file can have a line break in it.
     let text = SharedString::from(text.replace(['\n', '\r'], " "));
     let run = TextRun {
         len: text.len(),
-        font: font(FONT),
+        font,
         color: Hsla::default(),
         background_color: None,
         underline: None,
@@ -42,26 +53,94 @@ pub fn text_width(text: &str, size: f32, window: &Window) -> f32 {
 // ----- names --------------------------------------------------------------------
 
 /// What screen readers call an element. Tests find it by that name as well.
-pub trait Named: StatefulInteractiveElement {
+pub trait Named: StatefulInteractiveElement + ParentElement {
     fn named(self, name: impl Into<SharedString>) -> Self {
         let name = name.into();
         #[cfg(test)]
         names::note(&name);
         let selector = name.clone();
         self.debug_selector(move || selector.to_string())
+            .watched(|| name.to_string(), 16.0)
             .aria_label(name)
     }
 }
 
-impl<E: StatefulInteractiveElement> Named for E {}
+impl<E: StatefulInteractiveElement + ParentElement> Named for E {}
+
+/// Lets tests see where something is drawn, and how much of it is visible.
+pub trait Watched: ParentElement + Sized {
+    /// For what lies over everything else, and has to be looked at alone.
+    fn above_the_rest(self) -> Self {
+        self.watched(|| "above the rest".to_owned(), 0.0)
+    }
+
+    /// For a text that makes room for others, but only as long as it can be
+    /// read. Shorter ones are there as a whole.
+    fn readable(self, text: &str) -> Self {
+        self.readable_from(64.0, text)
+    }
+
+    fn readable_from(self, least: f32, text: &str) -> Self {
+        // No letter is narrower than this in tests.
+        let whole = text.chars().count() as f32 * 7.0;
+        self.watched(|| format!("the text {text}"), whole.min(least))
+    }
+
+    #[cfg(test)]
+    fn watched(self, name: impl FnOnce() -> String, least: f32) -> Self {
+        self.child(names::watch(name(), least))
+    }
+
+    #[cfg(not(test))]
+    fn watched(self, _: impl FnOnce() -> String, _: f32) -> Self {
+        self
+    }
+}
+
+impl<E: ParentElement> Watched for E {}
 
 /// Every name there was, for tests that try whatever they find.
 #[cfg(test)]
 pub mod names {
     use std::{cell::RefCell, collections::BTreeSet};
 
+    use gpui::{Bounds, IntoElement, Pixels, canvas, prelude::*};
+
     thread_local! {
         static ALL: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
+        static PLACES: RefCell<Vec<Place>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// Where something was drawn, and through which opening it can be seen.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct Place {
+        pub name: String,
+        /// How narrow it may get.
+        pub least: f32,
+        pub bounds: Bounds<Pixels>,
+        pub opening: Bounds<Pixels>,
+    }
+
+    pub fn watch(name: String, least: f32) -> impl IntoElement {
+        let note = move |bounds, window: &mut gpui::Window, _: &mut gpui::App| {
+            let opening = window.content_mask().bounds;
+            let place = Place {
+                name,
+                least,
+                bounds,
+                opening,
+            };
+            PLACES.with(|places| places.borrow_mut().push(place));
+        };
+        canvas(note, |_, (), _, _| {})
+            .absolute()
+            .inset_0()
+            .size_full()
+    }
+
+    /// Everything that was drawn since the last time, in that order.
+    pub fn take_places() -> Vec<Place> {
+        PLACES.with(|places| places.take())
     }
 
     pub fn note(name: &str) {
@@ -78,7 +157,28 @@ pub mod names {
 
     pub fn forget() {
         ALL.with(|all| all.borrow_mut().clear());
+        take_places();
     }
+}
+
+/// Something that depends on where everything before it was placed, such as what
+/// was scrolled. It is made once that is known, so it is never behind.
+pub fn once_placed<T: 'static>(
+    cx: &mut Context<T>,
+    make: impl FnOnce(&mut T, Bounds<Pixels>, &mut Context<T>) -> AnyElement + 'static,
+) -> gpui::Canvas<Option<AnyElement>> {
+    let this = cx.weak_entity();
+    let make = move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let mut made = this.update(cx, |this, cx| make(this, bounds, cx)).ok()?;
+        let room = bounds.size.map(AvailableSpace::Definite);
+        made.prepaint_as_root(bounds.origin, room, window, cx);
+        Some(made)
+    };
+    canvas(make, |_, made, window, cx| {
+        if let Some(mut made) = made {
+            made.paint(window, cx);
+        }
+    })
 }
 
 // ----- shortcuts ---------------------------------------------------------------
@@ -408,7 +508,7 @@ pub fn button(
         .rounded(px(9.0))
         .border_1()
         .text_size(px(13.0))
-        .font_weight(gpui::FontWeight::MEDIUM)
+        .font_weight(FontWeight::MEDIUM)
         .whitespace_nowrap()
         .map(|this| {
             if is_primary {
@@ -517,6 +617,66 @@ pub fn choices<T: Clone + PartialEq + 'static>(
         }))
 }
 
+/// Shows what is chosen, and opens a list to choose something else from. `open`
+/// is told where it is.
+pub fn drop_down(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    icon: Option<Icon>,
+    cx: &App,
+    open: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let skin = cx.skin();
+    let value = value.into();
+    let ring = outer_focus_ring(&skin, false);
+    let hover = skin.hover;
+    let place = Rc::new(Cell::new(Bounds::default()));
+    let placed = place.clone();
+    div()
+        .id(id)
+        .role(Role::ComboBox)
+        .named(label)
+        .aria_value(value.clone())
+        .tab_index(0)
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(32.0))
+        .pl(px(12.0))
+        .pr(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(skin.line)
+        .bg(skin.field)
+        .text_size(px(13.0))
+        .hover(move |style| style.bg(hover))
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .on_mouse_down(MouseButton::Left, keep_press)
+        .on_click(move |_, window, cx| open(&place.get(), window, cx))
+        .child(
+            canvas(move |bounds, _, _| placed.set(bounds), |_, (), _, _| {})
+                .absolute()
+                .inset_0()
+                .size_full(),
+        )
+        .children(icon.map(|icon| {
+            div()
+                .flex_none()
+                .text_color(skin.ink_soft)
+                .child(icon.sized(14.0))
+        }))
+        .child(div().flex_1().min_w_0().truncate().child(value))
+        .child(
+            div()
+                .flex_none()
+                .text_color(skin.ink_soft)
+                .child(Icon::ChevronDown.sized(14.0)),
+        )
+}
+
 /// The box around a text field, with something in front of it and after it.
 pub fn field_box(
     view: &Entity<EditorView>,
@@ -536,6 +696,7 @@ pub fn field_box(
         .named(label)
         .aria_value(text)
         .flex()
+        .flex_shrink_0()
         .items_center()
         .gap(px(9.0))
         .h(px(34.0))
@@ -580,12 +741,23 @@ impl Rounding {
 }
 
 /// A strip that says something and has buttons for what can be done about it.
-pub fn notice(icon: Icon, text: &str, skin: &Skin) -> Div {
+/// Where it is narrow they go below the text.
+pub fn notice(
+    icon: Icon,
+    text: &str,
+    buttons: impl IntoIterator<Item = Stateful<Div>>,
+    skin: &Skin,
+) -> Div {
+    let buttons = buttons
+        .into_iter()
+        .map(|button| button.h(px(28.0)).rounded(px(7.0)));
     div()
         .flex()
         .flex_none()
+        .flex_wrap()
         .items_center()
-        .gap(px(10.0))
+        .gap_x(px(14.0))
+        .gap_y(px(7.0))
         .w_full()
         .min_h(px(44.0))
         .py(px(7.0))
@@ -593,8 +765,35 @@ pub fn notice(icon: Icon, text: &str, skin: &Skin) -> Div {
         .border_color(skin.line)
         .bg(skin.pens[0].opacity(if skin.is_dark { 0.3 } else { 0.28 }))
         .text_size(px(13.0))
-        .child(icon.show())
-        .child(div().flex_1().min_w_0().child(text.to_owned()))
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                // Less is not worth a place beside the buttons.
+                .flex_basis(px(210.0))
+                .min_w_0()
+                .items_center()
+                .gap(px(10.0))
+                .child(div().flex_none().child(icon.show()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .readable(text)
+                        .child(text.to_owned()),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_initial()
+                .flex_wrap()
+                .min_w_0()
+                .ml_auto()
+                .justify_end()
+                .gap(px(8.0))
+                .children(buttons),
+        )
 }
 
 /// Makes corners round by painting what is outside of them over whatever the
@@ -670,11 +869,60 @@ pub fn popup(
     let everything = div()
         .w(whole.width)
         .h(whole.height)
+        .above_the_rest()
         .occlude()
         .on_any_mouse_down(close)
         .child(panel);
     let origin = point(px(0.0), px(0.0));
     deferred(anchored().position(origin).child(everything)).with_priority(POPUP)
+}
+
+/// Opens a submenu for the line of a menu that it is put into.
+pub fn submenu(menu: impl IntoElement) -> impl IntoElement {
+    let mut menu = menu.into_any_element();
+    let place = move |line: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+        let any = AvailableSpace::MaxContent;
+        let needed = menu.layout_as_root(gpui::size(any, any), window, cx);
+        let room = Bounds::new(frame::inset(window), frame::size(window));
+        let origin = beside(line, needed, room.inset(px(8.0)));
+        menu.prepaint_at(origin, window, cx);
+        menu
+    };
+    let paint = |_, mut menu: AnyElement, window: &mut Window, cx: &mut App| menu.paint(window, cx);
+    let whole = canvas(place, paint).absolute().inset_0().size_full();
+    // Above the lines that come after this one.
+    deferred(whole).with_priority(POPUP)
+}
+
+/// Where a submenu goes: to the right of its line, or to the left if there is
+/// no room for it. If there is none there either, it lies over its menu, but not
+/// over the line that the pointer is on.
+fn beside(line: Bounds<Pixels>, needed: Size<Pixels>, room: Bounds<Pixels>) -> Point<Pixels> {
+    let within = |at: Pixels, from: Pixels, to: Pixels| at.min(to).max(from);
+    let (lowest, highest) = (room.bottom() - needed.height, room.top());
+    let level = within(line.top() - px(5.0), highest, lowest);
+    let (right, left) = (line.right() + px(3.0), line.left() - px(3.0) - needed.width);
+    if right + needed.width <= room.right() {
+        return point(right, level);
+    }
+    if left >= room.left() {
+        return point(left, level);
+    }
+    let is_right = room.right() - line.right() >= line.left() - room.left();
+    let x = match is_right {
+        true => (room.right() - needed.width).max(room.left()),
+        false => room.left(),
+    };
+    let (below, above) = (
+        line.bottom() + px(2.0),
+        line.top() - px(2.0) - needed.height,
+    );
+    let y = match (below <= lowest, above >= highest) {
+        (true, _) => below,
+        (_, true) => above,
+        _ => level,
+    };
+    point(x, y)
 }
 
 /// The shadow under things that float: menus, the palette, dialogs.
@@ -792,5 +1040,30 @@ mod tests {
             assert_eq!(readable_keys("f2"), ["F2"]);
             assert_eq!(readable_keys("alt-left"), ["Alt+←"]);
         }
+    }
+
+    #[test]
+    fn submenus_go_where_there_is_room() {
+        let bounds = |x: f32, y: f32, width: f32, height: f32| {
+            Bounds::new(point(px(x), px(y)), gpui::size(px(width), px(height)))
+        };
+        let needed = gpui::size(px(200.0), px(140.0));
+        let at = |line, room| {
+            let origin = beside(line, needed, room);
+            (f32::from(origin.x), f32::from(origin.y))
+        };
+        let wide = bounds(8.0, 8.0, 984.0, 484.0);
+        // At the right, level with its line.
+        assert_eq!(at(bounds(100.0, 100.0, 240.0, 26.0), wide), (343.0, 95.0));
+        // At the left, and never below the window.
+        assert_eq!(at(bounds(600.0, 400.0, 240.0, 26.0), wide), (397.0, 352.0));
+        // Over the menu, where there is more room, but not over the line.
+        let narrow = bounds(8.0, 8.0, 404.0, 284.0);
+        assert_eq!(at(bounds(20.0, 50.0, 240.0, 26.0), narrow), (212.0, 78.0));
+        assert_eq!(at(bounds(160.0, 50.0, 240.0, 26.0), narrow), (8.0, 78.0));
+        assert_eq!(at(bounds(20.0, 200.0, 240.0, 26.0), narrow), (212.0, 58.0));
+        // With no room anywhere it stays in the window.
+        let low = bounds(8.0, 8.0, 404.0, 160.0);
+        assert_eq!(at(bounds(20.0, 80.0, 240.0, 26.0), low), (212.0, 28.0));
     }
 }

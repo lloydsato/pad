@@ -12,10 +12,13 @@ use tempfile::TempDir;
 
 use super::{AppCommand as A, *};
 use crate::{
-    commands,
+    commands::{self, What},
     preferences::{Preferences, Section},
     question,
 };
+
+mod everyday;
+mod sizes;
 
 const CODE: &str = "use std::io;\n\n/// Says hello.\nfn main() {\n\tlet name = \"Zoë 👋🏽\";\n\tif name.is_empty() {\n\t\treturn;\n\t}\n\tprintln!(\"{name} {}\", 1 + 2);\n}\n\nstruct Note {\n    title: String,\n}\n";
 const TABLE: &str = "name,count,price\r\napples,3,1.50\r\n\"pears, ripe\",12,0.75\r\n";
@@ -28,6 +31,9 @@ struct Bench {
     window: WindowHandle<Workspace>,
     files: Rc<TempDir>,
     home: Rc<TempDir>,
+    /// What the strip of tabs looked like when it was last looked at, how far
+    /// it was scrolled, and whether that was done by hand.
+    strip: Option<(u64, Pixels, bool)>,
 }
 
 impl Bench {
@@ -62,6 +68,7 @@ impl Bench {
             window,
             files,
             home,
+            strip: None,
         }
     }
 
@@ -279,28 +286,43 @@ impl Bench {
 
     /// What has to be true at any time.
     fn check(&mut self) {
-        let check = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
-            let ids: Vec<usize> = workspace.tabs.iter().map(|tab| tab.id).collect();
-            let pinned = workspace.tabs.iter().filter(|tab| tab.is_pinned).count();
-            assert!(workspace.tabs[..pinned].iter().all(|tab| tab.is_pinned));
-            assert!(workspace.tabs.iter().filter(|tab| tab.is_preview).count() <= 1);
-            assert!((1..=2).contains(&workspace.panes.len()));
-            assert!(workspace.active_pane < workspace.panes.len());
-            for pane in &workspace.panes {
-                assert_eq!(pane.tab.is_none(), ids.is_empty(), "an empty side");
-                assert!(pane.tab.is_none_or(|tab| ids.contains(&tab)));
-                for (tab, view, _) in &pane.views {
-                    assert!(ids.contains(tab), "a view of a closed tab");
-                    let view = view.read(cx);
-                    let text = view.text(cx);
-                    for selection in view.selections().iter() {
-                        for offset in [selection.anchor, selection.head] {
-                            assert!(offset <= text.len() && text.is_char_boundary(offset));
+        let check =
+            |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+                let has_keyboard = workspace.focus.contains_focused(window, cx);
+                assert!(
+                    has_keyboard || question::is_open(window, cx),
+                    "the keyboard is nowhere"
+                );
+                let ids: Vec<usize> = workspace.tabs.iter().map(|tab| tab.id).collect();
+                let paths = workspace.tabs.iter().filter_map(|tab| {
+                    let buffer = tab.buffer()?.read(cx);
+                    buffer.path.clone()
+                });
+                let paths: Vec<PathBuf> = paths.collect();
+                for (index, path) in paths.iter().enumerate() {
+                    let is_twice = paths[index + 1..].contains(path);
+                    assert!(!is_twice, "{path:?} is open twice in one window");
+                }
+                let pinned = workspace.tabs.iter().filter(|tab| tab.is_pinned).count();
+                assert!(workspace.tabs[..pinned].iter().all(|tab| tab.is_pinned));
+                assert!(workspace.tabs.iter().filter(|tab| tab.is_preview).count() <= 1);
+                assert!((1..=2).contains(&workspace.panes.len()));
+                assert!(workspace.active_pane < workspace.panes.len());
+                for pane in &workspace.panes {
+                    assert_eq!(pane.tab.is_none(), ids.is_empty(), "an empty side");
+                    assert!(pane.tab.is_none_or(|tab| ids.contains(&tab)));
+                    for (tab, view, _) in &pane.views {
+                        assert!(ids.contains(tab), "a view of a closed tab");
+                        let view = view.read(cx);
+                        let text = view.text(cx);
+                        for selection in view.selections().iter() {
+                            for offset in [selection.anchor, selection.head] {
+                                assert!(offset <= text.len() && text.is_char_boundary(offset));
+                            }
                         }
                     }
                 }
-            }
-        };
+            };
         self.window.update(&mut self.cx, check).unwrap();
     }
 
@@ -329,11 +351,12 @@ impl Bench {
 
 /// The buttons under a question, the careful one last.
 fn answers_to(question: &str) -> &'static [&'static str] {
-    let all: [(&str, &[&str]); 8] = [
+    let all: [(&str, &[&str]); 9] = [
         ("save the note", &["Save…", "Delete Note", "Cancel"]),
         ("save the changes", &["Save", "Don’t Save", "Cancel"]),
         ("unsaved changes.", &["Save All", "Don’t Save", "Cancel"]),
         ("could not be saved", &["Save Somewhere Else", "OK"]),
+        ("is open already", &["Choose Another Name", "Cancel"]),
         ("Use ", &["Read Again", "Convert", "Cancel"]),
         (
             "cannot be saved as",
@@ -1000,6 +1023,31 @@ fn tabs_that_fit_do_not_scroll(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_keyboard_goes_back_to_the_text(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    let resize = |bench: &mut Bench, width: f32| {
+        let size = size(px(width), px(500.0));
+        bench.cx.simulate_window_resize(bench.window.into(), size);
+        bench.settle();
+    };
+    // The sidebar has it, and then the window gets too narrow for that.
+    for command in [A::ShowFiles, A::ShowSymbols, A::FindInFiles] {
+        resize(&mut bench, 1000.0);
+        bench.run(command.clone());
+        bench.type_in("x");
+        assert!(
+            !bench.text().starts_with('x'),
+            "{command:?} does not take it"
+        );
+        resize(&mut bench, 420.0);
+        bench.type_in("x");
+        assert!(bench.text().starts_with('x'), "after {command:?}");
+        bench.edit(Command::Undo);
+    }
+}
+
+#[gpui::test]
 fn buttons_leave_the_keyboard_to_the_text(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     bench.open("main.rs");
@@ -1171,6 +1219,57 @@ fn saving_does_not_undo_what_others_did(cx: &mut TestAppContext) {
     assert!(bench.is_modified());
     bench.edit(Command::Undo);
     assert!(!bench.is_modified());
+}
+
+/// Two documents for one file would take turns writing over each other.
+#[gpui::test(iterations = 5)]
+fn a_file_has_one_document(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let folder = fs::canonicalize(bench.files.path()).unwrap();
+    bench.open("prose.md");
+    bench.open("main.rs");
+    let taken = folder.join("prose.md");
+    let another = folder.join("another.rs");
+    bench.run(A::SaveAs);
+    bench
+        .cx
+        .simulate_new_path_selection(|_| Some(taken.clone()));
+    bench.settle();
+    let (question, _) = bench.cx.pending_prompt().expect("nothing is asked");
+    assert_eq!(question, "“prose.md” is open already.");
+    bench.cx.simulate_prompt_answer("Choose Another Name");
+    bench.settle();
+    bench
+        .cx
+        .simulate_new_path_selection(|_| Some(another.clone()));
+    bench.wait(500);
+    assert_eq!(bench.names(), ["prose.md", "another.rs"]);
+    assert_eq!(fs::read_to_string(&taken).unwrap(), PROSE);
+    assert_eq!(fs::read_to_string(&another).unwrap(), CODE);
+
+    // The file is gone, but its document is not.
+    fs::remove_file(&taken).unwrap();
+    let rename = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        workspace.rename_to(&another, "prose.md", cx);
+    };
+    bench.window.update(&mut bench.cx, rename).unwrap();
+    bench.settle();
+    assert_eq!(
+        said(&mut bench).as_deref(),
+        Some("“prose.md” is still open. Close it first")
+    );
+    assert!(another.exists() && !taken.exists());
+
+    // It is opened while another document is on its way there.
+    let new = folder.join("new.txt");
+    bench.run(A::NewNote);
+    bench.type_in("a note");
+    bench.run(A::SaveAs);
+    bench.cx.simulate_new_path_selection(|_| Some(new.clone()));
+    bench.run(A::OpenPath(new));
+    bench.wait(500);
+    assert_eq!(bench.names(), ["prose.md", "another.rs", "new.txt"]);
+    assert_eq!(bench.text(), "a note");
 }
 
 /// Nothing may still be on its way when the app is gone.
@@ -1361,12 +1460,28 @@ fn wander_in_settings(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> u
                     ..Default::default()
                 });
             }
+            10 if pick(2) == 0 => {
+                let (width, height) = (740 + pick(700), 440 + pick(500));
+                println!("resize to {width} x {height}");
+                let size = size(px(width as f32), px(height as f32));
+                bench.cx.simulate_window_resize(window, size);
+            }
             10 => bench.run(A::NewNote),
             _ => bench.wait(100 + 100 * pick(8) as u64),
         }
         bench.answer(pick);
         bench.find_window();
         bench.check();
+        if let Some(settings) = bench.settings_window() {
+            let look = |this: &mut Preferences, window: &mut Window, cx: &mut Context<_>| {
+                let focus = gpui::Focusable::focus_handle(this, cx);
+                focus.contains_focused(window, cx) || question::is_open(window, cx)
+            };
+            let has_keyboard = settings.update(&mut bench.cx, look).unwrap();
+            assert!(has_keyboard, "the keyboard is nowhere in the settings");
+            let (faults, _) = bench.look_at(settings.into());
+            assert!(faults.is_empty(), "{faults:#?}");
+        }
     }
 }
 
@@ -1492,7 +1607,7 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
                 }
             }
             18 => {
-                let (width, height) = (400 + pick(1000), 300 + pick(700));
+                let (width, height) = (420 + pick(1000), 300 + pick(700));
                 println!("resize to {width} x {height}");
                 let size = size(px(width as f32), px(height as f32));
                 bench.cx.simulate_window_resize(window, size);
@@ -1532,6 +1647,8 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
         bench.answer(pick);
         bench.find_window();
         bench.check();
+        let (faults, _) = bench.look_at(bench.window.into());
+        assert!(faults.is_empty(), "{faults:#?}");
     }
 }
 

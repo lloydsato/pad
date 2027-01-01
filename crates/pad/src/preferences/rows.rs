@@ -982,13 +982,14 @@ impl Preferences {
                     .border_color(skin.line)
                     .child(
                         div()
+                            .flex_none()
                             .w(px(180.0))
                             .truncate()
                             .font_family(crate::assets::CODE_FONT)
                             .text_size(px(12.5))
                             .child(pattern.clone()),
                     )
-                    .child(div().flex_1().child(name))
+                    .child(div().flex_1().min_w_0().truncate().child(name))
                     .child(
                         ui::icon_button(
                             ("forget-type", index),
@@ -1020,6 +1021,7 @@ impl Preferences {
             div()
                 .flex()
                 .flex_none()
+                .flex_wrap()
                 .items_center()
                 .gap(px(10.0))
                 .py(px(12.0))
@@ -1204,7 +1206,16 @@ impl Preferences {
             .into_any_element()
     }
 
-    pub(super) fn theme_tiles(&self, skin: &Skin, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn theme_tiles(
+        &self,
+        skin: &Skin,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        // The ones that are always there are in one row.
+        const GAP: f32 = 2.0 * TILE_RING;
+        let room = super::page_width(window) - 2.0 * super::side(window);
+        let width = ((room - 5.0 * GAP) / 6.0).floor().clamp(62.0, 90.0);
         let current = skin.name.clone();
         let themes: Vec<Theme> = cx.state().themes.iter().cloned().collect();
         div()
@@ -1214,14 +1225,17 @@ impl Preferences {
             .flex()
             .flex_none()
             .flex_wrap()
-            .gap_x(px(12.0))
+            .gap_x(px(GAP))
             .gap_y(px(14.0))
-            // Room for the ring around the chosen one.
+            // Room for the ring around the chosen one, and around the one that
+            // has the keyboard.
+            .mx(px(-TILE_RING))
+            .px(px(TILE_RING))
             .pt(px(6.0))
             .pb(px(16.0))
             .children(themes.into_iter().map(|theme| {
                 let is_on = theme.name == *current;
-                theme_tile(theme, is_on, skin)
+                theme_tile(theme, is_on, width, skin)
             }))
             .into_any_element()
     }
@@ -1288,13 +1302,19 @@ fn buttons(row: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
+/// How much room there is around what can be seen of a theme's tile. Twice that
+/// is the gap between two of them.
+const TILE_RING: f32 = 6.0;
+
 /// A small page in the colours of a theme.
-fn theme_tile(theme: Theme, is_on: bool, skin: &Skin) -> AnyElement {
+fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> AnyElement {
     use pad_core::syntax::Style;
     let c = &theme.colors;
     let of = |style| theme.look(style).color.map_or(hsla(c.ink), hsla);
-    let stroke =
-        |width: f32, color: gpui::Hsla| div().w(px(width)).h(px(3.0)).rounded(px(1.5)).bg(color);
+    let stroke = |share: f32, color: gpui::Hsla| {
+        let length = ((width - 32.0) * share).round();
+        div().w(px(length)).h(px(3.0)).rounded(px(1.5)).bg(color)
+    };
     let edge = if theme.is_dark == skin.is_dark {
         skin.line
     } else {
@@ -1320,14 +1340,14 @@ fn theme_tile(theme: Theme, is_on: bool, skin: &Skin) -> AnyElement {
                 .gap(px(5.0))
                 .px(px(7.0))
                 .py(px(8.0))
-                .child(stroke(34.0, of(Style::Keyword)))
-                .child(stroke(48.0, hsla(c.ink)))
-                .child(stroke(26.0, of(Style::String))),
+                .child(stroke(0.58, of(Style::Keyword)))
+                .child(stroke(0.82, hsla(c.ink)))
+                .child(stroke(0.45, of(Style::String))),
         );
     let picture = div()
         .flex()
         .flex_col()
-        .w(px(90.0))
+        .w(px(width))
         .h(px(62.0))
         .rounded(px(9.0))
         .border_1()
@@ -1351,8 +1371,8 @@ fn theme_tile(theme: Theme, is_on: bool, skin: &Skin) -> AnyElement {
         .items_center()
         .gap(px(9.0))
         // Larger than what is in it, for the ring of the keyboard.
-        .m(px(-7.0))
-        .p(px(7.0))
+        .m(px(-TILE_RING))
+        .p(px(TILE_RING))
         .rounded(px(16.0))
         .focus_visible(move |style| style.shadow(ring.clone()))
         .child(
@@ -1378,6 +1398,8 @@ fn theme_tile(theme: Theme, is_on: bool, skin: &Skin) -> AnyElement {
         )
         .child(
             div()
+                .max_w(px(width + 2.0 * TILE_RING))
+                .truncate()
                 .text_size(px(12.5))
                 .when(is_on, |this| this.font_weight(FontWeight::SEMIBOLD))
                 .child(name.clone()),

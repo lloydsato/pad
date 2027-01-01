@@ -3,11 +3,11 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    App, Bounds, ContentMask, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, Focusable, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla,
-    InspectorElementId, LayoutId, Length, Pixels, Point, ShapedLine, SharedString,
-    StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window, fill, outline,
-    pattern_slash, point, px, relative, size,
+    App, Bounds, ContentMask, Context, Element, ElementId, ElementInputHandler, Entity, Focusable,
+    Font, FontStyle, FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
+    LayoutId, Length, Pixels, Point, ShapedLine, SharedString, StrikethroughStyle, Style,
+    TextAlign, TextRun, UnderlineStyle, Window, fill, font, outline, pattern_slash, point, px,
+    relative, size,
 };
 use pad_core::{
     Row, Selection, Selections, Text,
@@ -20,12 +20,13 @@ use pad_core::{
     theme::Margin,
 };
 
-use super::{EditorView, Kind, Tint, ViewEvent, map, region};
+use super::{EditorView, Kind, Tint, ViewEvent, map, mouse::Over, region};
 use crate::{
     assets::Icon,
     metrics::sign_size,
     skin::{ActiveSkin, Look, Skin},
     state::AppState,
+    ui,
 };
 
 /// Space between the line numbers and the edge of the gutter.
@@ -93,6 +94,37 @@ impl FrameRow {
             _ => part.range.end,
         }
     }
+}
+
+/// Writes something in place of a text that is not there, as much as fits.
+fn paint_hint(
+    hint: SharedString,
+    font: &Font,
+    size: Pixels,
+    place: Bounds<Pixels>,
+    color: Hsla,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let shape = |text: SharedString| {
+        let run = TextRun {
+            len: text.len(),
+            font: font.clone(),
+            color,
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        window.text_system().shape_line(text, size, &[run], None)
+    };
+    let mut line = shape(hint.clone());
+    if line.width() > place.size.width {
+        let room = place.size.width - shape("…".into()).width();
+        let end = line.index_for_x(room).unwrap_or(0);
+        line = shape(format!("{}…", hint[..end].trim_end()).into());
+    }
+    let (origin, height) = (place.origin, place.size.height);
+    let _ = line.paint(origin, height, TextAlign::Left, None, window, cx);
 }
 
 /// What was last drawn, for finding out what is under the mouse.
@@ -264,7 +296,8 @@ impl Element for EditorElement {
             ElementInputHandler::new(bounds, self.view.clone()),
             cx,
         );
-        window.set_cursor_style(CursorStyle::IBeam, &prepared.text_hitbox);
+        let cursor = self.view.read(cx).over.cursor();
+        window.set_cursor_style(cursor, &prepared.text_hitbox);
         let frame = prepared.frame.clone();
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.view.update(cx, |view, cx| {
@@ -307,7 +340,7 @@ impl EditorView {
             _ => px(18.0),
         };
         let has_map =
-            self.kind == Kind::Page && settings.document_map && bounds.size.width > px(560.0);
+            self.kind == Kind::Page && settings.document_map && bounds.size.width > px(map::FROM);
         let map_width = if has_map { px(map::WIDTH) } else { px(0.0) };
         let text_bounds = Bounds::from_corners(
             point(bounds.left() + gutter, bounds.top()),
@@ -346,7 +379,11 @@ impl EditorView {
 
         let first = (top - f64::from(f32::from(top_padding)) / height).max(0.0) as usize;
         let last = ((top + rows_high).ceil() as usize + 1).min(row_count);
-        let rows = self.editor.display().rows(&text, first..last);
+        let rows = match self.editor.display().is_empty() {
+            // The line that is left to have one is none that was asked for.
+            true => Vec::new(),
+            false => self.editor.display().rows(&text, first..last),
+        };
         if let Some(last) = rows.last() {
             buffer.update(cx, |buffer, _| {
                 let (highlighter, text) = buffer.document.syntax();
@@ -546,6 +583,13 @@ impl EditorView {
             return;
         }
         self.paint_page(frame, &skin, window, cx);
+        if self.editor.display().is_empty() {
+            let origin = point(frame.origin_x, frame.y_of(0.0));
+            let room = (frame.text_bounds.right() - origin.x).max(px(0.0));
+            let place = Bounds::new(origin, size(room, frame.line_height));
+            let (hint, font) = ("No lines to show".into(), font(ui::FONT));
+            paint_hint(hint, &font, px(13.0), place, skin.ink_soft, window, cx);
+        }
         window.with_content_mask(
             Some(ContentMask {
                 bounds: frame.text_bounds,
@@ -579,21 +623,19 @@ impl EditorView {
                 let is_empty = self.buffer.read(cx).document.text().is_empty();
                 if is_empty && self.composing.is_none() {
                     let (font, ..) = self.font(window, cx);
-                    let run = TextRun {
-                        len: placeholder.len(),
-                        font,
-                        color: skin.ink_faint,
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                    };
-                    let line =
-                        window
-                            .text_system()
-                            .shape_line(placeholder, frame.font_size, &[run], None);
                     let origin = point(frame.bounds.left(), frame.y_of(0.0));
-                    let _ =
-                        line.paint(origin, frame.line_height, TextAlign::Left, None, window, cx);
+                    let place = size(frame.bounds.size.width, frame.line_height);
+                    let place = Bounds::new(origin, place);
+                    let color = skin.ink_faint;
+                    paint_hint(
+                        placeholder,
+                        &font,
+                        frame.font_size,
+                        place,
+                        color,
+                        window,
+                        cx,
+                    );
                 }
                 self.paint_backgrounds(frame, skin, window, cx);
                 self.paint_text(frame, skin, window, cx);
@@ -809,6 +851,15 @@ impl EditorView {
             if row.row.folded > 0 && row.row.is_last {
                 self.paint_fold(frame, row, skin, window, cx);
             }
+        }
+        if let Over::Link(link) = &self.over {
+            paint_range(frame, link, window, |bounds| {
+                let line = point(bounds.left(), bounds.bottom() - px(3.0));
+                fill(
+                    Bounds::new(line, size(bounds.size.width, px(1.0))),
+                    skin.accent,
+                )
+            });
         }
         self.paint_signs(frame, skin, window, cx);
         self.paint_invisibles(frame, skin, window, cx);

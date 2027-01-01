@@ -16,7 +16,7 @@ use crate::{
     editor::{EditorView, Run, ViewEvent},
     menu::Closed,
     skin::ActiveSkin,
-    ui::{self, Named},
+    ui::{self, Named, Watched},
 };
 
 const ROW: f32 = 28.0;
@@ -248,6 +248,7 @@ impl Picker {
                     .flex_none()
                     .max_w(px(f32::from(self.width) - 4.0 * PAD - 42.0))
                     .truncate()
+                    .readable(&choice.title)
                     .when_some(choice.font.clone(), |this, font| this.font_family(font))
                     .child(title),
             )
@@ -340,14 +341,16 @@ impl Render for Picker {
                         .child("Nothing has a name like that"),
                 )
             })
-            .child(
-                div()
-                    .id("choices-box")
-                    .role(Role::ListBox)
-                    .named(self.label)
-                    .pb(px(PAD))
-                    .child(list),
-            );
+            .when(total > 0, |this| {
+                this.child(
+                    div()
+                        .id("choices-box")
+                        .role(Role::ListBox)
+                        .named(self.label)
+                        .pb(px(PAD))
+                        .child(list),
+                )
+            });
         let close = cx.listener(|this, _, window, cx| this.close(window, cx));
         ui::popup(panel, self.position, Anchor::TopRight, close, window)
     }

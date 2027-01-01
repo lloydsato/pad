@@ -4,8 +4,8 @@ use std::{ops::Range, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, FontWeight, IntoElement,
-    Pixels, Render, Role, SharedString, Subscription, Task, Window, canvas, div, fill, point,
-    prelude::*, px, size,
+    Pixels, Render, Role, ScrollEvent, SharedString, Subscription, Task, Window, div, prelude::*,
+    px, relative,
 };
 use pad_core::{
     Text,
@@ -19,12 +19,12 @@ use crate::{
     buffer::Buffer,
     editor::{Differences, EditorView, Kind, Run, Tint, ViewEvent},
     skin::{ActiveSkin, Skin},
-    ui::{self, Named},
+    ui::{self, Named, Watched},
     workspace::file_search::field_toggle,
 };
 
 /// Between the two sides, for what connects them.
-const LANE: f32 = 36.0;
+pub const LANE: f32 = 36.0;
 const HEADER: f32 = 38.0;
 /// Hunks with more lines than this are not looked at word by word.
 const WORDS_LIMIT: usize = 400;
@@ -37,8 +37,8 @@ pub struct CompareView {
     ignore: Ignore,
     is_ready: bool,
     comparing: Option<Task<()>>,
-    /// Where the lane was last drawn.
-    lane: Option<Bounds<Pixels>>,
+    /// How much room there is, told by whoever shows this.
+    pub width: f32,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -85,7 +85,7 @@ impl CompareView {
             ignore: Ignore::default(),
             is_ready: false,
             comparing: None,
-            lane: None,
+            width: 0.0,
             _subscriptions: subscriptions,
         };
         view.compare(Duration::ZERO, true, cx);
@@ -297,7 +297,12 @@ impl CompareView {
 
     // ----- drawing --------------------------------------------------------------------------
 
-    fn header(&self, skin: &Skin, cx: &mut Context<Self>) -> impl IntoElement {
+    fn header(&self, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        const MARGIN: f32 = 18.0;
+        const BUTTON: f32 = 26.0;
+        let side = (self.width - LANE) / 2.0;
+        let is_narrow = side < 110.0;
+        // Right above the text that it is the name of.
         let title = |index: usize| {
             let side = self.sides[index].read(cx);
             let buffer = side.buffer.read(cx);
@@ -308,15 +313,16 @@ impl CompareView {
                 .min_w_0()
                 .items_center()
                 .gap(px(8.0))
-                .px(px(18.0))
                 .child(
                     div()
+                        .min_w_0()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
+                        .readable_from(40.0, &buffer.name())
                         .child(buffer.name()),
                 )
                 .when(is_dirty, |this| this.child(ui::dot(skin.accent, 7.0)))
-                .when(buffer.document.read_only, |this| {
+                .when(buffer.document.read_only && !is_narrow, |this| {
                     this.child(
                         div()
                             .flex_none()
@@ -333,46 +339,39 @@ impl CompareView {
                 None => count(number, "difference", "differences"),
             },
         };
+        let tools_width = 4.0 * BUTTON + 4.0 * 2.0 + 6.0 + 8.0 + 12.0;
+        let tools_width = tools_width + ui::text_width(&found, 13.0, window);
         let can_step = !self.hunks.is_empty();
-        let tools = div()
+        let step = |id: &'static str, icon: Icon, label: &'static str, back: bool| {
+            ui::icon_button(id, icon, label, BUTTON, false, cx)
+                .when(!can_step, |this| this.opacity(0.4))
+                .on_click(cx.listener(move |this, _, window, cx| this.step(back, window, cx)))
+        };
+        let status = div()
+            .id("compare-status")
+            .role(Role::Status)
+            .named(found.clone())
+            .min_w_0()
+            .truncate()
+            .text_color(skin.ink_soft)
+            .child(found);
+        let buttons = div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(2.0))
-            .pr(px(12.0))
-            .child(
-                div()
-                    .id("compare-status")
-                    .role(Role::Status)
-                    .pr(px(8.0))
-                    .text_color(skin.ink_soft)
-                    .child(found),
-            )
-            .child(
-                ui::icon_button(
-                    "previous-difference",
-                    Icon::ArrowUp,
-                    "Previous Difference",
-                    26.0,
-                    false,
-                    cx,
-                )
-                .when(!can_step, |this| this.opacity(0.4))
-                .on_click(cx.listener(|this, _, window, cx| this.step(true, window, cx))),
-            )
-            .child(
-                ui::icon_button(
-                    "next-difference",
-                    Icon::ArrowDown,
-                    "Next Difference",
-                    26.0,
-                    false,
-                    cx,
-                )
-                .when(!can_step, |this| this.opacity(0.4))
-                .on_click(cx.listener(|this, _, window, cx| this.step(false, window, cx))),
-            )
-            .child(div().w(px(6.0)))
+            .child(step(
+                "previous-difference",
+                Icon::ArrowUp,
+                "Previous Difference",
+                true,
+            ))
+            .child(step(
+                "next-difference",
+                Icon::ArrowDown,
+                "Next Difference",
+                false,
+            ))
             .child(
                 field_toggle(
                     "ignore-blanks",
@@ -381,6 +380,7 @@ impl CompareView {
                     self.ignore.blanks,
                     cx,
                 )
+                .ml(px(6.0))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.set_ignore(|ignore| ignore.blanks = !ignore.blanks, cx);
                 })),
@@ -397,130 +397,147 @@ impl CompareView {
                     this.set_ignore(|ignore| ignore.case = !ignore.case, cx);
                 })),
             );
+        let tools = div()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .pr(px(12.0))
+            .child(status)
+            .child(buttons);
+        // Where there is no room beside the name, the tools go above it.
+        let is_stacked = side < MARGIN + 110.0 + tools_width;
+        let half = |index: usize| {
+            let (height, right) = match (is_stacked, index) {
+                (true, _) if is_narrow => (28.0, 2.0),
+                (true, _) => (28.0, 8.0),
+                (false, 0) => (HEADER, 8.0),
+                (false, _) => (HEADER, tools_width),
+            };
+            // The padding is not on what is stretched: it would make that side
+            // wider than the text below it.
+            let left = if is_narrow { 9.0 } else { MARGIN };
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(title(index).h(px(height)).pl(px(left)).pr(px(right)))
+        };
+        let (above, beside) = match is_stacked {
+            true => (
+                Some(tools.w_full().h(px(36.0)).pl(px(MARGIN)).pt(px(4.0))),
+                None,
+            ),
+            false => (None, Some(tools.absolute().right_0().top_0().h(px(HEADER)))),
+        };
         div()
             .flex()
+            .flex_col()
             .flex_none()
-            .items_center()
             .w_full()
-            .h(px(HEADER))
             .border_b_1()
             .border_color(skin.line)
             .text_size(px(13.0))
-            .child(title(0))
-            .child(div().flex_none().w(px(LANE)))
+            .children(above)
             .child(
                 div()
+                    .relative()
                     .flex()
-                    .flex_1()
-                    .min_w_0()
-                    .items_center()
-                    .child(title(1))
-                    .child(tools),
+                    .w_full()
+                    .child(half(0))
+                    .child(div().flex_none().w(px(LANE)))
+                    .child(half(1))
+                    .children(beside),
             )
     }
 
     /// What is between the sides: bands that connect what belongs together, and
     /// arrows to carry it over.
+    /// What is between the texts. It is made once both of them have their
+    /// place, so that it is never behind them.
     fn lane(&self, skin: &Skin, cx: &mut Context<Self>) -> impl IntoElement {
-        let this = cx.weak_entity();
-        let mut buttons: Vec<AnyElement> = Vec::new();
-        let mut bands: Vec<(Pixels, Pixels, bool)> = Vec::new();
-        let frame = self.sides[1].read(cx).frame().cloned();
-        if let (Some(lane), Some(frame)) = (self.lane, frame) {
-            // The frame is the one drawn last, but the position is the new one.
-            let position = self.sides[1].read(cx).position();
-            let moved = frame.line_height * ((frame.top - position.row) as f32);
-            for index in 0..self.hunks.len() {
-                let rows = self.rows_of(index, cx);
-                let top = frame.y_of(rows.start as f64) + moved - lane.top();
-                let height = frame.line_height * (rows.len().max(1) as f32);
-                if top + height < px(0.0) {
-                    continue;
-                }
-                if top > lane.size.height {
-                    break;
-                }
-                let is_chosen = self.chosen == Some(index);
-                bands.push((top, height, is_chosen));
-                let arrows = [(0, 1, Icon::ArrowRight), (1, 0, Icon::ArrowLeft)]
-                    .into_iter()
-                    .filter(|(_, to, _)| self.can_edit(*to, cx))
-                    .map(|(from, to, icon)| {
-                        let label = if to == 1 {
-                            "Use the Left Side"
-                        } else {
-                            "Use the Right Side"
-                        };
-                        ui::icon_button(
-                            ("carry-over", index * 2 + from),
-                            icon,
-                            label,
-                            17.0,
-                            false,
-                            cx,
-                        )
-                        .rounded(px(5.0))
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.carry_over(index, to, window, cx);
-                            },
-                        ))
-                    });
-                let arrows: Vec<_> = arrows.collect();
-                buttons.push(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(top)
-                        .h(frame.line_height)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .children(arrows)
-                        .into_any_element(),
-                );
-            }
-        }
-        let (band, chosen) = (skin.hover, skin.accent);
+        let contents = ui::once_placed(cx, |this, lane, cx| this.lane_contents(lane, cx));
         div()
-            .relative()
-            .flex_none()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(relative(0.5))
+            .ml(px(-LANE / 2.0))
             .w(px(LANE))
-            .h_full()
             .overflow_hidden()
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                // Both sides go together.
+                this.sides[1].update(cx, |side, cx| {
+                    let line = side.frame().map_or(px(20.0), |frame| frame.line_height);
+                    let down = event.delta.pixel_delta(line).y;
+                    side.scroll_by(0.0, -f32::from(down), cx);
+                });
+                cx.stop_propagation();
+            }))
             .border_l_1()
             .border_r_1()
             .border_color(skin.line)
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        let _ = this.update(cx, |this, cx| {
-                            if this.lane != Some(bounds) {
-                                this.lane = Some(bounds);
-                                cx.notify();
-                            }
-                        });
-                    },
-                    move |bounds, (), window, _| {
-                        for (top, height, is_chosen) in bands {
-                            let area = Bounds::new(
-                                point(bounds.left(), bounds.top() + top),
-                                size(bounds.size.width, height),
-                            );
-                            window.paint_quad(fill(area, band));
-                            if is_chosen {
-                                let bar = Bounds::new(area.origin, size(px(3.0), height));
-                                window.paint_quad(fill(bar, chosen));
-                            }
-                        }
-                    },
-                )
-                .absolute()
-                .inset_0()
-                .size_full(),
-            )
-            .children(buttons)
+            .child(contents.size_full())
+    }
+
+    /// Where the texts differ, with buttons that carry a difference over.
+    fn lane_contents(&self, lane: Bounds<Pixels>, cx: &mut Context<Self>) -> AnyElement {
+        let skin = cx.skin();
+        let all = div().relative().size_full();
+        let Some(frame) = self.sides[1].read(cx).frame().cloned() else {
+            return all.into_any_element();
+        };
+        let mut differences: Vec<AnyElement> = Vec::new();
+        for index in 0..self.hunks.len() {
+            let rows = self.rows_of(index, cx);
+            let top = frame.y_of(rows.start as f64) - lane.top();
+            let height = frame.line_height * (rows.len().max(1) as f32);
+            if top + height < px(0.0) {
+                continue;
+            }
+            if top > lane.size.height {
+                break;
+            }
+            let arrows = [
+                (0, 1, Icon::ArrowRight, "Use the Left Side"),
+                (1, 0, Icon::ArrowLeft, "Use the Right Side"),
+            ];
+            let arrows = arrows
+                .into_iter()
+                .filter(|(_, to, ..)| self.can_edit(*to, cx));
+            let arrows = arrows.map(|(from, to, icon, label)| {
+                let id = ("carry-over", index * 2 + from);
+                ui::icon_button(id, icon, label, 17.0, false, cx)
+                    .rounded(px(5.0))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.carry_over(index, to, window, cx);
+                    }))
+            });
+            let arrows: Vec<_> = arrows.collect();
+            let is_chosen = self.chosen == Some(index);
+            differences.push(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .top(top)
+                    .h(height)
+                    .bg(skin.hover)
+                    .when(is_chosen, |this| {
+                        let bar = div().absolute().left_0().top_0().bottom_0();
+                        this.child(bar.w(px(3.0)).bg(skin.accent))
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .h(frame.line_height)
+                            .children(arrows),
+                    )
+                    .into_any_element(),
+            );
+        }
+        all.children(differences).into_any_element()
     }
 }
 
@@ -569,7 +586,7 @@ impl Focusable for CompareView {
 }
 
 impl Render for CompareView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
         let side = |index: usize| {
             div()
@@ -597,16 +614,18 @@ impl Render for CompareView {
                 this.step(back, window, cx);
                 cx.stop_propagation();
             }))
-            .child(self.header(&skin, cx))
+            .child(self.header(&skin, window, cx))
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .child(side(0))
-                    .child(self.lane(&skin, cx))
-                    .child(side(1)),
+                    .child(div().flex_none().w(px(LANE)))
+                    .child(side(1))
+                    .child(self.lane(&skin, cx)),
             )
     }
 }

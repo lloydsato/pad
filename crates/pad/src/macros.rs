@@ -357,11 +357,7 @@ pub fn load(name: &str, cx: &App) -> Result<Vec<Step>, String> {
 }
 
 pub fn macro_lines(cx: &App) -> Vec<MenuLine> {
-    let item = |name: String| MenuLine::Item {
-        title: name.clone(),
-        what: What::App(AppCommand::RunMacro(name)),
-        keys: None,
-    };
+    let item = |name: String| MenuLine::new(name.clone(), AppCommand::RunMacro(name));
     saved(cx).into_iter().map(item).collect()
 }
 

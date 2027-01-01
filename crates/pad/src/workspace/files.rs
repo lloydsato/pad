@@ -1,7 +1,6 @@
 //! Opening, saving and closing, comparing, and what is kept for next time.
 
 use std::{
-    cell::Cell,
     ops::Range,
     path::{Path, PathBuf},
     time::Duration,
@@ -225,6 +224,7 @@ impl Workspace {
             waiting,
         } = wish;
         if let Some(buffer) = open_buffer(&path, cx) {
+            note_recent(&path, false, cx);
             until_closed(&buffer, waiting, cx);
             self.show_opened(buffer, then, how, window, cx);
             return;
@@ -233,7 +233,7 @@ impl Workspace {
         let asked = path.clone();
         let work = cx.background_spawn(async move {
             // The same file must not be open under two names.
-            let path = std::fs::canonicalize(&asked).unwrap_or(asked);
+            let path = real_path(asked);
             let loaded = storage::open(&path, None, follows);
             (path, loaded)
         });
@@ -486,8 +486,13 @@ impl Workspace {
         let chosen = cx.prompt_for_new_path(&folder, Some(&name));
         cx.spawn_in(window, async move |this, cx| match chosen.await {
             Ok(Ok(Some(path))) => {
-                let saving = this.update_in(cx, |this, window, cx| {
-                    this.save_to(buffer, path, window, cx)
+                let real = cx.background_spawn(async move { real_path(path) });
+                let path = real.await;
+                let other = cx.update(|_, cx| open_buffer(&path, cx));
+                let is_taken = other.is_ok_and(|other| other.is_some_and(|other| other != buffer));
+                let saving = this.update_in(cx, |this, window, cx| match is_taken {
+                    true => this.ask_for_another_place(buffer, &path, window, cx),
+                    false => this.save_to(buffer, path, window, cx),
                 });
                 match saving {
                     Ok(saving) => saving.await,
@@ -501,6 +506,31 @@ impl Workspace {
                 false
             }
             _ => false,
+        })
+    }
+
+    /// Two documents for one file would take turns writing over each other.
+    fn ask_for_another_place(
+        &mut self,
+        buffer: Entity<Buffer>,
+        taken: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Task<bool> {
+        let name = taken.file_name().unwrap_or(taken.as_os_str());
+        let message = format!("“{}” is open already.", name.to_string_lossy());
+        let detail = "Close it first, or save this document under another name.";
+        let answers = ["Choose Another Name", "Cancel"];
+        let answer = question::ask(PromptLevel::Info, &message, detail, &answers, window, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            if answer.await != Some(0) {
+                return false;
+            }
+            let asked = this.update_in(cx, |this, window, cx| this.ask_where(buffer, window, cx));
+            match asked {
+                Ok(asked) => asked.await,
+                Err(_) => false,
+            }
         })
     }
 
@@ -640,11 +670,6 @@ impl Workspace {
             );
             return;
         }
-        settle_saves(cx);
-        if let Err(error) = std::fs::rename(old, &new) {
-            self.say(storage::explain(&error), true, cx);
-            return;
-        }
         let moved = |path: &Path| -> Option<PathBuf> {
             let rest = path.strip_prefix(old).ok()?;
             // Joining nothing would leave a slash at the end.
@@ -654,6 +679,24 @@ impl Workspace {
                 new.join(rest)
             })
         };
+        // The file of a document can be gone, and its name still be taken.
+        let taken = all_buffers(cx).into_iter().find_map(|buffer| {
+            let path = buffer.read(cx).path.as_deref().and_then(moved)?;
+            open_buffer(&path, cx)
+                .is_some_and(|other| other != buffer)
+                .then_some(path)
+        });
+        if let Some(taken) = taken {
+            let name = taken.file_name().unwrap_or(taken.as_os_str());
+            let name = name.to_string_lossy();
+            self.say(format!("“{name}” is still open. Close it first"), true, cx);
+            return;
+        }
+        settle_saves(cx);
+        if let Err(error) = std::fs::rename(old, &new) {
+            self.say(storage::explain(&error), true, cx);
+            return;
+        }
         for buffer in all_buffers(cx) {
             let path = buffer.read(cx).path.as_deref().and_then(moved);
             if let Some(path) = path {
@@ -1569,7 +1612,19 @@ fn all_buffers(cx: &App) -> Vec<Entity<Buffer>> {
 pub fn open_buffer(path: &Path, cx: &App) -> Option<Entity<Buffer>> {
     all_buffers(cx)
         .into_iter()
-        .find(|buffer| buffer.read(cx).path.as_deref() == Some(path))
+        .find(|buffer| buffer.read(cx).is_for(path))
+}
+
+/// Where a file really is, whatever links lead there. It need not exist yet.
+fn real_path(path: PathBuf) -> PathBuf {
+    if let Ok(path) = std::fs::canonicalize(&path) {
+        return path;
+    }
+    let folder = path.parent().map(std::fs::canonicalize);
+    match (folder, path.file_name()) {
+        (Some(Ok(folder)), Some(name)) => folder.join(name),
+        _ => path,
+    }
 }
 
 pub fn open_windows(cx: &App) -> Vec<WindowHandle<Workspace>> {
@@ -1587,7 +1642,10 @@ pub fn reveal(path: &Path, cx: &App) {
     }
 }
 
-/// Tests leave nothing behind.
+// Tests leave nothing behind, so they have no use for it.
+#[cfg(test)]
+use trash as _;
+
 #[cfg(test)]
 fn move_to_trash(path: &Path) -> Result<(), String> {
     let done = match path.is_dir() {
@@ -1613,22 +1671,22 @@ fn move_to_trash(path: &Path) -> Result<(), String> {
 
 // ----- the session --------------------------------------------------------------------------------
 
-thread_local! {
-    static IS_SCHEDULED: Cell<bool> = const { Cell::new(false) };
-}
-
 /// Writes down what is open, a moment from now, however often it is called
 /// until then.
 pub fn schedule_session_save(cx: &mut App) {
-    if IS_SCHEDULED.replace(true) {
+    let soon =
+        |state: &mut State, is_due: bool| std::mem::replace(&mut state.saves_session, is_due);
+    if cx.update_global(|state: &mut State, _| soon(state, true)) {
         return;
     }
     cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(Duration::from_millis(900))
             .await;
-        IS_SCHEDULED.set(false);
-        cx.update(|cx| save_session(None, false, cx));
+        cx.update(|cx| {
+            cx.update_global(|state: &mut State, _| soon(state, false));
+            save_session(None, false, cx);
+        });
     })
     .detach();
 }

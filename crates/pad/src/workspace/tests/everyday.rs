@@ -1,0 +1,348 @@
+//! What is used every day: links, what was copied before, where to search, both
+//! sides together, check marks in the menus, and recent files.
+
+use std::ops::Range;
+
+use gpui::{Pixels, Point};
+use pad_core::selection::Selection;
+
+use super::*;
+
+impl Bench {
+    /// Where something in the text is on the screen.
+    fn place_of_text(&mut self, text: &str) -> Point<Pixels> {
+        let offset = self.text().find(text).expect("it is not in the text");
+        let look = |view: &mut EditorView, _: &mut Window, _: &mut Context<EditorView>| {
+            let frame = view.frame().expect("nothing is drawn").clone();
+            let place = frame.place_of(offset).expect("it is not on the screen");
+            place.center() + point(px(3.0), px(0.0))
+        };
+        self.with_view(look)
+    }
+
+    fn click_with(&mut self, position: Point<Pixels>, modifiers: Modifiers) {
+        let mut cx = gpui::VisualTestContext::from_window(self.window.into(), &self.cx);
+        cx.simulate_mouse_move(position, None, modifiers);
+        cx.simulate_click(position, modifiers);
+        self.settle();
+    }
+
+    fn carets(&mut self) -> Vec<Range<usize>> {
+        self.with_view(|view, _, _| view.selections().iter().map(Selection::range).collect())
+    }
+}
+
+#[gpui::test]
+fn links_open_with_a_click(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.type_in("See https://example.com/a_(b)?c=1, or www.example.org.");
+    bench.select(&[0..0]);
+    let link = bench.place_of_text("example.com");
+    bench.click_with(link, Modifiers::none());
+    assert_eq!(bench.cx.opened_url(), None);
+    let before = bench.carets();
+    assert_ne!(before, [0..0], "a plain click only moves the caret");
+    let secondary = bench.cx.update(|cx| Modifiers::secondary_key(cx));
+    bench.click_with(link, secondary);
+    let opened = bench.cx.opened_url();
+    assert_eq!(opened.as_deref(), Some("https://example.com/a_(b)?c=1"));
+    assert_eq!(bench.carets(), before);
+    // Anywhere else it adds a caret, as ever.
+    let word = bench.place_of_text("See");
+    bench.click_with(word, secondary);
+    assert_eq!(bench.carets().len(), 2);
+    // By keyboard it is the one at the caret.
+    let end = bench.text().len() - 1;
+    bench.select(&[end..end]);
+    bench.run(A::OpenLink);
+    let opened = bench.cx.opened_url();
+    assert_eq!(opened.as_deref(), Some("https://www.example.org"));
+    bench.select(&[0..0]);
+    bench.run(A::OpenLink);
+    let message = said(&mut bench);
+    let none = "There is no web address at the cursor";
+    assert_eq!(message.as_deref(), Some(none));
+}
+
+#[gpui::test]
+fn what_was_copied_before(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.type_in("one two three");
+    for range in [0..3, 4..7, 8..13, 4..7] {
+        bench.select(&[range]);
+        bench.edit(Command::Copy);
+    }
+    bench.select(&[13..13]);
+    bench.run(A::PasteFromHistory);
+    // The newest is first, and nothing is there twice.
+    bench.keys("down enter");
+    assert_eq!(bench.text(), "one two threethree");
+    // What was chosen is what is pasted from now on.
+    bench.edit(Command::Paste);
+    assert_eq!(bench.text(), "one two threethreethree");
+    bench.run(A::PasteFromHistory);
+    bench.type_in("on");
+    bench.keys("enter");
+    assert_eq!(bench.text(), "one two threethreethreeone");
+}
+
+impl Bench {
+    fn active_name(&mut self) -> String {
+        let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            workspace.active_tab().unwrap().name(cx).to_string()
+        };
+        self.window.update(&mut self.cx, look).unwrap()
+    }
+}
+
+/// The names of the documents that something was found in.
+fn found(bench: &mut Bench) -> Vec<String> {
+    let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let groups = workspace.results.read(cx).groups.iter();
+        groups.map(|group| group.name.to_string()).collect()
+    };
+    let mut names: Vec<String> = bench.window.update(&mut bench.cx, look).unwrap();
+    names.sort();
+    names
+}
+
+#[gpui::test]
+fn places_to_search_in(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let folder = bench.files.path().join("inner");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("deep.txt"), "a needle here\n").unwrap();
+    fs::write(bench.files.path().join("flat.txt"), "a needle there\n").unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(outside.path().join("outside.txt"), "a needle outside\n").unwrap();
+    bench.type_in("a needle in a note");
+    // Without a folder it is about what is open.
+    bench.run(A::FindInFiles);
+    bench.type_in("needle");
+    bench.keys("enter");
+    bench.wait(300);
+    assert_eq!(found(&mut bench), ["a needle in a note"]);
+    // With one it is about the files in it, and not about notes.
+    let files = bench.files.path().to_owned();
+    bench.run(A::OpenPath(files));
+    bench.press("Find All");
+    bench.wait(300);
+    assert_eq!(found(&mut bench), ["deep.txt", "flat.txt"]);
+    bench.press("Search in");
+    bench.press("Open Documents");
+    bench.press("Find All");
+    bench.wait(300);
+    assert_eq!(found(&mut bench), ["a needle in a note"]);
+    // Any other folder can be chosen, without opening it.
+    bench.press("Search in");
+    bench.press("Choose Folder…");
+    let chosen = outside.path().to_owned();
+    bench
+        .cx
+        .simulate_path_prompt_response(|_| Some(vec![chosen]));
+    bench.settle();
+    bench.press("Find All");
+    bench.wait(300);
+    assert_eq!(found(&mut bench), ["outside.txt"]);
+}
+
+/// The row at the top of each side.
+fn tops(bench: &mut Bench) -> [f64; 2] {
+    let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let views = workspace.both_views(cx).expect("it is not split");
+        views.map(|view| view.read(cx).position().row)
+    };
+    bench.window.update(&mut bench.cx, look).unwrap()
+}
+
+#[gpui::test]
+fn both_sides_together(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let lines = |count: usize| {
+        (0..count)
+            .map(|n| format!("line {n}\n"))
+            .collect::<String>()
+    };
+    fs::write(bench.files.path().join("long.txt"), lines(900)).unwrap();
+    fs::write(bench.files.path().join("short.txt"), lines(300)).unwrap();
+    bench.run(A::ScrollTogether);
+    assert_eq!(said(&mut bench).as_deref(), Some("The page is not split"));
+    bench.open("long.txt");
+    bench.run(A::SplitRight);
+    bench.open("short.txt");
+    let go_to = |bench: &mut Bench, row: f64| {
+        let scroll = |view: &mut EditorView, _: &mut Window, cx: &mut Context<EditorView>| {
+            let line = f32::from(view.frame().unwrap().line_height);
+            let by = (row - view.position().row) as f32 * line;
+            view.scroll_by(0.0, by, cx);
+        };
+        bench.with_view(scroll);
+        bench.settle();
+    };
+    // The right side is ten rows further down.
+    go_to(&mut bench, 10.0);
+    assert_eq!(tops(&mut bench), [0.0, 10.0]);
+    bench.run(A::ScrollTogether);
+    go_to(&mut bench, 50.0);
+    assert_eq!(tops(&mut bench), [40.0, 50.0]);
+    // The longer one goes on alone, and they meet again on the way back.
+    bench.run(A::OtherSide);
+    go_to(&mut bench, 700.0);
+    let [left, right] = tops(&mut bench);
+    assert!(left == 700.0 && (200.0..300.0).contains(&right), "{right}");
+    go_to(&mut bench, 100.0);
+    assert_eq!(tops(&mut bench), [100.0, 110.0]);
+    go_to(&mut bench, 0.0);
+    assert_eq!(tops(&mut bench), [0.0, 10.0]);
+    bench.run(A::ScrollTogether);
+    go_to(&mut bench, 30.0);
+    assert_eq!(tops(&mut bench), [30.0, 10.0]);
+}
+
+#[gpui::test]
+fn check_marks_say_what_is_on(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    let front = |_: &mut Workspace, window: &mut Window, _: &mut Context<Workspace>| {
+        window.activate_window();
+    };
+    bench.window.update(&mut bench.cx, front).unwrap();
+    bench.settle();
+    let is_on =
+        |bench: &mut Bench, id: &str| bench.cx.update(|cx| cx.state().switched_on.contains(&id));
+    for (command, id) in [
+        (A::ToggleWrap, "toggle-wrap"),
+        (A::ToggleInvisibles, "toggle-invisibles"),
+        (A::ToggleReadOnly, "toggle-read-only"),
+        (A::ToggleSidebar, "toggle-sidebar"),
+    ] {
+        let before = is_on(&mut bench, id);
+        bench.run(command.clone());
+        assert_eq!(is_on(&mut bench, id), !before, "{id} was {before}");
+        bench.run(command);
+        assert_eq!(is_on(&mut bench, id), before, "{id}");
+    }
+    // They are about the document in front.
+    bench.run(A::ToggleReadOnly);
+    bench.open("prose.md");
+    assert!(!is_on(&mut bench, "toggle-read-only"));
+    bench.open("main.rs");
+    assert!(is_on(&mut bench, "toggle-read-only"));
+}
+
+#[gpui::test]
+fn recent_files(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    for number in 0..15 {
+        let name = format!("file {number}.txt");
+        fs::write(bench.files.path().join(&name), "text").unwrap();
+        bench.open(&name);
+    }
+    bench.open("file 9.txt");
+    let recent = |bench: &mut Bench| -> Vec<String> {
+        let name = |line: MenuLine| match line {
+            MenuLine::Item { title, .. } => title.rsplit(['/', '\\']).next().unwrap().to_owned(),
+            _ => "-".to_owned(),
+        };
+        let lines = bench.cx.update(|cx| recent_lines(cx));
+        lines.into_iter().map(name).collect()
+    };
+    let names = recent(&mut bench);
+    assert_eq!(names.len(), 12);
+    assert_eq!(names[..3], ["file 9.txt", "file 14.txt", "file 13.txt"]);
+    // One that is gone leaves the list when it is asked for.
+    bench.run(A::CloseAllTabs);
+    fs::remove_file(bench.files.path().join("file 13.txt")).unwrap();
+    bench.open("file 13.txt");
+    bench.settle();
+    assert!(!recent(&mut bench).contains(&"file 13.txt".to_owned()));
+}
+
+#[gpui::test]
+fn more_tabs_than_fit(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    for number in 0..12 {
+        let name = format!("file {number}.txt");
+        fs::write(bench.files.path().join(&name), "text").unwrap();
+        bench.open(&name);
+    }
+    bench
+        .cx
+        .simulate_window_resize(bench.window.into(), size(px(700.0), px(500.0)));
+    bench.settle();
+    let window = bench.window.into();
+    let is_there = |bench: &mut Bench, name: &str| bench.place_of(name, window).is_some();
+    // The last one is active, so there are more before it, and none after it.
+    assert!(is_there(&mut bench, "Earlier Tabs"));
+    assert!(!is_there(&mut bench, "Later Tabs"));
+    for _ in 0..12 {
+        if is_there(&mut bench, "Earlier Tabs") {
+            bench.press("Earlier Tabs");
+        }
+    }
+    assert!(!is_there(&mut bench, "Earlier Tabs"));
+    assert!(is_there(&mut bench, "Later Tabs"));
+    assert!(is_there(&mut bench, "Close file 0.txt"));
+    // Looking at the others is all it does.
+    assert_eq!(bench.active_name(), "file 11.txt");
+    bench.press("Later Tabs");
+    assert!(is_there(&mut bench, "Earlier Tabs"));
+    assert_eq!(bench.active_name(), "file 11.txt");
+    // Whichever way they are gone through, all of the active one is in view.
+    for command in [A::PreviousTab, A::NextTab] {
+        for _ in 0..12 {
+            bench.run(command.clone());
+            let (faults, _) = bench.look_at(window);
+            assert!(faults.is_empty(), "{}: {faults:?}", bench.active_name());
+        }
+    }
+}
+
+#[gpui::test]
+fn a_filter_without_a_match(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    bench.run(A::Find);
+    bench.type_in("nothing like this");
+    bench.press("Show Only Matching Lines");
+    let rows = |bench: &mut Bench| bench.with_view(|view, _, _| view.frame().unwrap().rows.len());
+    assert_eq!(rows(&mut bench), 0);
+    assert_eq!(bench.text(), CODE);
+    bench.press("Show Only Matching Lines");
+    assert!(rows(&mut bench) > 5);
+}
+
+/// A submenu must not open right under the pointer.
+#[gpui::test]
+fn submenus_open_beside_their_menu(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    let window = bench.window.into();
+    for width in [420.0, 500.0, 640.0, 822.0, 1200.0] {
+        let size = size(px(width), px(500.0));
+        bench.cx.simulate_window_resize(window, size);
+        bench.settle();
+        bench.run(A::Find);
+        bench.press("More");
+        let line = bench.place_of("Highlight Matches", window).unwrap();
+        let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
+        cx.simulate_mouse_move(line.center(), None, Modifiers::none());
+        bench.settle();
+        let yellow = bench.place_of("Yellow", window).expect("it is not open");
+        let orange = bench.place_of("Orange", window).unwrap();
+        let list = yellow.union(&orange);
+        assert!(!list.contains(&line.center()), "{width}: {list:?}");
+        assert!(
+            list.left() >= px(8.0) && list.right() <= px(width - 8.0),
+            "{width}"
+        );
+        // There is room at one side of the menu from here on.
+        if width > 600.0 {
+            assert!(
+                list.intersect(&line).is_empty(),
+                "{width}: {list:?} {line:?}"
+            );
+        }
+        bench.keys("escape escape escape");
+    }
+}

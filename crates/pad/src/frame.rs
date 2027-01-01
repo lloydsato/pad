@@ -97,6 +97,16 @@ pub fn inset(window: &Window) -> Point<Pixels> {
     }
 }
 
+/// The least size a window can have, for contents of that size. Whether there
+/// will be a frame around them is not known before the window is open.
+pub fn smallest(width: f32, height: f32) -> Size<Pixels> {
+    let margins = match cfg!(any(target_os = "linux", target_os = "freebsd")) {
+        true => 2.0 * MARGIN,
+        false => 0.0,
+    };
+    gpui::size(px(width + margins), px(height + margins))
+}
+
 /// The size of what is inside of the frame.
 pub fn size(window: &Window) -> Size<Pixels> {
     let size = window.viewport_size();
@@ -128,9 +138,14 @@ pub fn cover(window: &Window) -> Div {
         .top(origin.y)
         .w(size.width)
         .h(size.height);
+    cornered(cover, window)
+}
+
+/// Gives something that fills the frame the same corners.
+pub fn cornered<E: Styled>(element: E, window: &Window) -> E {
     match free_edges(window) {
-        Some(tiling) => rounded(cover, tiling),
-        None => cover,
+        Some(tiling) => rounded(element, tiling),
+        None => element,
     }
 }
 

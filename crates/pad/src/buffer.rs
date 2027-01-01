@@ -3,7 +3,7 @@
 
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
     time::{Duration, SystemTime},
@@ -53,6 +53,7 @@ enum Backup {
 
 /// A save that is on its way.
 struct Save {
+    path: PathBuf,
     point: SavePoint,
     written: Shared<Task<Arc<Written>>>,
 }
@@ -580,7 +581,8 @@ impl Buffer {
         let before = self.saves.back().map(|save| save.written.clone());
         // The file is incomplete for a moment while it is written.
         let keep_safe = self.backup_job(cx);
-        let (target, text) = (path.clone(), point.clone());
+        let target = path.clone();
+        let text = point.clone();
         let work = async move {
             let is_safe = keep_safe.is_none_or(|job| job().is_ok());
             let mut known = known;
@@ -594,6 +596,7 @@ impl Buffer {
         };
         let written = state::see_through(work, cx).shared();
         self.saves.push_back(Save {
+            path,
             point,
             written: written.clone(),
         });
@@ -646,6 +649,13 @@ impl Buffer {
             cx.notify();
         }
         any
+    }
+
+    /// Whether this is the document for a file, or is about to be because it is
+    /// being saved there.
+    pub fn is_for(&self, path: &Path) -> bool {
+        let is_here = self.path.as_deref() == Some(path);
+        is_here || self.saves.iter().any(|save| save.path == path)
     }
 
     /// Its file has another name now.

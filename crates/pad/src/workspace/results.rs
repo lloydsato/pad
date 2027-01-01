@@ -18,7 +18,7 @@ use crate::{
     buffer::Buffer,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named},
+    ui::{self, Named, Watched},
 };
 
 const GROUP: f32 = 28.0;
@@ -33,7 +33,7 @@ pub enum Source {
 
 pub struct Group {
     pub source: Source,
-    name: SharedString,
+    pub name: SharedString,
     folder: SharedString,
     lines: Vec<MatchingLine>,
     matches: usize,
@@ -325,21 +325,36 @@ impl Results {
                 this.chosen = Some((index, None));
                 this.open((index, None), false, window, cx);
             }))
-            .child(div().text_color(skin.ink_faint).child(icon.sized(13.0)))
             .child(
                 div()
                     .flex_none()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(group.name.clone()),
+                    .text_color(skin.ink_faint)
+                    .child(icon.sized(13.0)),
             )
             .child(
                 div()
-                    .flex_shrink_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .readable(&group.name)
+                    .child(group.name.clone()),
+            )
+            .child(
+                // Gives way long before the name does.
+                div()
+                    .min_w_0()
+                    .flex_shrink(1000.0)
                     .truncate()
                     .text_color(skin.ink_soft)
                     .child(group.folder.clone()),
             )
-            .child(div().flex_none().text_color(skin.ink_soft).child(matches))
+            .child(
+                div()
+                    .flex_none()
+                    .text_color(skin.ink_soft)
+                    .readable(&matches)
+                    .child(matches),
+            )
             .into_any_element()
     }
 
@@ -461,13 +476,15 @@ impl Render for Results {
                             )
                             .child(
                                 div()
+                                    .min_w_0()
                                     .truncate()
-                                    .whitespace_nowrap()
                                     .text_color(skin.ink_soft)
                                     .child(rest),
                             )
                             .children(problem.map(|problem| {
                                 div()
+                                    .min_w_0()
+                                    .truncate()
                                     .pl(px(12.0))
                                     .text_color(skin.on_removed)
                                     .child(problem)
