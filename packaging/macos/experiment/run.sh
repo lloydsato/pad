@@ -15,7 +15,7 @@ for library in "$HOME/Library" /Library; do
 		UPDATE more SET indirect_object_identifier = 'com.apple.VoiceOver', indirect_object_code_identity = NULL;
 		INSERT OR REPLACE INTO access SELECT * FROM more;"
 done
-says() { osascript -e 'tell application "VoiceOver" to return content of last phrase' 2>&1; }
+says() { osascript -e 'tell application "VoiceOver" to return content of last phrase' 2>&1 | tr '\n' '|'; }
 listen() {
 	for key in "$@"; do
 		case $key in
@@ -23,15 +23,9 @@ listen() {
 		*) "$work/hands" press "$key" ;;
 		esac
 		sleep 0.9
-		printf '  %-12s %s\n' "$key" "$(says | tr '\n' '|')"
+		printf '  %-12s %s\n' "$key" "$(says | cut -c1-150)"
 	done
 }
-"$work/hands" press cmd+f5
-for _ in $(seq 40); do
-	says >/dev/null && break
-	sleep 1
-done
-keys=(down right right shift+right shift+right right type:x type:y delete up)
 step() { # a program that is running
 	echo "-- what can be asked"
 	"$work/hands" names "$1" 2>&1 | sed 's/^/  /'
@@ -48,21 +42,30 @@ step() { # a program that is running
 	"$work/hands" press delete
 	wait "$watching"
 }
+"$work/hands" press cmd+f5
+for _ in $(seq 40); do
+	says >/dev/null && break
+	sleep 1
+done
+sleep 8
+printf 'first line\nsecond one\nthird here\nfourth and last\n' >"$work/notes.txt"
+if [ -d ../../../dist/Pad.app ]; then
+	echo "== Pad"
+	open -a "$PWD/../../../dist/Pad.app" "$work/notes.txt"
+	sleep 5
+	listen cmd+up down right right shift+right right type:x type:y delete up
+	step "$(pgrep -x pad)"
+	pkill -x pad
+	sleep 1
+fi
 for kind in "$@"; do
 	echo "== $kind"
 	"$work/voice" "$kind" &
 	app=$!
-	sleep 2.5
-	echo "  at first     $(says | tr '\n' '|')"
-	listen "${keys[@]}"
-	step "$app"
+	sleep 2.2
+	listen down right right shift+right
 	kill "$app"
 	wait "$app" 2>/dev/null
-	sleep 0.5
+	sleep 0.3
 done
-echo "== TextEdit"
-printf 'first line\nsecond one\nthird here\nfourth and last\n' >"$work/notes.txt"
-open -a TextEdit "$work/notes.txt"
-sleep 3
-listen cmd+up "${keys[@]}"
-step "$(pgrep -x TextEdit)"
+exit 0
