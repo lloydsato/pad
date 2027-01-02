@@ -1,0 +1,34 @@
+:root {
+  --deep: #0e2a47;
+  --foam: #eef6fb;
+  --buoy: #ff7a45;
+}
+
+body {
+  margin: 0;
+  background: linear-gradient(var(--foam), white);
+  color: var(--deep);
+  font: 16px/1.6 "Inter", system-ui, sans-serif;
+}
+
+.tide {
+  display: grid;
+  grid-template-columns: 6rem 1fr auto;
+  gap: 12px;
+  padding: 14px 18px;
+  border-radius: 12px;
+}
+
+.tide.high {
+  background: color-mix(in srgb, var(--buoy) 12%, white);
+}
+
+.tide.low {
+  background: color-mix(in srgb, var(--deep) 8%, white);
+}
+
+@media (max-width: 600px) {
+  .tide {
+    grid-template-columns: 1fr;
+  }
+}

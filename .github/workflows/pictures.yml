@@ -1,0 +1,33 @@
+# Takes the pictures for the README again, with the Pad that another run made.
+name: Pictures
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the run that made the packages
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  pictures:
+    name: Pictures on macOS
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Pad-macos
+          path: dist
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - run: packaging/macos/pictures.sh dist/*.dmg
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures-for-the-readme
+          path: dist/pictures

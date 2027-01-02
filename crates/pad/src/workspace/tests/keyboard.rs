@@ -84,6 +84,35 @@ fn from_part_to_part(cx: &mut TestAppContext) {
     assert_eq!(bench.here(window), field);
 }
 
+/// Wherever the keyboard is, Escape brings it back to the text.
+#[gpui::test]
+fn escape_leads_to_the_text(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let window: AnyWindowHandle = bench.window.into();
+    bench.open("main.rs");
+    bench.run(A::SplitRight);
+    bench.run(A::Find);
+    bench.keys("escape");
+    let (mut text, mut places) = (bench.text(), Vec::new());
+    // Status bar, title bar and sidebar, and the third and fifth stop in them.
+    for parts in 1..4 {
+        for stops in [0, 2, 4] {
+            bench.keys(&vec!["f6"; parts].join(" "));
+            if stops > 0 {
+                bench.keys(&vec!["tab"; stops].join(" "));
+            }
+            places.push(bench.here(window));
+            bench.keys("escape");
+            bench.type_in("x");
+            assert_eq!(bench.text().len(), text.len() + 1, "{places:#?}");
+            text = bench.text();
+        }
+    }
+    places.sort_unstable();
+    places.dedup();
+    assert!(places.len() > 5, "{places:#?}");
+}
+
 #[gpui::test]
 fn menus_without_a_mouse(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);

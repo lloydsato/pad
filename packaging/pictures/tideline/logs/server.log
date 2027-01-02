@@ -1,0 +1,420 @@
+2026-03-14T06:00:23.970Z INFO  gauge    station=norderney level=-1.09 took=80ms
+2026-03-14T06:00:32.374Z INFO  gauge    station=cuxhaven level=-1.19 took=67ms
+2026-03-14T06:01:01.071Z INFO  gauge    station=warnemuende level=-1.13 took=84ms
+2026-03-14T06:01:11.970Z INFO  gauge    station=norderney level=+0.37 took=62ms
+2026-03-14T06:01:17.999Z INFO  gauge    station=cuxhaven level=-0.46 took=30ms
+2026-03-14T06:01:54.120Z INFO  gauge    station=cuxhaven level=-1.00 took=85ms
+2026-03-14T06:02:09.381Z INFO  gauge    station=norderney level=+0.34 took=38ms
+2026-03-14T06:02:43.696Z INFO  gauge    station=husum level=+0.05 took=70ms
+2026-03-14T06:03:09.306Z INFO  gauge    station=cuxhaven level=+0.73 took=43ms
+2026-03-14T06:03:17.588Z INFO  gauge    station=warnemuende level=+1.24 took=69ms
+2026-03-14T06:03:38.623Z ERROR gauge    station=norderney timed out after 3 tries, last answer 34 minutes ago
+2026-03-14T06:04:07.168Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 8ms
+2026-03-14T06:04:36.040Z ERROR gauge    station=norderney timed out after 3 tries, last answer 50 minutes ago
+2026-03-14T06:05:14.586Z DEBUG http     GET /api/tides?station=husum 200 in 6ms
+2026-03-14T06:05:39.608Z INFO  gauge    station=warnemuende level=-1.10 took=23ms
+2026-03-14T06:05:59.485Z DEBUG http     GET /api/tides?station=norderney 200 in 1ms
+2026-03-14T06:06:21.662Z INFO  gauge    station=warnemuende level=-0.47 took=61ms
+2026-03-14T06:06:46.023Z WARN  gauge    station=husum no answer, trying again in 5s
+2026-03-14T06:06:56.505Z INFO  gauge    station=husum level=-0.92 took=43ms
+2026-03-14T06:07:24.400Z WARN  gauge    station=warnemuende no answer, trying again in 5s
+2026-03-14T06:07:37.459Z INFO  gauge    station=husum level=+1.26 took=67ms
+2026-03-14T06:08:15.285Z DEBUG http     GET /api/tides?station=husum 200 in 7ms
+2026-03-14T06:08:32.154Z INFO  gauge    station=cuxhaven level=-0.63 took=41ms
+2026-03-14T06:08:35.496Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 5ms
+2026-03-14T06:08:56.004Z INFO  gauge    station=husum level=+0.47 took=52ms
+2026-03-14T06:09:07.707Z WARN  gauge    station=norderney no answer, trying again in 10s
+2026-03-14T06:09:45.401Z INFO  gauge    station=warnemuende level=-1.00 took=63ms
+2026-03-14T06:09:51.195Z INFO  gauge    station=cuxhaven level=-0.02 took=26ms
+2026-03-14T06:10:15.615Z INFO  gauge    station=norderney level=+0.34 took=80ms
+2026-03-14T06:10:24.971Z INFO  gauge    station=norderney level=-1.10 took=38ms
+2026-03-14T06:10:51.152Z DEBUG http     GET /api/tides?station=husum 200 in 6ms
+2026-03-14T06:11:24.125Z INFO  gauge    station=warnemuende level=+1.58 took=71ms
+2026-03-14T06:11:57.495Z INFO  gauge    station=cuxhaven level=-1.00 took=55ms
+2026-03-14T06:12:16.490Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 9ms
+2026-03-14T06:12:20.210Z ERROR gauge    station=husum timed out after 3 tries, last answer 11 minutes ago
+2026-03-14T06:12:57.936Z INFO  gauge    station=husum level=+1.54 took=23ms
+2026-03-14T06:13:16.530Z INFO  gauge    station=cuxhaven level=-0.27 took=40ms
+2026-03-14T06:13:53.554Z DEBUG http     GET /api/tides?station=husum 200 in 4ms
+2026-03-14T06:14:08.825Z INFO  gauge    station=warnemuende level=+0.85 took=41ms
+2026-03-14T06:14:23.530Z INFO  gauge    station=norderney level=+1.57 took=47ms
+2026-03-14T06:14:56.265Z INFO  gauge    station=husum level=-0.00 took=56ms
+2026-03-14T06:15:22.082Z INFO  gauge    station=cuxhaven level=+0.06 took=55ms
+2026-03-14T06:15:38.494Z DEBUG http     GET /api/tides?station=norderney 200 in 8ms
+2026-03-14T06:16:03.818Z DEBUG http     GET /api/tides?station=norderney 200 in 7ms
+2026-03-14T06:16:18.489Z WARN  gauge    station=warnemuende no answer, trying again in 30s
+2026-03-14T06:16:42.088Z DEBUG http     GET /api/tides?station=warnemuende 200 in 8ms
+2026-03-14T06:17:10.761Z WARN  gauge    station=cuxhaven no answer, trying again in 5s
+2026-03-14T06:17:21.028Z INFO  gauge    station=warnemuende level=+1.04 took=30ms
+2026-03-14T06:17:54.673Z WARN  gauge    station=cuxhaven no answer, trying again in 30s
+2026-03-14T06:18:32.134Z INFO  gauge    station=norderney level=+0.23 took=29ms
+2026-03-14T06:19:02.892Z INFO  gauge    station=cuxhaven level=-1.22 took=39ms
+2026-03-14T06:19:23.513Z INFO  gauge    station=husum level=-0.55 took=65ms
+2026-03-14T06:19:34.062Z WARN  gauge    station=husum no answer, trying again in 10s
+2026-03-14T06:20:14.834Z WARN  gauge    station=warnemuende no answer, trying again in 30s
+2026-03-14T06:20:25.544Z INFO  gauge    station=norderney level=+1.23 took=35ms
+2026-03-14T06:20:28.794Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 3ms
+2026-03-14T06:21:01.633Z DEBUG http     GET /api/tides?station=norderney 200 in 6ms
+2026-03-14T06:21:37.543Z INFO  gauge    station=norderney level=+1.26 took=19ms
+2026-03-14T06:21:55.195Z INFO  gauge    station=norderney level=+0.17 took=83ms
+2026-03-14T06:21:59.778Z WARN  gauge    station=norderney no answer, trying again in 10s
+2026-03-14T06:22:22.627Z ERROR gauge    station=cuxhaven timed out after 3 tries, last answer 46 minutes ago
+2026-03-14T06:22:42.463Z INFO  gauge    station=warnemuende level=+0.17 took=43ms
+2026-03-14T06:23:18.897Z WARN  gauge    station=husum no answer, trying again in 30s
+2026-03-14T06:23:33.860Z INFO  gauge    station=warnemuende level=-0.95 took=68ms
+2026-03-14T06:23:56.074Z DEBUG http     GET /api/tides?station=warnemuende 200 in 2ms
+2026-03-14T06:24:12.685Z INFO  gauge    station=norderney level=+1.30 took=31ms
+2026-03-14T06:24:38.146Z INFO  gauge    station=cuxhaven level=+1.51 took=40ms
+2026-03-14T06:24:47.407Z WARN  gauge    station=cuxhaven no answer, trying again in 30s
+2026-03-14T06:25:04.165Z DEBUG http     GET /api/tides?station=warnemuende 200 in 6ms
+2026-03-14T06:25:33.200Z INFO  gauge    station=norderney level=+0.79 took=14ms
+2026-03-14T06:25:57.567Z INFO  gauge    station=norderney level=-0.19 took=78ms
+2026-03-14T06:26:18.524Z ERROR gauge    station=norderney timed out after 3 tries, last answer 52 minutes ago
+2026-03-14T06:26:35.995Z WARN  gauge    station=norderney no answer, trying again in 10s
+2026-03-14T06:26:55.040Z WARN  gauge    station=cuxhaven no answer, trying again in 10s
+2026-03-14T06:27:06.839Z INFO  gauge    station=husum level=-0.12 took=80ms
+2026-03-14T06:27:41.584Z INFO  gauge    station=husum level=-1.04 took=19ms
+2026-03-14T06:27:55.435Z WARN  gauge    station=husum no answer, trying again in 5s
+2026-03-14T06:28:03.820Z INFO  gauge    station=cuxhaven level=-1.11 took=27ms
+2026-03-14T06:28:35.011Z INFO  gauge    station=warnemuende level=+1.39 took=46ms
+2026-03-14T06:28:46.044Z INFO  gauge    station=cuxhaven level=+1.42 took=32ms
+2026-03-14T06:29:05.051Z INFO  gauge    station=husum level=+0.52 took=79ms
+2026-03-14T06:29:21.296Z INFO  gauge    station=cuxhaven level=-0.52 took=14ms
+2026-03-14T06:29:40.037Z INFO  gauge    station=cuxhaven level=+0.19 took=43ms
+2026-03-14T06:30:11.108Z DEBUG http     GET /api/tides?station=warnemuende 200 in 8ms
+2026-03-14T06:30:48.854Z WARN  gauge    station=husum no answer, trying again in 30s
+2026-03-14T06:31:04.235Z INFO  gauge    station=cuxhaven level=-0.13 took=56ms
+2026-03-14T06:31:10.857Z INFO  gauge    station=norderney level=+0.51 took=44ms
+2026-03-14T06:31:40.167Z INFO  gauge    station=warnemuende level=+1.22 took=48ms
+2026-03-14T06:31:58.709Z INFO  gauge    station=warnemuende level=-0.76 took=46ms
+2026-03-14T06:32:29.003Z INFO  gauge    station=husum level=+1.52 took=82ms
+2026-03-14T06:32:52.250Z INFO  gauge    station=husum level=-0.67 took=35ms
+2026-03-14T06:32:55.343Z INFO  gauge    station=warnemuende level=-0.49 took=37ms
+2026-03-14T06:33:13.516Z DEBUG http     GET /api/tides?station=norderney 200 in 5ms
+2026-03-14T06:33:21.147Z INFO  gauge    station=norderney level=-0.16 took=50ms
+2026-03-14T06:33:43.644Z INFO  gauge    station=cuxhaven level=+0.61 took=88ms
+2026-03-14T06:34:10.782Z INFO  gauge    station=warnemuende level=-0.87 took=30ms
+2026-03-14T06:34:15.844Z DEBUG http     GET /api/tides?station=warnemuende 200 in 9ms
+2026-03-14T06:34:26.931Z INFO  gauge    station=norderney level=+1.10 took=86ms
+2026-03-14T06:34:43.087Z INFO  gauge    station=cuxhaven level=+0.55 took=25ms
+2026-03-14T06:35:10.855Z INFO  gauge    station=norderney level=+0.52 took=80ms
+2026-03-14T06:35:28.501Z INFO  gauge    station=warnemuende level=+1.01 took=76ms
+2026-03-14T06:36:05.094Z DEBUG http     GET /api/tides?station=norderney 200 in 8ms
+2026-03-14T06:36:24.828Z INFO  gauge    station=husum level=-0.62 took=38ms
+2026-03-14T06:36:41.757Z DEBUG http     GET /api/tides?station=warnemuende 200 in 8ms
+2026-03-14T06:37:08.078Z INFO  gauge    station=husum level=+0.92 took=90ms
+2026-03-14T06:37:23.079Z INFO  gauge    station=husum level=-0.56 took=50ms
+2026-03-14T06:38:02.136Z INFO  gauge    station=norderney level=+0.11 took=24ms
+2026-03-14T06:38:18.691Z INFO  gauge    station=husum level=+0.05 took=71ms
+2026-03-14T06:38:28.915Z INFO  gauge    station=husum level=+1.54 took=72ms
+2026-03-14T06:38:32.296Z INFO  gauge    station=warnemuende level=+1.58 took=61ms
+2026-03-14T06:38:48.938Z WARN  gauge    station=cuxhaven no answer, trying again in 5s
+2026-03-14T06:39:28.092Z INFO  gauge    station=husum level=+1.46 took=28ms
+2026-03-14T06:40:03.286Z WARN  gauge    station=husum no answer, trying again in 5s
+2026-03-14T06:40:37.919Z WARN  gauge    station=warnemuende no answer, trying again in 5s
+2026-03-14T06:40:50.003Z WARN  gauge    station=warnemuende no answer, trying again in 10s
+2026-03-14T06:41:12.744Z INFO  gauge    station=husum level=-0.21 took=27ms
+2026-03-14T06:41:36.001Z INFO  gauge    station=husum level=+1.13 took=27ms
+2026-03-14T06:41:51.730Z INFO  gauge    station=husum level=-0.57 took=20ms
+2026-03-14T06:42:19.399Z ERROR gauge    station=norderney timed out after 3 tries, last answer 25 minutes ago
+2026-03-14T06:42:49.773Z INFO  gauge    station=norderney level=-0.49 took=18ms
+2026-03-14T06:43:10.650Z WARN  gauge    station=cuxhaven no answer, trying again in 10s
+2026-03-14T06:43:40.523Z INFO  gauge    station=husum level=+0.98 took=66ms
+2026-03-14T06:43:44.831Z DEBUG http     GET /api/tides?station=warnemuende 200 in 9ms
+2026-03-14T06:44:22.208Z DEBUG http     GET /api/tides?station=norderney 200 in 7ms
+2026-03-14T06:44:53.629Z DEBUG http     GET /api/tides?station=husum 200 in 8ms
+2026-03-14T06:44:59.933Z WARN  gauge    station=cuxhaven no answer, trying again in 5s
+2026-03-14T06:45:32.424Z INFO  gauge    station=husum level=-0.56 took=45ms
+2026-03-14T06:46:00.671Z INFO  gauge    station=warnemuende level=+0.32 took=62ms
+2026-03-14T06:46:10.171Z DEBUG http     GET /api/tides?station=norderney 200 in 4ms
+2026-03-14T06:46:45.927Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 8ms
+2026-03-14T06:47:09.777Z INFO  gauge    station=cuxhaven level=+0.29 took=43ms
+2026-03-14T06:47:17.178Z INFO  gauge    station=norderney level=-0.37 took=59ms
+2026-03-14T06:47:36.828Z INFO  gauge    station=norderney level=+0.87 took=64ms
+2026-03-14T06:48:03.423Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 7ms
+2026-03-14T06:48:23.346Z DEBUG http     GET /api/tides?station=warnemuende 200 in 5ms
+2026-03-14T06:49:02.990Z INFO  gauge    station=cuxhaven level=-1.03 took=43ms
+2026-03-14T06:49:29.409Z DEBUG http     GET /api/tides?station=warnemuende 200 in 5ms
+2026-03-14T06:49:33.130Z INFO  gauge    station=warnemuende level=+1.51 took=74ms
+2026-03-14T06:49:36.074Z INFO  gauge    station=warnemuende level=+1.52 took=43ms
+2026-03-14T06:49:45.229Z INFO  gauge    station=norderney level=+1.43 took=70ms
+2026-03-14T06:49:53.564Z DEBUG http     GET /api/tides?station=norderney 200 in 3ms
+2026-03-14T06:50:10.583Z WARN  gauge    station=husum no answer, trying again in 5s
+2026-03-14T06:50:29.540Z DEBUG http     GET /api/tides?station=norderney 200 in 2ms
+2026-03-14T06:50:36.307Z INFO  gauge    station=cuxhaven level=-0.17 took=40ms
+2026-03-14T06:50:39.010Z INFO  gauge    station=warnemuende level=-0.49 took=52ms
+2026-03-14T06:50:57.486Z INFO  gauge    station=cuxhaven level=-1.22 took=64ms
+2026-03-14T06:51:19.056Z INFO  gauge    station=warnemuende level=+1.27 took=65ms
+2026-03-14T06:51:27.263Z INFO  gauge    station=warnemuende level=+1.38 took=41ms
+2026-03-14T06:52:01.034Z DEBUG http     GET /api/tides?station=warnemuende 200 in 6ms
+2026-03-14T06:52:29.202Z INFO  gauge    station=husum level=+0.84 took=76ms
+2026-03-14T06:52:36.210Z INFO  gauge    station=cuxhaven level=-0.40 took=36ms
+2026-03-14T06:52:53.476Z INFO  gauge    station=husum level=-0.98 took=75ms
+2026-03-14T06:53:07.917Z INFO  gauge    station=warnemuende level=+1.34 took=19ms
+2026-03-14T06:53:19.944Z INFO  gauge    station=cuxhaven level=-1.23 took=88ms
+2026-03-14T06:53:31.425Z INFO  gauge    station=norderney level=-0.77 took=69ms
+2026-03-14T06:53:54.750Z INFO  gauge    station=norderney level=+1.40 took=54ms
+2026-03-14T06:54:09.189Z DEBUG http     GET /api/tides?station=warnemuende 200 in 1ms
+2026-03-14T06:54:31.680Z DEBUG http     GET /api/tides?station=husum 200 in 6ms
+2026-03-14T06:55:02.173Z INFO  gauge    station=norderney level=-0.49 took=56ms
+2026-03-14T06:55:31.978Z WARN  gauge    station=cuxhaven no answer, trying again in 10s
+2026-03-14T06:55:56.787Z DEBUG http     GET /api/tides?station=warnemuende 200 in 2ms
+2026-03-14T06:56:02.722Z INFO  gauge    station=husum level=+0.27 took=69ms
+2026-03-14T06:56:17.331Z INFO  gauge    station=warnemuende level=-1.21 took=64ms
+2026-03-14T06:56:35.831Z DEBUG http     GET /api/tides?station=warnemuende 200 in 1ms
+2026-03-14T06:57:02.035Z INFO  gauge    station=norderney level=-0.55 took=20ms
+2026-03-14T06:57:26.371Z INFO  gauge    station=norderney level=-0.54 took=52ms
+2026-03-14T06:57:46.304Z INFO  gauge    station=norderney level=-1.23 took=41ms
+2026-03-14T06:57:55.486Z DEBUG http     GET /api/tides?station=warnemuende 200 in 7ms
+2026-03-14T06:58:14.935Z INFO  gauge    station=warnemuende level=-0.92 took=75ms
+2026-03-14T06:58:28.008Z DEBUG http     GET /api/tides?station=husum 200 in 3ms
+2026-03-14T06:58:46.335Z WARN  gauge    station=warnemuende no answer, trying again in 10s
+2026-03-14T06:58:54.524Z INFO  gauge    station=cuxhaven level=-0.58 took=20ms
+2026-03-14T06:58:59.493Z INFO  gauge    station=husum level=-0.83 took=66ms
+2026-03-14T06:59:08.073Z INFO  gauge    station=norderney level=-0.70 took=65ms
+2026-03-14T06:59:42.726Z ERROR gauge    station=cuxhaven timed out after 3 tries, last answer 16 minutes ago
+2026-03-14T06:59:53.426Z INFO  gauge    station=cuxhaven level=+0.87 took=27ms
+2026-03-14T07:00:14.300Z INFO  gauge    station=husum level=-0.22 took=45ms
+2026-03-14T07:00:29.449Z INFO  gauge    station=cuxhaven level=-0.62 took=48ms
+2026-03-14T07:01:09.192Z INFO  gauge    station=warnemuende level=-0.57 took=43ms
+2026-03-14T07:01:44.538Z INFO  gauge    station=norderney level=+0.59 took=16ms
+2026-03-14T07:01:53.004Z INFO  gauge    station=cuxhaven level=+1.14 took=59ms
+2026-03-14T07:01:58.897Z INFO  gauge    station=norderney level=-1.15 took=88ms
+2026-03-14T07:02:38.198Z WARN  gauge    station=husum no answer, trying again in 30s
+2026-03-14T07:02:52.459Z INFO  gauge    station=norderney level=-0.99 took=88ms
+2026-03-14T07:03:17.222Z INFO  gauge    station=husum level=-0.89 took=38ms
+2026-03-14T07:03:36.039Z INFO  gauge    station=cuxhaven level=+1.06 took=53ms
+2026-03-14T07:04:05.694Z INFO  gauge    station=husum level=-1.07 took=16ms
+2026-03-14T07:04:39.561Z INFO  gauge    station=warnemuende level=-1.01 took=62ms
+2026-03-14T07:05:17.158Z DEBUG http     GET /api/tides?station=norderney 200 in 3ms
+2026-03-14T07:05:45.712Z INFO  gauge    station=husum level=+0.64 took=65ms
+2026-03-14T07:05:51.319Z DEBUG http     GET /api/tides?station=husum 200 in 7ms
+2026-03-14T07:06:20.018Z WARN  gauge    station=husum no answer, trying again in 30s
+2026-03-14T07:06:35.400Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 1ms
+2026-03-14T07:07:05.923Z INFO  gauge    station=norderney level=+1.08 took=63ms
+2026-03-14T07:07:44.904Z INFO  gauge    station=cuxhaven level=-0.92 took=18ms
+2026-03-14T07:08:22.145Z DEBUG http     GET /api/tides?station=warnemuende 200 in 2ms
+2026-03-14T07:09:01.637Z WARN  gauge    station=cuxhaven no answer, trying again in 5s
+2026-03-14T07:09:26.290Z INFO  gauge    station=cuxhaven level=+1.38 took=25ms
+2026-03-14T07:09:53.502Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 5ms
+2026-03-14T07:10:04.857Z WARN  gauge    station=warnemuende no answer, trying again in 10s
+2026-03-14T07:10:10.622Z WARN  gauge    station=warnemuende no answer, trying again in 5s
+2026-03-14T07:10:23.655Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 7ms
+2026-03-14T07:10:38.849Z INFO  gauge    station=cuxhaven level=-1.18 took=78ms
+2026-03-14T07:10:51.392Z INFO  gauge    station=cuxhaven level=-0.58 took=36ms
+2026-03-14T07:10:56.905Z INFO  gauge    station=norderney level=+0.64 took=53ms
+2026-03-14T07:11:06.399Z INFO  gauge    station=husum level=+0.58 took=51ms
+2026-03-14T07:11:46.255Z INFO  gauge    station=husum level=-0.00 took=68ms
+2026-03-14T07:12:00.023Z INFO  gauge    station=warnemuende level=+0.05 took=69ms
+2026-03-14T07:12:32.856Z INFO  gauge    station=warnemuende level=-0.14 took=20ms
+2026-03-14T07:12:43.367Z INFO  gauge    station=norderney level=+1.03 took=76ms
+2026-03-14T07:13:18.672Z INFO  gauge    station=cuxhaven level=-1.06 took=52ms
+2026-03-14T07:13:53.081Z INFO  gauge    station=warnemuende level=+0.59 took=29ms
+2026-03-14T07:13:57.877Z INFO  gauge    station=norderney level=-0.74 took=74ms
+2026-03-14T07:14:18.979Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 4ms
+2026-03-14T07:14:25.853Z INFO  gauge    station=husum level=-0.84 took=90ms
+2026-03-14T07:14:45.926Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 5ms
+2026-03-14T07:15:20.987Z WARN  gauge    station=cuxhaven no answer, trying again in 30s
+2026-03-14T07:15:39.630Z INFO  gauge    station=husum level=-0.22 took=37ms
+2026-03-14T07:15:53.413Z INFO  gauge    station=husum level=+0.67 took=60ms
+2026-03-14T07:16:06.811Z DEBUG http     GET /api/tides?station=norderney 200 in 9ms
+2026-03-14T07:16:12.651Z WARN  gauge    station=warnemuende no answer, trying again in 30s
+2026-03-14T07:16:48.593Z DEBUG http     GET /api/tides?station=norderney 200 in 5ms
+2026-03-14T07:17:25.644Z WARN  gauge    station=husum no answer, trying again in 10s
+2026-03-14T07:17:52.377Z INFO  gauge    station=husum level=-0.34 took=22ms
+2026-03-14T07:18:23.235Z INFO  gauge    station=norderney level=-0.44 took=78ms
+2026-03-14T07:18:42.317Z DEBUG http     GET /api/tides?station=husum 200 in 1ms
+2026-03-14T07:18:47.226Z INFO  gauge    station=warnemuende level=-0.09 took=58ms
+2026-03-14T07:18:53.135Z INFO  gauge    station=norderney level=-1.24 took=12ms
+2026-03-14T07:19:32.363Z INFO  gauge    station=husum level=+0.25 took=64ms
+2026-03-14T07:20:12.308Z INFO  gauge    station=cuxhaven level=-0.24 took=72ms
+2026-03-14T07:20:25.137Z INFO  gauge    station=cuxhaven level=+0.75 took=69ms
+2026-03-14T07:20:34.065Z DEBUG http     GET /api/tides?station=husum 200 in 7ms
+2026-03-14T07:20:53.990Z INFO  gauge    station=husum level=+0.42 took=86ms
+2026-03-14T07:21:24.616Z WARN  gauge    station=warnemuende no answer, trying again in 5s
+2026-03-14T07:21:37.925Z INFO  gauge    station=norderney level=+0.24 took=63ms
+2026-03-14T07:21:51.243Z INFO  gauge    station=norderney level=-1.26 took=82ms
+2026-03-14T07:22:06.145Z INFO  gauge    station=warnemuende level=+1.06 took=34ms
+2026-03-14T07:22:41.316Z INFO  gauge    station=norderney level=+1.58 took=73ms
+2026-03-14T07:23:18.006Z INFO  gauge    station=warnemuende level=+0.86 took=71ms
+2026-03-14T07:23:26.759Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 4ms
+2026-03-14T07:23:35.267Z INFO  gauge    station=norderney level=-0.94 took=45ms
+2026-03-14T07:23:41.272Z DEBUG http     GET /api/tides?station=warnemuende 200 in 9ms
+2026-03-14T07:24:00.302Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 2ms
+2026-03-14T07:24:35.015Z INFO  gauge    station=cuxhaven level=+1.14 took=37ms
+2026-03-14T07:24:48.764Z WARN  gauge    station=cuxhaven no answer, trying again in 10s
+2026-03-14T07:25:12.615Z INFO  gauge    station=warnemuende level=+0.07 took=79ms
+2026-03-14T07:25:15.878Z INFO  gauge    station=cuxhaven level=+0.35 took=51ms
+2026-03-14T07:25:31.400Z DEBUG http     GET /api/tides?station=norderney 200 in 3ms
+2026-03-14T07:25:43.033Z INFO  gauge    station=norderney level=+0.50 took=32ms
+2026-03-14T07:26:08.145Z DEBUG http     GET /api/tides?station=norderney 200 in 1ms
+2026-03-14T07:26:19.709Z DEBUG http     GET /api/tides?station=norderney 200 in 2ms
+2026-03-14T07:26:24.067Z WARN  gauge    station=husum no answer, trying again in 5s
+2026-03-14T07:27:01.912Z DEBUG http     GET /api/tides?station=warnemuende 200 in 2ms
+2026-03-14T07:27:19.210Z INFO  gauge    station=norderney level=-1.20 took=23ms
+2026-03-14T07:27:40.488Z INFO  gauge    station=norderney level=+1.00 took=38ms
+2026-03-14T07:28:01.326Z INFO  gauge    station=husum level=-1.24 took=44ms
+2026-03-14T07:28:22.049Z DEBUG http     GET /api/tides?station=husum 200 in 6ms
+2026-03-14T07:28:57.487Z WARN  gauge    station=norderney no answer, trying again in 10s
+2026-03-14T07:29:01.446Z INFO  gauge    station=norderney level=-0.29 took=18ms
+2026-03-14T07:29:38.579Z INFO  gauge    station=norderney level=+0.37 took=48ms
+2026-03-14T07:29:51.446Z INFO  gauge    station=cuxhaven level=-0.46 took=18ms
+2026-03-14T07:29:54.356Z INFO  gauge    station=warnemuende level=+0.72 took=35ms
+2026-03-14T07:30:28.606Z INFO  gauge    station=husum level=+0.38 took=32ms
+2026-03-14T07:30:49.834Z INFO  gauge    station=cuxhaven level=+0.15 took=26ms
+2026-03-14T07:30:57.502Z DEBUG http     GET /api/tides?station=norderney 200 in 6ms
+2026-03-14T07:31:22.097Z INFO  gauge    station=warnemuende level=+1.29 took=23ms
+2026-03-14T07:31:52.909Z DEBUG http     GET /api/tides?station=husum 200 in 4ms
+2026-03-14T07:32:14.269Z INFO  gauge    station=cuxhaven level=-0.20 took=41ms
+2026-03-14T07:32:46.129Z INFO  gauge    station=norderney level=-0.29 took=53ms
+2026-03-14T07:33:22.159Z WARN  gauge    station=warnemuende no answer, trying again in 30s
+2026-03-14T07:34:00.759Z INFO  gauge    station=warnemuende level=-0.03 took=44ms
+2026-03-14T07:34:40.236Z INFO  gauge    station=warnemuende level=+0.56 took=42ms
+2026-03-14T07:35:15.196Z INFO  gauge    station=cuxhaven level=+0.80 took=43ms
+2026-03-14T07:35:38.617Z INFO  gauge    station=cuxhaven level=-0.61 took=36ms
+2026-03-14T07:35:57.998Z ERROR gauge    station=norderney timed out after 3 tries, last answer 12 minutes ago
+2026-03-14T07:36:06.200Z INFO  gauge    station=cuxhaven level=+1.01 took=50ms
+2026-03-14T07:36:36.280Z INFO  gauge    station=norderney level=-0.49 took=61ms
+2026-03-14T07:37:08.034Z INFO  gauge    station=warnemuende level=+0.71 took=76ms
+2026-03-14T07:37:29.474Z INFO  gauge    station=husum level=+0.45 took=63ms
+2026-03-14T07:37:32.758Z INFO  gauge    station=warnemuende level=+0.73 took=87ms
+2026-03-14T07:38:01.866Z INFO  gauge    station=cuxhaven level=+0.67 took=27ms
+2026-03-14T07:38:33.442Z INFO  gauge    station=norderney level=+1.29 took=43ms
+2026-03-14T07:39:01.730Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 5ms
+2026-03-14T07:39:31.494Z INFO  gauge    station=warnemuende level=+0.20 took=35ms
+2026-03-14T07:39:54.796Z INFO  gauge    station=warnemuende level=+1.33 took=25ms
+2026-03-14T07:39:59.257Z INFO  gauge    station=cuxhaven level=+0.78 took=37ms
+2026-03-14T07:40:35.356Z INFO  gauge    station=warnemuende level=+0.27 took=72ms
+2026-03-14T07:41:10.016Z DEBUG http     GET /api/tides?station=husum 200 in 9ms
+2026-03-14T07:41:34.420Z DEBUG http     GET /api/tides?station=warnemuende 200 in 4ms
+2026-03-14T07:41:48.401Z INFO  gauge    station=norderney level=+0.81 took=90ms
+2026-03-14T07:42:13.652Z INFO  gauge    station=husum level=-0.19 took=19ms
+2026-03-14T07:42:16.076Z INFO  gauge    station=warnemuende level=+0.52 took=57ms
+2026-03-14T07:42:56.271Z INFO  gauge    station=husum level=+0.85 took=79ms
+2026-03-14T07:43:13.820Z ERROR gauge    station=warnemuende timed out after 3 tries, last answer 15 minutes ago
+2026-03-14T07:43:26.132Z WARN  gauge    station=norderney no answer, trying again in 30s
+2026-03-14T07:43:41.480Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 3ms
+2026-03-14T07:44:06.682Z DEBUG http     GET /api/tides?station=warnemuende 200 in 8ms
+2026-03-14T07:44:27.778Z INFO  gauge    station=cuxhaven level=+0.96 took=72ms
+2026-03-14T07:44:52.802Z WARN  gauge    station=husum no answer, trying again in 30s
+2026-03-14T07:45:19.703Z INFO  gauge    station=warnemuende level=+0.67 took=73ms
+2026-03-14T07:45:22.824Z DEBUG http     GET /api/tides?station=husum 200 in 6ms
+2026-03-14T07:45:40.670Z INFO  gauge    station=warnemuende level=+0.11 took=22ms
+2026-03-14T07:46:06.156Z WARN  gauge    station=warnemuende no answer, trying again in 5s
+2026-03-14T07:46:14.847Z INFO  gauge    station=husum level=+0.97 took=29ms
+2026-03-14T07:46:50.851Z INFO  gauge    station=norderney level=+0.61 took=38ms
+2026-03-14T07:46:57.671Z INFO  gauge    station=norderney level=+0.38 took=41ms
+2026-03-14T07:47:11.794Z INFO  gauge    station=cuxhaven level=-0.70 took=63ms
+2026-03-14T07:47:48.171Z INFO  gauge    station=norderney level=+0.64 took=82ms
+2026-03-14T07:48:10.202Z INFO  gauge    station=cuxhaven level=+0.24 took=68ms
+2026-03-14T07:48:20.568Z INFO  gauge    station=warnemuende level=-0.62 took=29ms
+2026-03-14T07:48:53.504Z INFO  gauge    station=warnemuende level=+0.05 took=30ms
+2026-03-14T07:49:27.252Z INFO  gauge    station=norderney level=-0.83 took=53ms
+2026-03-14T07:49:59.712Z INFO  gauge    station=husum level=+1.14 took=59ms
+2026-03-14T07:50:29.428Z ERROR gauge    station=norderney timed out after 3 tries, last answer 13 minutes ago
+2026-03-14T07:50:55.651Z DEBUG http     GET /api/tides?station=norderney 200 in 1ms
+2026-03-14T07:51:19.828Z ERROR gauge    station=warnemuende timed out after 3 tries, last answer 33 minutes ago
+2026-03-14T07:51:31.034Z INFO  gauge    station=warnemuende level=+0.51 took=55ms
+2026-03-14T07:51:40.882Z DEBUG http     GET /api/tides?station=husum 200 in 8ms
+2026-03-14T07:52:16.567Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 5ms
+2026-03-14T07:52:46.350Z INFO  gauge    station=norderney level=+1.10 took=49ms
+2026-03-14T07:53:11.847Z INFO  gauge    station=husum level=+0.16 took=46ms
+2026-03-14T07:53:46.353Z ERROR gauge    station=warnemuende timed out after 3 tries, last answer 52 minutes ago
+2026-03-14T07:53:56.338Z INFO  gauge    station=husum level=-0.93 took=23ms
+2026-03-14T07:54:01.408Z DEBUG http     GET /api/tides?station=warnemuende 200 in 9ms
+2026-03-14T07:54:40.050Z INFO  gauge    station=norderney level=-1.28 took=36ms
+2026-03-14T07:55:13.623Z DEBUG http     GET /api/tides?station=norderney 200 in 9ms
+2026-03-14T07:55:50.626Z INFO  gauge    station=cuxhaven level=+0.52 took=88ms
+2026-03-14T07:55:58.217Z INFO  gauge    station=warnemuende level=+0.51 took=34ms
+2026-03-14T07:56:07.679Z INFO  gauge    station=norderney level=-0.08 took=24ms
+2026-03-14T07:56:10.377Z WARN  gauge    station=cuxhaven no answer, trying again in 10s
+2026-03-14T07:56:48.727Z INFO  gauge    station=husum level=-0.76 took=16ms
+2026-03-14T07:57:11.020Z INFO  gauge    station=norderney level=+0.14 took=78ms
+2026-03-14T07:57:16.844Z INFO  gauge    station=warnemuende level=+0.37 took=63ms
+2026-03-14T07:57:47.068Z INFO  gauge    station=warnemuende level=+0.42 took=31ms
+2026-03-14T07:58:20.788Z INFO  gauge    station=norderney level=-1.06 took=72ms
+2026-03-14T07:58:36.917Z INFO  gauge    station=norderney level=-0.06 took=13ms
+2026-03-14T07:58:46.989Z WARN  gauge    station=cuxhaven no answer, trying again in 5s
+2026-03-14T07:58:57.483Z INFO  gauge    station=cuxhaven level=+0.01 took=35ms
+2026-03-14T07:59:03.374Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 2ms
+2026-03-14T07:59:24.643Z INFO  gauge    station=warnemuende level=+0.04 took=44ms
+2026-03-14T07:59:30.734Z INFO  gauge    station=norderney level=-1.26 took=22ms
+2026-03-14T07:59:57.318Z INFO  gauge    station=cuxhaven level=+1.48 took=74ms
+2026-03-14T08:00:03.323Z INFO  gauge    station=warnemuende level=+0.06 took=33ms
+2026-03-14T08:00:15.989Z DEBUG http     GET /api/tides?station=husum 200 in 3ms
+2026-03-14T08:00:44.488Z INFO  gauge    station=warnemuende level=+1.44 took=84ms
+2026-03-14T08:01:08.299Z INFO  gauge    station=husum level=+1.22 took=13ms
+2026-03-14T08:01:20.615Z DEBUG http     GET /api/tides?station=warnemuende 200 in 4ms
+2026-03-14T08:01:47.396Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 8ms
+2026-03-14T08:02:08.705Z INFO  gauge    station=husum level=-0.52 took=32ms
+2026-03-14T08:02:48.942Z DEBUG http     GET /api/tides?station=norderney 200 in 5ms
+2026-03-14T08:03:00.831Z WARN  gauge    station=cuxhaven no answer, trying again in 10s
+2026-03-14T08:03:38.701Z DEBUG http     GET /api/tides?station=warnemuende 200 in 6ms
+2026-03-14T08:04:15.087Z INFO  gauge    station=warnemuende level=+1.01 took=37ms
+2026-03-14T08:04:32.316Z INFO  gauge    station=warnemuende level=+0.05 took=38ms
+2026-03-14T08:04:51.600Z DEBUG http     GET /api/tides?station=warnemuende 200 in 8ms
+2026-03-14T08:05:28.089Z INFO  gauge    station=husum level=+0.94 took=41ms
+2026-03-14T08:05:56.593Z INFO  gauge    station=husum level=+1.27 took=78ms
+2026-03-14T08:06:19.488Z INFO  gauge    station=cuxhaven level=-0.75 took=36ms
+2026-03-14T08:06:27.185Z DEBUG http     GET /api/tides?station=husum 200 in 6ms
+2026-03-14T08:07:06.577Z INFO  gauge    station=cuxhaven level=-0.59 took=75ms
+2026-03-14T08:07:32.887Z INFO  gauge    station=warnemuende level=+0.98 took=31ms
+2026-03-14T08:07:55.611Z INFO  gauge    station=husum level=+0.21 took=14ms
+2026-03-14T08:08:04.034Z INFO  gauge    station=warnemuende level=+0.40 took=39ms
+2026-03-14T08:08:23.947Z DEBUG http     GET /api/tides?station=warnemuende 200 in 2ms
+2026-03-14T08:08:54.785Z INFO  gauge    station=cuxhaven level=-0.56 took=16ms
+2026-03-14T08:09:18.205Z ERROR gauge    station=warnemuende timed out after 3 tries, last answer 7 minutes ago
+2026-03-14T08:09:22.052Z INFO  gauge    station=husum level=+1.22 took=70ms
+2026-03-14T08:09:56.969Z WARN  gauge    station=norderney no answer, trying again in 30s
+2026-03-14T08:10:24.944Z INFO  gauge    station=norderney level=-0.55 took=84ms
+2026-03-14T08:10:41.656Z INFO  gauge    station=warnemuende level=-0.77 took=32ms
+2026-03-14T08:11:07.988Z INFO  gauge    station=cuxhaven level=-0.80 took=44ms
+2026-03-14T08:11:32.060Z WARN  gauge    station=norderney no answer, trying again in 5s
+2026-03-14T08:11:51.805Z INFO  gauge    station=warnemuende level=-1.14 took=30ms
+2026-03-14T08:12:14.773Z INFO  gauge    station=cuxhaven level=+0.66 took=50ms
+2026-03-14T08:12:54.605Z INFO  gauge    station=norderney level=+0.07 took=59ms
+2026-03-14T08:13:13.399Z INFO  gauge    station=warnemuende level=-0.20 took=68ms
+2026-03-14T08:13:31.826Z INFO  gauge    station=norderney level=+0.06 took=36ms
+2026-03-14T08:13:36.160Z WARN  gauge    station=cuxhaven no answer, trying again in 5s
+2026-03-14T08:14:02.910Z DEBUG http     GET /api/tides?station=warnemuende 200 in 2ms
+2026-03-14T08:14:29.862Z INFO  gauge    station=norderney level=+0.01 took=55ms
+2026-03-14T08:14:52.842Z INFO  gauge    station=norderney level=+0.52 took=30ms
+2026-03-14T08:15:16.226Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 8ms
+2026-03-14T08:15:54.910Z INFO  gauge    station=cuxhaven level=-0.53 took=64ms
+2026-03-14T08:16:12.159Z INFO  gauge    station=husum level=-0.33 took=33ms
+2026-03-14T08:16:31.502Z INFO  gauge    station=warnemuende level=+1.32 took=26ms
+2026-03-14T08:16:43.525Z INFO  gauge    station=cuxhaven level=+0.32 took=48ms
+2026-03-14T08:16:53.263Z DEBUG http     GET /api/tides?station=husum 200 in 7ms
+2026-03-14T08:17:12.244Z WARN  gauge    station=norderney no answer, trying again in 10s
+2026-03-14T08:17:33.425Z WARN  gauge    station=norderney no answer, trying again in 30s
+2026-03-14T08:17:54.147Z ERROR gauge    station=norderney timed out after 3 tries, last answer 30 minutes ago
+2026-03-14T08:18:29.349Z INFO  gauge    station=warnemuende level=-1.29 took=79ms
+2026-03-14T08:18:50.190Z INFO  gauge    station=norderney level=+1.34 took=39ms
+2026-03-14T08:19:10.585Z INFO  gauge    station=cuxhaven level=+0.21 took=41ms
+2026-03-14T08:19:24.201Z INFO  gauge    station=norderney level=+1.28 took=75ms
+2026-03-14T08:19:44.179Z INFO  gauge    station=cuxhaven level=+0.39 took=37ms
+2026-03-14T08:19:47.067Z DEBUG http     GET /api/tides?station=warnemuende 200 in 1ms
+2026-03-14T08:20:23.830Z INFO  gauge    station=husum level=+1.14 took=75ms
+2026-03-14T08:20:31.015Z INFO  gauge    station=warnemuende level=-0.91 took=46ms
+2026-03-14T08:20:49.190Z INFO  gauge    station=husum level=-1.19 took=59ms
+2026-03-14T08:21:28.609Z WARN  gauge    station=husum no answer, trying again in 30s
+2026-03-14T08:21:59.991Z INFO  gauge    station=norderney level=-0.27 took=43ms
+2026-03-14T08:22:22.797Z DEBUG http     GET /api/tides?station=warnemuende 200 in 1ms
+2026-03-14T08:22:43.893Z INFO  gauge    station=warnemuende level=-0.01 took=15ms
+2026-03-14T08:23:19.823Z INFO  gauge    station=norderney level=-0.59 took=23ms
+2026-03-14T08:23:36.633Z INFO  gauge    station=norderney level=-0.40 took=83ms
+2026-03-14T08:23:40.019Z INFO  gauge    station=cuxhaven level=-0.54 took=88ms
+2026-03-14T08:24:19.475Z INFO  gauge    station=warnemuende level=-1.00 took=24ms
+2026-03-14T08:24:33.046Z INFO  gauge    station=warnemuende level=+0.13 took=76ms
+2026-03-14T08:24:53.112Z INFO  gauge    station=warnemuende level=+1.26 took=81ms
+2026-03-14T08:25:33.232Z WARN  gauge    station=cuxhaven no answer, trying again in 30s
+2026-03-14T08:26:12.473Z DEBUG http     GET /api/tides?station=cuxhaven 200 in 1ms
+2026-03-14T08:26:39.710Z INFO  gauge    station=norderney level=-0.15 took=18ms
+2026-03-14T08:27:05.346Z INFO  gauge    station=husum level=+0.78 took=84ms
+2026-03-14T08:27:28.834Z INFO  gauge    station=norderney level=-0.36 took=30ms
+2026-03-14T08:27:53.255Z WARN  gauge    station=norderney no answer, trying again in 10s
+2026-03-14T08:28:02.543Z INFO  gauge    station=husum level=-0.04 took=76ms
+2026-03-14T08:28:06.230Z INFO  gauge    station=warnemuende level=+0.95 took=70ms
+2026-03-14T08:28:11.828Z ERROR gauge    station=norderney timed out after 3 tries, last answer 4 minutes ago
+2026-03-14T08:28:31.939Z DEBUG http     GET /api/tides?station=husum 200 in 9ms
+2026-03-14T08:28:36.636Z INFO  gauge    station=norderney level=+0.21 took=67ms

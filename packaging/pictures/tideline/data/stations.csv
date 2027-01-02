@@ -1,0 +1,5 @@
+station,number,offset,window,contact
+Norderney,9360010,0.42,5,harbour@example.org
+Cuxhaven,5990020,0.38,5,gauge@example.org
+Husum,9530020,0.51,7,office@example.org
+Warnemünde,9640002,0.12,3,port@example.org

@@ -392,7 +392,8 @@ impl EditorView {
 
         let first = (top - f64::from(f32::from(top_padding)) / height).max(0.0) as usize;
         let last = ((top + rows_high).ceil() as usize + 1).min(row_count);
-        let rows = match self.editor.display().is_empty() {
+        let is_empty = self.editor.display().is_empty();
+        let rows = match is_empty {
             // The line that is left to have one is none that was asked for.
             true => Vec::new(),
             false => self.editor.display().rows(&text, first..last),
@@ -418,7 +419,10 @@ impl EditorView {
             fits if fits || is_wrapped => 0.0,
             _ => widest + room - width,
         };
-        let mut widest = self.longest_width(&text, cx);
+        let mut widest = match is_empty {
+            true => 0.0,
+            false => self.longest_width(&text, cx),
+        };
         widest = ends.iter().copied().fold(widest, f64::max);
         self.position.x = self.position.x.clamp(0.0, reach(widest));
         if self.position != before && !is_field {

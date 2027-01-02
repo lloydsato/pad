@@ -353,6 +353,24 @@ fn a_filter_without_a_match(cx: &mut TestAppContext) {
     assert!(rows(&mut bench) > 5);
 }
 
+/// Where a filter leaves nothing, there is nothing to scroll either.
+#[gpui::test]
+fn a_filter_that_hides_everything(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    bench.edit(Command::Insert("wide ".repeat(200)));
+    let scrolls = |bench: &mut Bench| {
+        bench.wait(500);
+        bench.with_view(|view, _, _| view.frame().unwrap().widest_scroll > 0.0)
+    };
+    assert!(scrolls(&mut bench));
+    bench.run(A::FilterLines);
+    bench.type_in("nowhere to be found");
+    assert!(!scrolls(&mut bench));
+    bench.keys("escape");
+    assert!(scrolls(&mut bench));
+}
+
 /// The sides of a comparison stay line by line next to each other, whatever was
 /// filtered before.
 #[gpui::test]

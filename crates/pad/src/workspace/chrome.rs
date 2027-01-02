@@ -1893,7 +1893,15 @@ impl Render for Workspace {
         }
         let root = ui::watches(question::guard(div().id("window")), &self.focus)
             .key_context("Workspace")
-            .on_key_down(ui::move_focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let stroke = &event.keystroke;
+                if stroke.key == "escape" && !stroke.modifiers.modified() {
+                    this.focus_text(window, cx);
+                    cx.stop_propagation();
+                } else {
+                    ui::move_focus(event, window, cx);
+                }
+            }))
             .on_action(cx.listener(Self::act))
             .on_action(cx.listener(Self::run_in_text))
             .on_drag_move(cx.listener(Self::drag_edge))

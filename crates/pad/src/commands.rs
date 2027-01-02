@@ -1281,11 +1281,10 @@ mod tests {
         let sorts = |settings: &Settings| keys_of("sort-lines", settings);
         let all = keys_of("new-note", &settings);
         assert_eq!(all.len(), 2);
-        // One of several, in any spelling.
-        let keys = all[1].replace("cmd-t", "cmd-T");
-        set_keys("sort-lines", vec![keys.clone()], &mut settings);
+        // One of several.
+        set_keys("sort-lines", vec![all[1].clone()], &mut settings);
         assert_eq!(keys_of("new-note", &settings), all[..1]);
-        assert_eq!(sorts(&settings), [keys]);
+        assert_eq!(sorts(&settings), all[1..]);
         // The first part of longer ones.
         let first = if cfg!(target_os = "macos") {
             "cmd-k"

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <title>Tideline</title>
+    <link rel="stylesheet" href="style.css">
+  </head>
+  <body>
+    <main id="tides"></main>
+    <script type="module">
+      const answer = await fetch("/api/tides?station=norderney");
+      for (const tide of await answer.json()) {
+        const row = document.createElement("div");
+        row.className = `tide ${tide.turn}`;
+        row.textContent = `${tide.time}  ${tide.level.toFixed(2)} m`;
+        document.querySelector("#tides").append(row);
+      }
+    </script>
+  </body>
+</html>

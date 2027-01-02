@@ -77,6 +77,9 @@ impl EditorView {
     ) {
         let edge = Bounds::new(bounds.origin, size(px(1.0), bounds.size.height));
         window.paint_quad(fill(edge, skin.line));
+        if self.editor.display().is_empty() {
+            return;
+        }
         let shown = place(bounds, frame);
         let origin = bounds.origin + point(px(0.0), px(4.0));
         let y_of = |row: f64| origin.y + px((row - shown.top) as f32 * ROW);
