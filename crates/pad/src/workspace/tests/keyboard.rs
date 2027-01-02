@@ -286,7 +286,9 @@ fn one_side_like_the_other(cx: &mut TestAppContext) {
     assert_eq!(bench.text(), before);
 }
 
-/// A menu gives the keyboard back to what had it, which may be gone by then.
+/// A menu gives the keyboard back to what had it, which may be gone by then. On
+/// a Mac the main menu is not in the window.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn what_had_the_keyboard_is_gone(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -309,6 +311,7 @@ fn what_had_the_keyboard_is_gone(cx: &mut TestAppContext) {
 }
 
 /// Keyboard and mouse can be used in turn in an open menu.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn a_menu_keeps_the_keyboard(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -341,6 +344,7 @@ fn a_menu_keeps_the_keyboard(cx: &mut TestAppContext) {
 }
 
 /// In a low window a menu is scrolled, and its submenu stays inside.
+#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn a_menu_in_a_low_window(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);

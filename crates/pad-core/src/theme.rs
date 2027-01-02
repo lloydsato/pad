@@ -9,6 +9,9 @@ use crate::{marks::PENS, syntax::Style};
 /// The contrast that the accessibility guidelines (WCAG 2.2, level AA) ask for
 /// between text and what is behind it.
 pub const READABLE: f32 = 4.5;
+/// The same for lines and signs that say something.
+#[cfg(test)]
+const VISIBLE: f32 = 3.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Color {
@@ -451,6 +454,9 @@ mod tests {
                     READABLE,
                 );
                 check(format!("accent on {name}"), c.accent, surface, READABLE);
+                // What went wrong is said anywhere.
+                let problem = format!("problem on {name}");
+                check(problem, c.on_removed, surface, READABLE);
             }
             check("text on accent".into(), c.on_accent, c.accent, READABLE);
             check("ink on selection".into(), c.ink, c.selection, READABLE);
@@ -466,8 +472,15 @@ mod tests {
             );
             check("added".into(), c.on_added, c.added, READABLE);
             check("removed".into(), c.on_removed, c.removed, READABLE);
-            check("unsaved bar".into(), c.unsaved, c.sheet, 2.3);
-            check("saved bar".into(), c.saved, c.sheet, 3.0);
+            for (name, surface) in [("sheet", c.sheet), ("current line", c.current_line)] {
+                check(
+                    format!("unsaved bar on {name}"),
+                    c.unsaved,
+                    surface,
+                    VISIBLE,
+                );
+                check(format!("saved bar on {name}"), c.saved, surface, VISIBLE);
+            }
             for (index, pen) in c.pens.iter().enumerate() {
                 check(format!("pen {}", index + 1), c.on_pen, *pen, READABLE);
             }

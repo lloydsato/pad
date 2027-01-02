@@ -5,7 +5,10 @@ use std::rc::Rc;
 use gpui::{Bounds, Context, Hsla, Pixels, Point, SharedString, Window, fill, point, px, size};
 use pad_core::document::LineStatus;
 
-use super::{EditorView, ViewEvent, element::Frame};
+use super::{
+    EditorView, ViewEvent,
+    element::{Frame, change_bar},
+};
 use crate::skin::Skin;
 
 pub const WIDTH: f32 = 92.0;
@@ -130,18 +133,11 @@ impl EditorView {
         };
         for hunk in document.session_changes().hunks() {
             let lines = hunk.current.clone();
-            let color = match document.line_status(lines.start) {
-                Some(LineStatus::Unsaved) => skin.unsaved,
-                _ => skin.saved,
-            };
+            let status = document.line_status(lines.start);
+            let (color, width) = change_bar(status.unwrap_or(LineStatus::Saved), skin);
             if !lines.is_empty() {
-                mark(
-                    display.row_of_line(lines.start),
-                    lines.len(),
-                    3.0,
-                    3.0,
-                    color,
-                );
+                let row = display.row_of_line(lines.start);
+                mark(row, lines.len(), width, width, color);
             }
         }
         let step = (same_text.len() / MOST_MARKS).max(1);

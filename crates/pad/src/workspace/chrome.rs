@@ -52,6 +52,8 @@ const WINDOW_BUTTONS: f32 = 8.0 + 3.0 * ICON + 2.0 * 2.0;
 const FOOT: f32 = 9.0;
 /// Where the strip of tabs fades out if there are more.
 const FADE: f32 = 16.0;
+/// The button at an end of the strip that leads to more tabs.
+const END: f32 = ui::TARGET;
 const IS_MAC: bool = cfg!(target_os = "macos");
 
 /// How much of a length the first of two sides gets. Neither gets less than
@@ -312,14 +314,14 @@ impl Workspace {
             let wrapper = match (is_first, is_flush) {
                 (true, true) => wrapper,
                 (true, false) => wrapper.pl(px(FOOT)),
-                _ => wrapper.pl(px(FADE)).ml(px(-FADE)),
+                _ => wrapper.pl(px(END)).ml(px(-END)),
             };
             let wrapper = match is_last {
                 true => wrapper.pr(px(FOOT)),
-                false => wrapper.pr(px(FADE)).mr(px(-FADE)),
+                false => wrapper.pr(px(END)).mr(px(-END)),
             };
             // All of the active one is in view, with the button that closes it.
-            let most = (room - 2.0 * FADE).clamp(64.0, 240.0);
+            let most = (room - 2.0 * END).clamp(64.0, 240.0);
             let tab = self
                 .tab_button(tab, is_active, is_flush, skin, cx)
                 .aria_position_in_set(index)
@@ -408,7 +410,7 @@ impl Workspace {
         let places = (0..self.tabs.len()).filter_map(|index| {
             let place = scroll.bounds_for_item(index)?;
             // Without what reaches over its neighbours.
-            let reach = |is_outer: bool| px(if is_outer { FOOT } else { FADE });
+            let reach = |is_outer: bool| px(if is_outer { FOOT } else { END });
             let left = place.left() + scroll.offset().x + reach(index == 0);
             let right = place.right() + scroll.offset().x - reach(index == last);
             Some((left, right))
@@ -438,7 +440,7 @@ impl Workspace {
                 true => rest,
                 false => px(0.0),
             };
-            let cover = cover.max(px(FADE));
+            let cover = cover.max(px(END));
             let at_end = |part: Div| match is_left {
                 true => part.absolute().left_0(),
                 false => part.absolute().right_0(),
@@ -450,12 +452,15 @@ impl Workspace {
                 .is_some_and(|(near, far)| *near < cover && *far > px(0.0));
             let below = if is_over_active { 0.0 } else { 5.0 };
             let part = || at_end(div()).top_0().bottom(px(below));
-            let is_cut = |(near, far): &(Pixels, Pixels)| (*near..*far).contains(&cover);
+            // What begins right there is all in view.
+            let is_cut =
+                |(near, far): &(Pixels, Pixels)| *near < cover - px(1.0) && *far > cover + px(1.0);
             let fade = tabs.iter().any(is_cut).then(|| {
                 let stop = gpui::linear_color_stop;
                 let angle = if is_left { 90.0 } else { 270.0 };
                 let (from, to) = (stop(skin.desk, 0.0), stop(skin.desk.opacity(0.0), 1.0));
                 let fade = part().w(px(FADE)).bg(linear_gradient(angle, from, to));
+                let fade = fade.a_fade();
                 match is_left {
                     true => fade.ml(cover),
                     false => fade.mr(cover),
@@ -468,7 +473,7 @@ impl Workspace {
             let (hover, ink) = (skin.hover, skin.ink);
             let sign = at_end(div())
                 .top(px(TITLE_BAR - TAB + 5.0))
-                .w(px(FADE))
+                .w(px(END))
                 .h(px(TAB - 10.0))
                 .flex()
                 .items_center()
@@ -558,24 +563,16 @@ impl Workspace {
                             .group_hover(group.clone(), |style| style.opacity(1.0))
                     })
                     .child(
-                        div()
-                            .id(("close", id))
-                            .role(Role::Button)
+                        ui::small_button(("close", id), Icon::Close.sized(13.0), skin.hover, skin)
                             .known_as(format!("Close {name}").into())
                             .aria_label(format!("Close {}", tab.name_in_words(cx)))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(16.0))
-                            .rounded(px(5.0))
-                            .text_color(skin.ink_soft)
-                            .hover(|style| style.bg(skin.hover).text_color(skin.ink))
+                            .absolute()
+                            .inset(px(-4.0))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_press(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.close_tab(id, window, cx);
-                            }))
-                            .child(Icon::Close.sized(13.0)),
+                            })),
                     ),
             );
         frame::pressable(div().id(("tab", id)))

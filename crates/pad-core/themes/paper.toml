@@ -22,8 +22,8 @@ added = "#DDF5D5"
 on-added = "#1B6B2C"
 removed = "#FFE1DE"
 on-removed = "#A8281C"
-unsaved = "#E08A00"
-saved = "#3C9A50"
+unsaved = "#C27200"
+saved = "#38934B"
 pens = ["#FFE566", "#B7F0A0", "#FFC0DB", "#AEDDFF", "#FFCC99"]
 
 [syntax]

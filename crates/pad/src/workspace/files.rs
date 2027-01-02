@@ -1231,7 +1231,10 @@ impl Workspace {
             .collect();
         match buffers.as_slice() {
             [left, right] if left != right => {
-                self.compare(left.clone(), right.clone(), window, cx);
+                let (left, right) = (left.clone(), right.clone());
+                // Both are in the comparison, which can use all of the page.
+                self.close_split(window, cx);
+                self.compare(left, right, window, cx);
             }
             _ => self.say(
                 "Split the window and show a different document on each side first",

@@ -56,6 +56,42 @@ fn is_text(place: &Place) -> bool {
     place.name.starts_with("the text ")
 }
 
+/// Whether one of two things is so small and the other so close that they are
+/// easily mixed up. A circle with a diameter of 24 points around the middle of
+/// something small has to be free (WCAG 2.2, 2.5.8). It says nothing about what
+/// is inside of something else, which may be no more than a part of the window.
+fn is_hard_to_hit(one: &Place, other: &Place) -> bool {
+    let radius = px(crate::ui::TARGET / 2.0);
+    let is_small = |place: &Place| {
+        let size = place.bounds.size;
+        size.width < radius * 2.0 - SLACK || size.height < radius * 2.0 - SLACK
+    };
+    // How far it is from the middle of one to the edge of the other.
+    let distance = |from: &Place, to: &Place| {
+        let (from, to) = (from.bounds.center(), visible(to));
+        let x = (to.left() - from.x).max(from.x - to.right()).max(px(0.0));
+        let y = (to.top() - from.y).max(from.y - to.bottom()).max(px(0.0));
+        point(x, y).magnitude()
+    };
+    let radius = f64::from(radius - SLACK);
+    let cannot_be_hit = |place: &Place| is_text(place) || is_cut_above_or_below(place);
+    let (a, b) = (&one.bounds, &other.bounds);
+    if cannot_be_hit(one) || cannot_be_hit(other) || is_inside(a, b) || is_inside(b, a) {
+        return false;
+    }
+    match (is_small(one), is_small(other)) {
+        (false, false) => false,
+        (true, false) => distance(one, other) < radius,
+        (false, true) => distance(other, one) < radius,
+        (true, true) => {
+            let apart = one.bounds.center() - other.bounds.center();
+            apart.magnitude() < radius * 2.0
+                || distance(one, other) < radius
+                || distance(other, one) < radius
+        }
+    }
+}
+
 impl Bench {
     /// Draws a window, and tells where everything is.
     fn places(&mut self, window: AnyWindowHandle) -> Vec<Place> {
@@ -124,7 +160,13 @@ impl Bench {
             let index = tabs.clone().position(|tab| Some(tab.id) == active);
             let strip = &workspace.tab_scroll;
             let place = index.and_then(|index| strip.bounds_for_item(index));
-            let place = place.map(|place| place + strip.offset());
+            // Without what reaches over its neighbours.
+            let reach = px(crate::ui::TARGET);
+            let place = place.map(|place| {
+                let place = place + strip.offset();
+                let corner = place.origin + point(reach, px(0.0));
+                Bounds::new(corner, place.size - size(reach * 2.0, px(0.0)))
+            });
             (names, place, workspace.tabs_look, strip.offset().x)
         };
         let (names, active, look, offset) = self.window.update(&mut self.cx, look).unwrap();
@@ -164,6 +206,18 @@ impl Bench {
             |place: &Place| active.is_some_and(|active| active.contains(&place.bounds.center()));
         let may_be_cut = |place: &Place| is_tab(place) && !is_active(place);
         let is_end = |place: &Place| ["Earlier Tabs", "Later Tabs"].contains(&&*place.name);
+        let (fades, others): (Vec<Place>, Vec<Place>) =
+            places.into_iter().partition(|place| place.name == "a fade");
+        places = others;
+        if let Some(active) = active.filter(|_| is_main) {
+            for fade in fades {
+                let both = fade.bounds.intersect(&active).size;
+                if both.width > SLACK && both.height > SLACK {
+                    println!("{fade:?} is over the active tab at {active:?}");
+                    faults.insert("The active tab fades out".to_owned());
+                }
+            }
+        }
         // What lies over everything else is looked at alone.
         let is_above = |place: &Place| place.name == "above the rest";
         if let Some(above) = places.iter().rposition(is_above) {
@@ -181,10 +235,15 @@ impl Bench {
         }
         for (index, one) in places.iter().enumerate() {
             for other in &places[index + 1..] {
+                let is_meant = may_be_cut(one) && is_end(other);
+                if is_hard_to_hit(one, other) && !is_meant {
+                    println!("too close: {one:?} {other:?}");
+                    let (one, other) = (&one.name, &other.name);
+                    faults.insert(format!("“{one}” and “{other}” are easily mixed up"));
+                }
                 let (a, b) = (visible(one), visible(other));
                 let both = a.intersect(&b).size;
                 let is_over = both.width > SLACK && both.height > SLACK;
-                let is_meant = may_be_cut(one) && is_end(other);
                 if is_over && !is_meant && !is_inside(&a, &b) && !is_inside(&b, &a) {
                     println!("on top of each other: {one:?} {other:?}");
                     let (one, other) = (&one.name, &other.name);

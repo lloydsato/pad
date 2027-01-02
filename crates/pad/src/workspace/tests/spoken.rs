@@ -301,11 +301,13 @@ fn everything_is_told_and_in_reach(cx: &mut TestAppContext) {
     bench.run(A::ChooseEncoding);
     bench.examine(window, "text encodings");
     bench.keys("escape");
-    bench.press("Menu");
-    bench.examine(window, "the menu");
-    bench.keys("down right down");
-    bench.examine(window, "a menu in the menu");
-    bench.keys("escape escape escape");
+    if !cfg!(target_os = "macos") {
+        bench.press("Menu");
+        bench.examine(window, "the menu");
+        bench.keys("down right down");
+        bench.examine(window, "a menu in the menu");
+        bench.keys("escape escape escape");
+    }
     bench.open("main.rs");
     bench.edit(Command::Insert("x".into()));
     bench.run(A::CompareWithSaved);

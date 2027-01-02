@@ -6,7 +6,7 @@ use std::ops::Range;
 use gpui::{Pixels, Point};
 use pad_core::selection::Selection;
 
-use super::*;
+use super::{super::results::Source, *};
 
 impl Bench {
     /// Where something in the text is on the screen.
@@ -341,6 +341,36 @@ fn a_filter_without_a_match(cx: &mut TestAppContext) {
     assert!(rows(&mut bench) > 5);
 }
 
+/// The sides of a comparison stay line by line next to each other, whatever was
+/// filtered before.
+#[gpui::test]
+fn no_filter_in_a_comparison(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("prose.md");
+    bench.edit(Command::Insert("one more word\n".into()));
+    let rows = |bench: &mut Bench| {
+        bench.wait(500);
+        bench.with_view(|view, _, _| view.frame().unwrap().rows.len())
+    };
+    let all = rows(&mut bench);
+    bench.run(A::Find);
+    bench.type_in("word");
+    bench.press("Show Only Matching Lines");
+    let some = rows(&mut bench);
+    assert!(some < all, "{some} of {all}");
+    bench.run(A::CompareWithSaved);
+    let compared = rows(&mut bench);
+    assert!(compared >= all, "{compared} of {all}");
+    bench.run(A::FilterLines);
+    assert_eq!(rows(&mut bench), compared);
+    assert_eq!(
+        said(&mut bench).as_deref(),
+        Some("Lines cannot be hidden in a comparison")
+    );
+    bench.run(A::CloseTab);
+    assert_eq!(rows(&mut bench), some);
+}
+
 /// A submenu must not open right under the pointer.
 #[gpui::test]
 fn submenus_open_beside_their_menu(cx: &mut TestAppContext) {
@@ -481,6 +511,16 @@ fn replacing_in_files(cx: &mut TestAppContext) {
     assert_eq!(found(&mut bench), ["c.md"]);
     bench.press("Replace All…");
     assert_eq!(asked(&mut bench).0, "Replace 4 matches in 2 documents?");
+    // A folder can have more than one name.
+    let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let groups = &workspace.results.read(cx).groups;
+        let group = groups.iter().find(|group| group.name == "b.md").unwrap();
+        match &group.source {
+            Source::File(path) => path.clone(),
+            Source::Note(_) => panic!("it is a file"),
+        }
+    };
+    let listed_as = bench.window.update(&mut bench.cx, look).unwrap();
     bench.cx.simulate_prompt_answer("Replace All");
     bench.wait(300);
     assert_eq!(said(&mut bench).as_deref(), Some("Replaced 4 matches"));
@@ -490,7 +530,7 @@ fn replacing_in_files(cx: &mut TestAppContext) {
         [read("a.txt"), read("b.md"), read("c.md")],
         [before, after, before]
     );
-    let older = |cx: &mut gpui::App| cx.state().versions.list(&files.join("b.md"));
+    let older = |cx: &mut gpui::App| cx.state().versions.list(&listed_as);
     let older = bench.cx.update(older);
     assert_eq!(older.len(), 1);
     assert_eq!(fs::read_to_string(&older[0].path).unwrap(), before);

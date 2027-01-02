@@ -198,6 +198,11 @@ pub trait Watched: ParentElement + Sized {
         self.watched(|| "above the rest".to_owned(), 0.0)
     }
 
+    /// For where something fades out, which has to be cut off there.
+    fn a_fade(self) -> Self {
+        self.watched(|| "a fade".to_owned(), 0.0)
+    }
+
     /// For a text that makes room for others, but only as long as it can be
     /// read. Shorter ones are there as a whole.
     fn readable(self, text: &str) -> Self {
@@ -647,6 +652,41 @@ pub fn outer_focus_ring(skin: &Skin, has_gap: bool) -> Vec<BoxShadow> {
     }
 }
 
+/// Anything smaller than this is hard to hit, unless there is room around it. It
+/// is what the accessibility guidelines ask for (WCAG 2.2, 2.5.8).
+pub const TARGET: f32 = 24.0;
+
+/// A button that looks smaller than what can be pressed, with a patch of a colour
+/// under its icon while the pointer is over it.
+pub fn small_button(
+    id: impl Into<ElementId>,
+    icon: impl IntoElement,
+    patch: Hsla,
+    skin: &Skin,
+) -> Stateful<Div> {
+    let (id, ink) = (id.into(), skin.ink);
+    let group = SharedString::from(id.to_string());
+    let face = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(16.0))
+        .rounded(px(5.0))
+        .group_hover(group.clone(), move |style| style.bg(patch).text_color(ink))
+        .child(icon);
+    div()
+        .id(id)
+        .group(group)
+        .role(Role::Button)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(TARGET))
+        .text_color(skin.ink_soft)
+        .child(face)
+}
+
 /// How a button with an icon looks.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Look {
@@ -854,7 +894,8 @@ pub fn switch(
         .bg(if is_on {
             skin.accent
         } else {
-            skin.ink_faint.opacity(0.45)
+            // Enough of it for the knob to stand out.
+            skin.ink_faint.opacity(0.7)
         })
         .when(is_on, |this| this.justify_end())
         .focus_visible(move |style| style.shadow(ring.clone()))

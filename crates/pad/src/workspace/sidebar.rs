@@ -989,24 +989,22 @@ impl Sidebar {
                             .opacity(0.0)
                             .group_hover("row", |style| style.opacity(1.0))
                             .child(
-                                div()
-                                    .id(("close", id))
-                                    .role(Role::Button)
-                                    .known_as(format!("Close {name}").into())
-                                    .aria_label(format!("Close {}", tab.name_in_words(cx)))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .size(px(16.0))
-                                    .rounded(px(5.0))
-                                    .hover(|style| style.bg(skin.line).text_color(skin.ink))
-                                    .on_press(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        let _ = close.update(cx, |workspace, cx| {
-                                            workspace.close_tab(id, window, cx);
-                                        });
-                                    })
-                                    .child(Icon::Close.sized(12.0)),
+                                ui::small_button(
+                                    ("close", id),
+                                    Icon::Close.sized(12.0),
+                                    skin.line,
+                                    skin,
+                                )
+                                .known_as(format!("Close {name}").into())
+                                .aria_label(format!("Close {}", tab.name_in_words(cx)))
+                                .absolute()
+                                .inset(px(-4.0))
+                                .on_press(move |_, window, cx| {
+                                    cx.stop_propagation();
+                                    let _ = close.update(cx, |workspace, cx| {
+                                        workspace.close_tab(id, window, cx);
+                                    });
+                                }),
                             ),
                     ),
             )

@@ -1232,14 +1232,13 @@ impl EditorView {
         // Over the margin, so that the bars are not cut in half by it.
         let document = &buffer.read(cx).document;
         for row in frame.rows.iter().filter(|row| !row.row.filler) {
-            let color = match document.line_status(row.row.line) {
-                Some(LineStatus::Unsaved) => skin.unsaved,
-                Some(LineStatus::Saved) => skin.saved,
-                None => continue,
+            let Some(status) = document.line_status(row.row.line) else {
+                continue;
             };
+            let (color, width) = change_bar(status, skin);
             let bar = Bounds::new(
-                point(edge - px(3.0), row.y),
-                size(px(3.0), frame.line_height),
+                point(edge - px(width), row.y),
+                size(px(width), frame.line_height),
             );
             window.paint_quad(fill(bar, color));
         }
@@ -1484,6 +1483,15 @@ fn paint_arrow(left: Pixels, right: Pixels, y: Pixels, color: Hsla, window: &mut
 }
 
 /// A ribbon, 10 points wide and 14 high.
+/// The bar beside a line that was changed. Whoever cannot tell the colours apart
+/// can go by how wide it is.
+pub(super) fn change_bar(status: LineStatus, skin: &Skin) -> (Hsla, f32) {
+    match status {
+        LineStatus::Unsaved => (skin.unsaved, 4.0),
+        LineStatus::Saved => (skin.saved, 2.0),
+    }
+}
+
 fn paint_bookmark(origin: Point<Pixels>, color: Hsla, window: &mut Window) {
     let at = |x: f32, y: f32| origin + point(px(x), px(y));
     let mut path = gpui::PathBuilder::fill();

@@ -24,7 +24,9 @@ use crate::{
 };
 
 /// Between the two sides, for what connects them.
-pub const LANE: f32 = 36.0;
+pub const LANE: f32 = 58.0;
+/// The same with arrows in one direction only.
+const SINGLE_LANE: f32 = 36.0;
 const HEADER: f32 = 38.0;
 /// Hunks with more lines than this are not looked at word by word.
 const WORDS_LIMIT: usize = 400;
@@ -337,12 +339,20 @@ impl CompareView {
         !side.buffer.read(cx).document.read_only
     }
 
+    fn lane_width(&self, cx: &App) -> f32 {
+        match [0, 1].iter().all(|side| self.can_edit(*side, cx)) {
+            true => LANE,
+            false => SINGLE_LANE,
+        }
+    }
+
     // ----- drawing --------------------------------------------------------------------------
 
     fn header(&self, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         const MARGIN: f32 = 18.0;
         const BUTTON: f32 = 26.0;
-        let side = (self.width - LANE) / 2.0;
+        let lane = self.lane_width(cx);
+        let side = (self.width - lane) / 2.0;
         let is_narrow = side < 110.0;
         // Right above the text that it is the name of.
         let title = |index: usize| {
@@ -486,25 +496,24 @@ impl CompareView {
                     .flex()
                     .w_full()
                     .child(half(0))
-                    .child(div().flex_none().w(px(LANE)))
+                    .child(div().flex_none().w(px(lane)))
                     .child(half(1))
                     .children(beside),
             )
     }
 
-    /// What is between the sides: bands that connect what belongs together, and
-    /// arrows to carry it over.
-    /// What is between the texts. It is made once both of them have their
-    /// place, so that it is never behind them.
+    /// What is between the texts. It is made once both of them have their place,
+    /// so that it is never behind them.
     fn lane(&self, skin: &Skin, cx: &mut Context<Self>) -> impl IntoElement {
         let contents = ui::once_placed(cx, |this, lane, cx| this.lane_contents(lane, cx));
+        let width = self.lane_width(cx);
         div()
             .absolute()
             .top_0()
             .bottom_0()
             .left(relative(0.5))
-            .ml(px(-LANE / 2.0))
-            .w(px(LANE))
+            .ml(px(-width / 2.0))
+            .w(px(width))
             .overflow_hidden()
             .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
                 // Both sides go together.
@@ -549,12 +558,13 @@ impl CompareView {
             let line = self.hunks[index].current.start + 1;
             let arrows = arrows.map(|(from, to, icon, label)| {
                 let id = ("carry-over", index * 2 + from);
-                ui::icon_button(id, icon, label, 17.0, false, cx)
+                // Tab does not lead here from the text beside it. There are
+                // commands that do the same.
+                ui::small_button(id, icon.sized(14.0), skin.line, &skin)
+                    .named(label)
                     .aria_label(format!("{label}, line {line}"))
-                    // Tab does not lead out of the text beside it. There are
-                    // commands that do the same.
-                    .tab_stop(false)
-                    .rounded(px(5.0))
+                    .h(frame.line_height)
+                    .tooltip(ui::tooltip(label, None))
                     .on_press(cx.listener(move |this, _, window, cx| {
                         this.carry_over(index, to, window, cx);
                     }))
@@ -673,7 +683,7 @@ impl Render for CompareView {
                     .min_h_0()
                     .w_full()
                     .child(side(0))
-                    .child(div().flex_none().w(px(LANE)))
+                    .child(div().flex_none().w(px(self.lane_width(cx))))
                     .child(side(1))
                     .child(self.lane(&skin, cx)),
             )

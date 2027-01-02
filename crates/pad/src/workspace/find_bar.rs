@@ -265,7 +265,8 @@ impl FindBar {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.cancel = cancel.clone();
-        let options = self.filters.then_some(self.filter);
+        let filters = self.filters && self.can_filter(cx);
+        let options = filters.then_some(self.filter);
         self.is_busy = true;
         self.searching = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
@@ -440,7 +441,17 @@ impl FindBar {
         self.run(command, window, cx);
     }
 
+    fn can_filter(&self, cx: &App) -> bool {
+        let target = self.target.as_ref();
+        target.is_none_or(|target| target.read(cx).can_hide_lines())
+    }
+
     pub fn toggle_filter(&mut self, cx: &mut Context<Self>) {
+        if !self.can_filter(cx) {
+            let message = "Lines cannot be hidden in a comparison".into();
+            cx.emit(FindEvent::Said(message, true));
+            return;
+        }
         self.filters = !self.filters;
         if !self.filters
             && let Some(target) = &self.target
@@ -569,6 +580,7 @@ impl FindBar {
                 });
             })
         };
+        let can_filter = self.can_filter(cx);
         let around = [0, 1, 2, 3, 5, 10].map(|lines| {
             let this = this.clone();
             let title = match lines {
@@ -585,6 +597,7 @@ impl FindBar {
                 });
             })
             .checked(self.filter.context == lines)
+            .disabled(!can_filter)
         });
         let pens = PEN_NAMES.iter().enumerate().map(|(pen, name)| {
             let this = this.clone();
@@ -630,7 +643,8 @@ impl FindBar {
                 }
                 this.search(false, Duration::ZERO, cx);
             })
-            .checked(self.filter.inverted),
+            .checked(self.filter.inverted)
+            .disabled(!can_filter),
             Line::Separator,
             line("Keep Capitals When Replacing", |this, _, cx| {
                 this.preserve_case = !this.preserve_case;
@@ -898,14 +912,17 @@ impl Render for FindBar {
                 .on_press(cx.listener(|this, _, _, cx| this.list(cx)))
                 .into_any_element()
         });
+        let can_filter = self.can_filter(cx);
+        let filters = self.filters && can_filter;
         let more = [
             icon(
                 "find-filter",
                 Icon::Filter,
                 "Show Only Matching Lines",
-                self.filters,
+                filters,
             )
-            .aria_toggled(self.filters.into())
+            .aria_toggled(filters.into())
+            .in_use(can_filter)
             .on_press(cx.listener(|this, _, _, cx| this.toggle_filter(cx)))
             .into_any_element(),
             icon(

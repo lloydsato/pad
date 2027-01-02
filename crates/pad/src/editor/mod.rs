@@ -339,7 +339,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Outcome {
-        // Both sides of a comparison stay line by line next to each other.
         let folds = matches!(
             command,
             Command::Fold
@@ -349,7 +348,11 @@ impl EditorView {
                 | Command::UnfoldAll
                 | Command::FoldLevel(_)
         );
-        if folds && self.kind != Kind::Page {
+        if folds && !self.can_hide_lines() {
+            cx.emit(ViewEvent::Said {
+                message: "Nothing can be folded here".into(),
+                failed: true,
+            });
             return Outcome::default();
         }
         let depth = self.depth(cx);
@@ -717,6 +720,11 @@ impl EditorView {
     }
 
     // ----- filter and matches ---------------------------------------------------------
+
+    /// Both sides of a comparison stay line by line next to each other.
+    pub fn can_hide_lines(&self) -> bool {
+        self.kind == Kind::Page
+    }
 
     /// Shows only some lines, or all again.
     pub fn set_filter(&mut self, shown: Option<Arc<[Range<usize>]>>, cx: &mut Context<Self>) {
