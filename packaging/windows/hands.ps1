@@ -95,11 +95,14 @@ function Get-PadWindow {
     $root.FindAll("Children", $all) | Where-Object { $_.Current.ProcessId -in $ids -and $_.Current.NativeWindowHandle }
 }
 
-# Something by its name. Windows has invisible buttons of its own for every window.
+# Something by its name. Windows has an invisible title bar of its own for every
+# window, with the name of the window and with buttons.
 function Get-Button([string]$name) {
     $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
     $all = (Get-PadWindow | Select-Object -First 1).FindAll("Descendants", $named)
-    $seen = $all | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty } | Select-Object -First 1
+    $seen = $all | Where-Object {
+        -not $_.Current.BoundingRectangle.IsEmpty -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::TitleBar
+    } | Select-Object -First 1
     if (-not $seen) { throw "There is no $name" }
     $seen
 }

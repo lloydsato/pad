@@ -247,8 +247,11 @@ static void tell(AXUIElementRef element, int depth) {
 	}
 }
 
+/// Something in a window by the beginning of its name. The window itself is called
+/// like the document in it, and is never what is meant.
 static AXUIElementRef find(AXUIElementRef element, NSString *name) {
-	for (id attribute in @[ @"AXTitle", @"AXDescription", @"AXValue" ]) {
+	BOOL isWindow = [valueOf(element, kAXRoleAttribute) isEqual:(__bridge id)kAXWindowRole];
+	for (id attribute in isWindow ? @[] : @[ @"AXTitle", @"AXDescription", @"AXValue" ]) {
 		id value = valueOf(element, (__bridge CFStringRef)attribute);
 		if ([value isKindOfClass:NSString.class] && [value hasPrefix:name]) return element;
 	}
