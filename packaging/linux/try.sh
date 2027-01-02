@@ -67,6 +67,9 @@ pic() { # name [seconds to wait before]
 	import -window root "$pictures/$1.png"
 }
 keys() { for key in "$@"; do xdotool key --delay 30 "$key" && sleep 0.15; done; }
+# The number of the key. By its name, xdotool holds Alt or Ctrl as well where
+# keyboards have newer descriptions.
+F10=76
 typed() { xdotool type --delay 15 "$1"; }
 window() { xdotool search --onlyvisible --class pad | tail -1; }
 has_window() { [ -n "$(window)" ]; }
@@ -178,13 +181,40 @@ typed "sort"
 pic 14-palette
 check "the keyboard is in the list of commands" soon 5 keyboard_in "list item"
 told >"$pictures/14-palette.txt"
-keys Escape Escape F10
+keys Escape Escape $F10
+check "F10 opens the menu" soon 5 keyboard_in "menu item"
 pic 15-menu
 keys Escape Escape ctrl+comma
 check "the settings open" soon 5 has_settings
 check "the keyboard is in the list of sections" soon 5 keyboard_in "page tab"
 pic 16-settings 1
 told >"$pictures/16-settings.txt"
+keys ctrl+w
+
+step "Scripts"
+mkdir -p "$home/scripts"
+printf '#!/bin/sh\n# Puts brackets around every line.\nsed "s/.*/<&>/"\n' >"$home/scripts/In Brackets.sh"
+printf '#!/bin/sh\n# Takes its time.\nsleep 600\n' >"$home/scripts/Slow.sh"
+chmod +x "$home/scripts/"*.sh
+printf 'über\r\nzwei\r\n' >"$work/notes/lines.txt"
+pad "$work/notes/lines.txt"
+soon 5 hears "Close lines.txt"
+lines_are() { [ "$(od -c "$work/notes/lines.txt")" = "$(printf '%b' "$1" | od -c)" ]; }
+is_stopped() { ! pgrep -f Slow.sh; }
+keys ctrl+shift+p
+typed "In Brackets"
+keys Return
+check "a script works on the text" soon 5 hears "In Brackets is done"
+keys ctrl+s
+check "with its letters and line endings" soon 5 lines_are '<über>\r\n<zwei>\r\n'
+keys ctrl+shift+p
+typed "Slow"
+keys Return
+check "one that takes its time says so" soon 5 hears "Stop Slow"
+pic 19-script
+read -ra place <<<"$(where "Stop Slow")"
+xdotool mousemove "${place[@]}" sleep 0.2 click 1
+check "and can be stopped" soon 5 is_stopped
 keys ctrl+w
 
 step "Themes"
@@ -255,7 +285,8 @@ typed "Written on Wayland. "
 pic 41-wayland
 keys ctrl+s
 check "what was written is in the file" soon 5 grep -q "on Wayland" "$work/notes/docs/themes.md"
-keys F10
+keys $F10
+check "F10 opens the menu" soon 5 keyboard_in "menu item"
 pic 42-menu-on-wayland
 keys Escape ctrl+q
 check "it ends" soon 5 is_gone

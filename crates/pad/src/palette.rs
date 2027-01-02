@@ -837,13 +837,13 @@ impl Palette {
             }
             let code = format!("U+{:04X}", c as u32);
             let name = match (inspect::name(c), inspect::looks_like(c)) {
-                (Some(name), _) => name.to_owned(),
+                (Some(name), _) => ui::capitalized(name),
                 (None, Some(latin)) => format!("{}, looks like {latin}", inspect::kind(c)),
                 (None, None) => inspect::kind(c).to_owned(),
             };
-            let shown = match inspect::name(c) {
-                Some(_) => code.clone(),
-                None => format!("{c}   {code}"),
+            let shown = match inspect::picture(c) {
+                Some(picture) => format!("{picture}   {code}"),
+                None => code.clone(),
             };
             let copied = code.clone();
             let item = Item::new(shown, move |workspace, _, cx| {
@@ -1475,7 +1475,6 @@ impl Render for Palette {
                             .id("palette-field")
                             .known_as(self.mode.placeholder().into())
                             .flex_1()
-                            .h(px(26.0))
                             .child(self.field.clone()),
                     ),
             )

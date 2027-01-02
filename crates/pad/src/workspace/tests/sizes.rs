@@ -227,6 +227,28 @@ impl Bench {
         if let Some(above) = places.iter().rposition(is_above) {
             places.drain(..=above);
         }
+        // What is written in a field is in the middle of it.
+        let is_line = |place: &Place| place.name == "the line of a field";
+        let (lines, others): (Vec<Place>, Vec<Place>) = places.into_iter().partition(is_line);
+        places = others;
+        for line in lines {
+            let middle = line.bounds.center();
+            // Neither is looked at where it is scrolled away.
+            let is_there = |place: &&Place| visible(place).contains(&middle);
+            if !is_there(&&line) {
+                continue;
+            }
+            let around = places.iter().filter(is_there);
+            let around = around.min_by_key(|place| place.bounds.size.height);
+            let Some(around) = around else {
+                faults.insert("There is a field without a name".to_owned());
+                continue;
+            };
+            if (around.bounds.center().y - middle.y).abs() > px(1.0) {
+                println!("not in the middle: {line:?} in {around:?}");
+                faults.insert(format!("“{}” is not in the middle", around.name));
+            }
+        }
         // Nothing that can be seen is below a scroll bar.
         let is_room = |place: &Place| place.name == "the room for a bar";
         let (rooms, others): (Vec<Place>, Vec<Place>) = places.into_iter().partition(is_room);

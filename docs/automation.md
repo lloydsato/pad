@@ -46,11 +46,14 @@ file in the folder `macros`, where it can be read and changed:
 
 Any program can be a command of Pad. Put it into the folder `scripts` (**Open Scripts
 Folder** makes it), and it is in the menu *Tools → Scripts* and in the command palette. On
-macOS and Linux it has to be executable.
+macOS and Linux it has to be executable. On Windows, its first line or the end of its name
+says what it is for: PowerShell, the command line, or Python, Node, Ruby, Perl and others
+that are installed. Scripts for `sh` work there with [Git](https://git-scm.com).
 
 It gets the selected text on its standard input, or all of it if nothing is selected. What
 it writes to its standard output takes the place of that text, as one step to undo. What it
-writes to its error output is shown if it fails.
+writes to its error output is shown if it fails. Text is UTF-8 both ways, and lines end with
+`\n`, whatever the file has.
 
 ```python
 #!/usr/bin/env python3

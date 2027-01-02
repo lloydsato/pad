@@ -19,6 +19,7 @@ mod paths;
 mod picker;
 mod preferences;
 mod problems;
+mod programs;
 mod question;
 mod scripts;
 mod scroll;

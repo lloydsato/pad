@@ -397,7 +397,7 @@ fn build() -> Vec<Entry> {
     page!("reverse-lines", "Reverse Lines", C::Lines(LineOperation::Reverse));
     page!("shuffle-lines", "Shuffle Lines", C::Lines(LineOperation::Shuffle));
     page!("unique-lines", "Remove Duplicate Lines", C::Lines(LineOperation::RemoveDuplicates));
-    page!("unique-neighbours", "Remove Repeated Lines", C::Lines(LineOperation::RemoveConsecutiveDuplicates));
+    page!("unique-neighbors", "Remove Repeated Lines", C::Lines(LineOperation::RemoveConsecutiveDuplicates));
     page!("remove-empty-lines", "Remove Empty Lines", C::Lines(LineOperation::RemoveEmpty));
     page!("collapse-empty-lines", "Collapse Empty Lines", C::Lines(LineOperation::CollapseEmpty));
     page!("trim-trailing", "Remove Trailing Blanks", C::Lines(LineOperation::Trim(Blanks::Trailing)));
@@ -951,7 +951,7 @@ pub const MENUS: &[Layout] = &[
             "indent", "outdent", "toggle-comment", "toggle-block-comment", "-",
             "Lines:", "duplicate-lines", "delete-lines", "move-lines-up", "move-lines-down",
             "join-lines", "new-line-below", "new-line-above", "-", "reverse-lines",
-            "shuffle-lines", "unique-lines", "unique-neighbours", "remove-empty-lines",
+            "shuffle-lines", "unique-lines", "unique-neighbors", "remove-empty-lines",
             "collapse-empty-lines", "wrap-lines", ".",
             "Sort:", "sort-lines", "sort-lines-descending", "sort-lines-number",
             "sort-lines-number-descending", "sort-lines-length", "sort-lines-exact", ".",

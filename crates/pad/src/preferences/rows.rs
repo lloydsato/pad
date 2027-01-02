@@ -1209,7 +1209,7 @@ impl Preferences {
         if self.scripts.is_empty() {
             parts.push(nothing("No scripts yet", skin));
         }
-        let mut row = vec![
+        parts.push(buttons(vec![
             ui::button("show-scripts", "Show Folder", false, cx)
                 .aria_label("Show Folder with the scripts")
                 .h(px(32.0))
@@ -1217,31 +1217,26 @@ impl Preferences {
                     window.dispatch_action(Box::new(Do(AppCommand::OpenScripts)), cx);
                 })
                 .into_any_element(),
-        ];
-        if cfg!(unix) {
-            row.push(
-                ui::button("add-examples", "Add Examples", false, cx)
-                    .aria_label("Add Examples of scripts")
-                    .h(px(32.0))
-                    .on_press(cx.listener(|this, _, _, cx| {
-                        match scripts::add_examples(cx) {
-                            Ok(number) => this.say(
-                                format!(
-                                    "Added {}",
-                                    pad_core::editor::count(number, "script", "scripts")
-                                ),
-                                false,
-                                cx,
+            ui::button("add-examples", "Add Examples", false, cx)
+                .aria_label("Add Examples of scripts")
+                .h(px(32.0))
+                .on_press(cx.listener(|this, _, _, cx| {
+                    match scripts::add_examples(cx) {
+                        Ok(number) => this.say(
+                            format!(
+                                "Added {}",
+                                pad_core::editor::count(number, "script", "scripts")
                             ),
-                            Err(error) => this.say(pad_core::storage::explain(&error), true, cx),
-                        }
-                        this.read_files(cx);
-                        crate::commands::set_menus(cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        parts.push(buttons(row));
+                            false,
+                            cx,
+                        ),
+                        Err(error) => this.say(pad_core::storage::explain(&error), true, cx),
+                    }
+                    this.read_files(cx);
+                    crate::commands::set_menus(cx);
+                }))
+                .into_any_element(),
+        ]));
         parts
     }
 

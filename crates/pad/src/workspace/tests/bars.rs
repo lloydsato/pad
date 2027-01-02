@@ -91,6 +91,55 @@ fn a_bar_beside_a_list(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn bars_of_lists_cover_nothing(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let window = bench.window.into();
+    // Something to find, to jump to, to mark and to open.
+    let code: String = (0..120)
+        .map(|number| format!("fn needle_{number}() {{}}\n"))
+        .collect();
+    for number in 0..40 {
+        fs::write(bench.files.path().join(format!("{number}.rs")), &code).unwrap();
+    }
+    let files = bench.files.path().to_owned();
+    bench.run(A::OpenPath(files));
+    bench.open("1.rs");
+    bench.edit(Command::SelectAll);
+    bench.edit(Command::SplitIntoLines);
+    bench.edit(Command::ToggleBookmark);
+    bench.keys("escape");
+    bench.run(A::Find);
+    bench.type_in("needle");
+    bench.press("Find All");
+    for how in [ScrollBars::Always, ScrollBars::Scrolling] {
+        bench.show_bars(how);
+        let look = |bench: &mut Bench, what: &str, bars: usize| {
+            bench.wait(1000);
+            assert_eq!(bench.rooms(window).len(), bars, "{what}, {how:?}");
+            let (faults, _) = bench.look_at(window);
+            assert!(faults.is_empty(), "{what}, {how:?}: {faults:#?}");
+        };
+        // One more beside the list of results.
+        for (page, name) in [
+            (A::ShowFiles, "files"),
+            (A::ShowSymbols, "symbols"),
+            (A::ShowBookmarks, "bookmarks"),
+        ] {
+            bench.run(page);
+            look(&mut bench, name, 2);
+        }
+        // The form has no need of one.
+        bench.run(A::FindInFiles);
+        bench.type_in("needle");
+        bench.keys("enter");
+        look(&mut bench, "what was found in files", 1);
+        bench.run(A::Palette);
+        look(&mut bench, "the palette", 2);
+        bench.keys("escape escape");
+    }
+}
+
+#[gpui::test]
 fn bars_of_the_text_cover_nothing(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     bench.show_bars(ScrollBars::Always);

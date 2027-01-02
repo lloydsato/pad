@@ -268,7 +268,6 @@ fn the_menu_of_a_shortcut(cx: &mut TestAppContext) {
     assert_eq!(keys(&bench, "new-note"), usual[0]);
 }
 
-#[cfg(unix)]
 #[gpui::test]
 fn example_scripts(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);

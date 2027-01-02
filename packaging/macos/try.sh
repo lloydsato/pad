@@ -161,6 +161,31 @@ check "VoiceOver knows that the keyboard is in the sections" soon 5 keyboard_in 
 told >"$pictures/30-settings.txt"
 keys cmd+w
 
+step "Scripts"
+mkdir -p "$home/scripts"
+printf '#!/bin/sh\n# Puts brackets around every line.\nsed "s/.*/<&>/"\n' >"$home/scripts/In Brackets.sh"
+printf '#!/bin/sh\n# Takes its time.\nsleep 600\n' >"$home/scripts/Slow.sh"
+chmod +x "$home/scripts/"*.sh
+printf 'über\r\nzwei\r\n' >"$work/notes/lines.txt"
+open -a "$app" "$work/notes/lines.txt"
+soon 5 hears "Close lines.txt"
+lines_are() { [ "$(od -c "$work/notes/lines.txt")" = "$(printf '%b' "$1" | od -c)" ]; }
+is_stopped() { ! pgrep -f Slow.sh; }
+keys cmd+shift+p
+typed "In Brackets"
+keys return
+check "a script works on the text" soon 5 hears "In Brackets is done"
+keys cmd+s
+check "with its letters and line endings" soon 5 lines_are '<über>\r\n<zwei>\r\n'
+keys cmd+shift+p
+typed "Slow"
+keys return
+check "one that takes its time says so" soon 5 hears "Stop Slow"
+pic 19-script
+"$hands" use "$(pad_id)" "Stop Slow"
+check "and can be stopped" soon 5 is_stopped
+keys cmd+w
+
 step "Themes"
 n=0
 for theme in "false Paper" "false Legal Pad" "false Steno" "true Ink" "true Graphite" "true Blueprint"; do

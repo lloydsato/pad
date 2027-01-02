@@ -70,7 +70,7 @@ impl WordChars {
 
 /// Combining marks, joiners and variation selectors belong to whatever they
 /// follow.
-fn is_mark(c: char) -> bool {
+pub(crate) fn is_mark(c: char) -> bool {
     matches!(c,
         '\u{0300}'..='\u{036F}'
         | '\u{0483}'..='\u{0489}'

@@ -10,9 +10,10 @@ use gpui::{
 use pad_core::{command::Motion, document::Document, editor::Times, storage, syntax::Highlighter};
 use tempfile::TempDir;
 
-use super::{AppCommand as A, *};
+use super::{AppCommand as A, files::open_buffer, *};
 use crate::{
     commands::{self, What},
+    instance::Done,
     preferences::{Preferences, Section},
     question,
 };
@@ -740,6 +741,109 @@ fn closing_a_window_waits_for_the_answer(cx: &mut TestAppContext) {
     assert_eq!(windows(&bench), 1);
     let saved = fs::read_to_string(bench.files.path().join("data.json")).unwrap();
     assert!(saved.starts_with("changed"));
+}
+
+/// A task can hold on to a document for longer than it is open.
+#[gpui::test]
+fn what_was_open_is_not_found_again(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let held = |bench: &mut Bench| {
+        let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
+            workspace.active_buffer().expect("no text is open")
+        };
+        bench.window.update(&mut bench.cx, look).unwrap()
+    };
+    bench.open("prose.md");
+    bench.edit(Command::Insert("unsaved ".into()));
+    let first = held(&mut bench);
+    // The last window takes nothing with it.
+    bench.run(A::CloseWindow);
+    bench.find_window();
+    assert!(bench.text().starts_with("unsaved "));
+    let second = held(&mut bench);
+    assert_ne!(first, second);
+    bench.open("prose.md");
+    assert_eq!(bench.names(), ["prose.md"]);
+    assert_eq!(held(&mut bench), second);
+    // What becomes of the one from before is of no interest.
+    bench.edit(Command::Insert("more ".into()));
+    bench.wait(3000);
+    first.update(&mut bench.cx, |first, cx| {
+        first.change_by(vec![pad_core::Edit::new(0..0, "gone ")], cx);
+        first.back_up_now(cx);
+    });
+    bench.wait(3000);
+    let mut bench = bench.restart();
+    assert!(bench.text().starts_with("unsaved more "));
+}
+
+#[gpui::test]
+fn who_waits_for_a_file_goes_on_when_it_is_closed(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let path = bench.files.path().join("message.txt");
+    fs::write(&path, "one").unwrap();
+    for command in [A::CloseTab, A::CloseWindow] {
+        let done = Rc::new(Done::to_nobody());
+        let waiting = Rc::downgrade(&done);
+        let wish = Wish {
+            waiting: Some(done),
+            ..Wish::from(path.clone())
+        };
+        bench.cx.update(|cx| open_files(vec![wish], cx));
+        bench.settle();
+        let buffer = bench.cx.update(|cx| open_buffer(&path, cx));
+        assert!(buffer.is_some() && waiting.strong_count() > 0);
+        bench.run(command);
+        // Even if something still holds on to it.
+        assert_eq!(waiting.strong_count(), 0);
+        drop(buffer);
+        bench.find_window();
+    }
+}
+
+/// Git reads the message as soon as nobody works on it any more.
+#[gpui::test(iterations = 20)]
+fn who_waits_for_a_file_finds_what_was_saved(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let path = bench.files.path().join("message.txt");
+    for asks in [true, false] {
+        let change = |cx: &mut App| update_settings(cx, |settings| settings.confirm_close = asks);
+        bench.cx.update(change);
+        fs::write(&path, "one").unwrap();
+        let done = Rc::new(Done::to_nobody());
+        let waiting = Rc::downgrade(&done);
+        let wish = Wish {
+            waiting: Some(done),
+            ..Wish::from(path.clone())
+        };
+        bench.cx.update(|cx| open_files(vec![wish], cx));
+        bench.settle();
+        bench.edit(Command::Insert("two ".into()));
+        let in_a_hurry = |_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            window.dispatch_action(Box::new(Do(A::Save)), cx);
+            window.dispatch_action(Box::new(Do(A::CloseTab)), cx);
+        };
+        bench.window.update(&mut bench.cx, in_a_hurry).unwrap();
+        while waiting.strong_count() > 0 {
+            assert!(bench.cx.executor().tick(), "it waits for ever");
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap(), "two one");
+        bench.settle();
+        assert!(!bench.cx.has_pending_prompt());
+    }
+}
+
+/// Like `pad new.txt new.txt`, or a script that is in a hurry.
+#[gpui::test(iterations = 10)]
+fn a_file_that_is_asked_for_twice_at_once(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    for name in ["new.txt", "prose.md"] {
+        let path = bench.files.path().join(name);
+        let wishes = vec![Wish::from(path.clone()), Wish::from(path)];
+        bench.cx.update(|cx| open_files(wishes, cx));
+        bench.settle();
+    }
+    assert_eq!(bench.names(), ["new.txt", "prose.md"]);
 }
 
 /// Somebody goes on writing while a slow disk is busy.

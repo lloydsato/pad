@@ -449,3 +449,20 @@ fn a_helper_and_a_large_text(cx: &mut TestAppContext) {
         );
     }
 }
+
+/// Blanks, and what cannot be seen or needs something to stand on.
+#[gpui::test]
+fn odd_characters_have_good_names(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let odd = "a\u{3000}\u{A0}\u{301}\u{FE0F}\u{200D}\u{200B}\u{7}\té";
+    bench.edit(Command::Insert(odd.into()));
+    bench.edit(Command::SelectAll);
+    bench.run(A::InspectCharacters);
+    let window = bench.window.into();
+    let all = bench.spoken(window);
+    let told = |what: &str| all.iter().any(|node| node.name.contains(what));
+    for what in ["a   U+0061", "U+3000", "◌\u{301}   U+0301", "ZWSP   U+200B"] {
+        assert!(told(what), "{what}");
+    }
+    assert_eq!(bench.listen_to(window), BTreeSet::new());
+}

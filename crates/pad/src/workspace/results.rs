@@ -501,6 +501,12 @@ fn beside(cx: &App) -> f32 {
     }
 }
 
+/// The bar in that room. It is below the one of the text if both are always there.
+fn bar(scroll: &ScrollHandle, cx: &App) -> scroll::Bar {
+    let bar = scroll::bar("bar", scroll);
+    if scroll::hides(cx) { bar.in_gap() } else { bar }
+}
+
 fn height((_, line): &(usize, Option<usize>)) -> f32 {
     if line.is_some() { LINE } else { GROUP }
 }
@@ -601,7 +607,7 @@ impl Render for Results {
                     .min_h_0()
                     .w_full()
                     .child(list)
-                    .child(scroll::bar("bar", &scroll)),
+                    .child(bar(&scroll, cx)),
             )
     }
 }

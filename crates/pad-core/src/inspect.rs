@@ -3,7 +3,7 @@
 
 use std::ops::Range;
 
-use crate::{change::Edit, text::Text};
+use crate::{change::Edit, chars::is_mark, text::Text};
 
 /// Why a character deserves a second look.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -287,7 +287,20 @@ pub fn name(c: char) -> Option<&'static str> {
         '\t' => Some("tab"),
         '\n' => Some("line feed"),
         '\r' => Some("carriage return"),
+        '\u{3000}' => Some("ideographic space"),
+        '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}' => Some("variation selector"),
         c => special(c).map(|(_, name)| name),
+    }
+}
+
+/// A character to look at, by itself. What has no picture has a sign at best.
+pub fn picture(c: char) -> Option<String> {
+    match (sign(c), name(c)) {
+        (Some(sign), _) => Some(sign.to_owned()),
+        (None, Some(_)) => None,
+        // Something has to be there for it to stand on.
+        (None, None) if is_mark(c) => Some(format!("◌{c}")),
+        (None, None) => Some(c.to_string()),
     }
 }
 
@@ -471,6 +484,28 @@ mod tests {
         let list = findings(&text.to_string(), 100);
         Transaction::new(clean_up(&text, &list)).apply(&mut text);
         assert_eq!(text, "ab pay\nx");
+    }
+
+    /// Whatever it is, there is something to see, and nothing that only looks
+    /// empty.
+    #[test]
+    fn pictures_can_be_seen() {
+        for c in '\0'..=char::MAX {
+            let Some(picture) = picture(c) else {
+                assert!(name(c).is_some(), "{c:?}");
+                continue;
+            };
+            assert!(!picture.contains(char::is_control), "{c:?}");
+            assert_eq!(picture.trim(), picture, "{c:?}");
+            assert!(!picture.is_empty(), "{c:?}");
+        }
+        assert_eq!(picture('é').as_deref(), Some("é"));
+        assert_eq!(picture('\u{301}').as_deref(), Some("◌\u{301}"));
+        assert_eq!(picture('\u{200B}').as_deref(), Some("ZWSP"));
+        assert_eq!(picture('\u{1B}').as_deref(), Some("ESC"));
+        for blank in [' ', '\u{A0}', '\u{3000}', '\u{FE0F}', '\u{200D}', '\t'] {
+            assert_eq!(picture(blank), None, "{blank:?}");
+        }
     }
 
     #[test]

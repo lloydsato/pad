@@ -307,6 +307,13 @@ impl Element for EditorElement {
         let frame = self
             .view
             .update(cx, |view, cx| view.layout(bounds, window, cx));
+        #[cfg(test)]
+        if self.view.read(cx).is_field() {
+            let line = size(bounds.size.width, frame.line_height);
+            let line = Bounds::new(point(bounds.left(), frame.y_of(0.0)), line);
+            let name = "the line of a field".to_owned();
+            crate::ui::names::note_place(name, 0.0, line, window);
+        }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let text_hitbox = window.insert_hitbox(frame.text_bounds, HitboxBehavior::Normal);
         if window.is_a11y_active() {

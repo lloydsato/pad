@@ -129,6 +129,29 @@ Take-Picture "18-settings" 2
 Told | Set-Content "$pictures\18-settings.txt"
 Press "^w"
 
+Step "Scripts"
+$scripts = New-Item -ItemType Directory -Force "$env:APPDATA\Pad\scripts"
+"# Puts brackets around every line.", '$input | ForEach-Object { "<$_>" }' | Set-Content "$scripts\In Brackets.ps1"
+"# Takes its time.", "ping -n 600 127.0.0.1 | Out-Null" | Set-Content "$scripts\Slow.ps1"
+$lines = "$work\lines.txt"
+$first = "$([char]0xFC)ber"
+[IO.File]::WriteAllText($lines, "$first`r`nzwei`r`n")
+pad $lines
+Soon 5 { Hears "Close lines.txt" } | Out-Null
+Press "^+p", "In Brackets", "{ENTER}"
+Check "a script works on the text" { Soon 20 { Hears "In Brackets is done" } }
+Press "^s"
+Check "with its letters and line endings" { Soon 5 { [IO.File]::ReadAllText($lines) -ceq "<$first>`r`n<zwei>`r`n" } }
+function Test-Slow { [bool](Get-CimInstance Win32_Process | Where-Object CommandLine -match "Slow\.ps1|PING.* 600") }
+Press "^+p", "Slow", "{ENTER}"
+Check "one that takes its time says so" { Soon 10 { Hears "Stop Slow" } }
+Check "it runs" { Soon 10 { Test-Slow } }
+# There is no black window for it.
+Take-Picture "19-script"
+Press-Button "Stop Slow"
+Check "and can be stopped" { Soon 5 { -not (Test-Slow) } }
+Press "^w"
+
 Step "Themes"
 $n = 0
 foreach ($theme in "light Paper", "light Legal Pad", "light Steno", "dark Ink", "dark Graphite", "dark Blueprint") {

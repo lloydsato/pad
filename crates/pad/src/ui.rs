@@ -380,7 +380,7 @@ fn split_stroke(stroke: &str) -> (&str, &str) {
     }
 }
 
-fn capitalized(word: &str) -> String {
+pub fn capitalized(word: &str) -> String {
     let mut letters = word.chars();
     match letters.next() {
         Some(first) => first.to_uppercase().chain(letters).collect(),

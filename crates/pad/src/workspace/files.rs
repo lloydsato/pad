@@ -314,16 +314,16 @@ impl Workspace {
                 if how == How::Look && this.asked.is_late(number) {
                     return;
                 }
-                let buffer = match result {
-                    // Someone may have been quicker.
-                    Ok(loaded) => open_buffer(&path, cx)
-                        .unwrap_or_else(|| Buffer::loaded(path.clone(), loaded, cx)),
-                    Err(error)
+                let buffer = match (open_buffer(&path, cx), result) {
+                    // Someone was quicker.
+                    (Some(buffer), _) => buffer,
+                    (None, Ok(loaded)) => Buffer::loaded(path.clone(), loaded, cx),
+                    (None, Err(error))
                         if how == How::Create && error.kind() == std::io::ErrorKind::NotFound =>
                     {
                         Buffer::to_be_created(path.clone(), cx)
                     }
-                    Err(error) => {
+                    (None, Err(error)) => {
                         this.could_not_open(&path, &error, window, cx);
                         return;
                     }
@@ -822,6 +822,79 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
+        self.close_all_of(vec![id], window, cx)
+    }
+
+    /// The same for several at once, with one question for all of them.
+    pub(super) fn close_tabs(
+        &mut self,
+        which: impl Fn(&super::Tab) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let tabs = self.tabs.iter().filter(|tab| which(tab));
+        self.close_all_of(tabs.map(|tab| tab.id).collect(), window, cx)
+    }
+
+    fn close_all_of(
+        &mut self,
+        ids: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let Some(saved) = self.being_saved(&ids, cx) else {
+            return self.close_or_ask(ids, window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            saved.await;
+            let close = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.close_or_ask(ids, window, cx)
+            };
+            match this.update_in(cx, close) {
+                Ok(closing) => closing.await,
+                Err(_) => false,
+            }
+        })
+    }
+
+    /// Waits for what is on its way from these tabs to the disk, so that nobody
+    /// is asked about what was saved a moment ago. A slow disk gets some time,
+    /// but not for ever.
+    fn being_saved(&self, ids: &[usize], cx: &App) -> Option<impl Future<Output = ()> + use<>> {
+        let buffers = ids.iter().filter_map(|id| self.tab(*id)?.buffer());
+        let saves: Vec<_> = buffers
+            .map(|buffer| buffer.read(cx))
+            .filter(|buffer| buffer.is_saving() && buffer.needs_saving())
+            .map(|buffer| Box::pin(buffer.all_written()))
+            .collect();
+        if saves.is_empty() || !cx.settings().confirm_close {
+            return None;
+        }
+        let too_late = cx.background_executor().timer(Duration::from_secs(1));
+        let all = futures::future::join_all(saves);
+        Some(async move {
+            futures::future::select(all, too_late).await;
+        })
+    }
+
+    fn close_or_ask(
+        &mut self,
+        ids: Vec<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        for id in &ids {
+            if let Some(buffer) = self.tab(*id).and_then(|tab| tab.buffer()) {
+                buffer.update(cx, Buffer::catch_up);
+            }
+        }
+        match ids.as_slice() {
+            [id] => self.close_one(*id, window, cx),
+            _ => self.close_several(ids, window, cx),
+        }
+    }
+
+    fn close_one(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) -> Task<bool> {
         let Some(tab) = self.tab(id) else {
             return Task::ready(true);
         };
@@ -918,19 +991,12 @@ impl Workspace {
         self.remove_tab(id, window, cx);
     }
 
-    /// The same for several at once, with one question for all of them.
-    pub(super) fn close_tabs(
+    fn close_several(
         &mut self,
-        which: impl Fn(&super::Tab) -> bool,
+        ids: Vec<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
-        let ids: Vec<usize> = self
-            .tabs
-            .iter()
-            .filter(|tab| which(tab))
-            .map(|tab| tab.id)
-            .collect();
         let unsaved: Vec<Entity<Buffer>> = self
             .tabs
             .iter()
@@ -943,9 +1009,6 @@ impl Workspace {
                 self.forget_tab(id, window, cx);
             }
             return Task::ready(true);
-        }
-        if let [id] = ids.as_slice() {
-            return self.close_tab(*id, window, cx);
         }
         let message = match unsaved.len() {
             1 => format!("“{}” has unsaved changes.", unsaved[0].read(cx).name()),
@@ -977,13 +1040,15 @@ impl Workspace {
     /// right away.
     pub fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if open_windows(cx).len() <= 1 {
-            for tab in &self.tabs {
-                if let Some(buffer) = tab.buffer() {
-                    buffer.update(cx, |buffer, cx| buffer.back_up_now(cx));
-                }
+            let buffers = || self.tabs.iter().filter_map(|tab| tab.buffer());
+            for buffer in buffers() {
+                buffer.update(cx, |buffer, cx| buffer.back_up_now(cx));
             }
             let state = self.to_state(window, cx);
             save_session(Some((window.window_handle().window_id(), state)), true, cx);
+            for buffer in buffers() {
+                buffer.update(cx, Buffer::put_away);
+            }
             return true;
         }
         let needs_asking = self.tabs.iter().any(|tab| {
@@ -1578,9 +1643,11 @@ impl Workspace {
         let (input, revision) = {
             let view = view.read(cx);
             let buffer = view.buffer.read(cx);
-            let text = buffer.document.text();
-            let input = scripts::Input::new(text, view.selections(), buffer.path.clone());
-            (input, buffer.document.revision())
+            let document = &buffer.document;
+            let (text, line_ending) = (document.text(), document.line_ending());
+            let path = buffer.path.clone();
+            let input = scripts::Input::new(text, line_ending, view.selections(), path);
+            (input, document.revision())
         };
         let (running, work) = scripts::Running::start(name.to_owned(), input, cx);
         let (id, title) = (running.id(), running.title.clone());
@@ -1883,7 +1950,7 @@ fn file_url(path: &Path) -> String {
 fn settle_saves(cx: &mut App) {
     state::wait_for_writing(cx);
     for buffer in all_buffers(cx) {
-        buffer.update(cx, |buffer, cx| buffer.note_saves(cx));
+        buffer.update(cx, Buffer::catch_up);
     }
 }
 

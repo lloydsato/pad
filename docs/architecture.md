@@ -56,4 +56,5 @@ columns of shortcuts in `commands.rs`.
 | `preferences/`                  | The settings window                                  |
 | `buffer.rs`                     | A document with its file: loading, saving, backups   |
 | `own.rs`, `scripts.rs`, `macros.rs` | What people add: themes, languages, snippets, scripts, macros |
+| `programs.rs`                   | How each system starts and stops a script            |
 | `ui.rs`, `skin.rs`              | The parts that everything is made of, and their look |

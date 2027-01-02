@@ -32,6 +32,13 @@ pub struct Incoming {
 /// Tells the process that is waiting that its files are closed.
 pub struct Done(Option<Stream>);
 
+#[cfg(test)]
+impl Done {
+    pub fn to_nobody() -> Self {
+        Self(None)
+    }
+}
+
 impl Drop for Done {
     fn drop(&mut self) {
         if let Some(mut stream) = self.0.take() {

@@ -15,7 +15,7 @@ use pad_core::{
 
 use super::{Content, GoTo, Pane, Workspace, files, schedule_session_save, sidebar::Section};
 use crate::{
-    buffer::Buffer,
+    buffer::{Buffer, BufferEvent},
     commands::{AppCommand, Do},
     editor::EditorView,
     frame,
@@ -369,10 +369,23 @@ pub(super) fn until_closed(buffer: &Entity<Buffer>, waiting: Option<Rc<Done>>, c
     };
     let id = buffer.entity_id();
     cx.update_global(|state: &mut State, _| state.waiting.push((id, waiting)));
-    cx.observe_release(buffer, move |_, cx| {
+    let let_go = move |cx: &mut App| {
         cx.update_global(|state: &mut State, _| state.waiting.retain(|(waits, _)| *waits != id));
+    };
+    // Something may hold on to a document for longer than it is open. But what
+    // was saved last has to be in the file.
+    cx.subscribe(buffer, move |buffer, event, cx| {
+        if matches!(event, BufferEvent::Closed) {
+            let written = buffer.read(cx).all_written();
+            cx.spawn(async move |cx| {
+                written.await;
+                cx.update(let_go);
+            })
+            .detach();
+        }
     })
     .detach();
+    cx.observe_release(buffer, move |_, cx| let_go(cx)).detach();
 }
 
 /// Opens files that come from the system or the command line: in the window in

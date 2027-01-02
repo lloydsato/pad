@@ -561,6 +561,13 @@ impl Buffer {
         }
     }
 
+    /// Puts it away with the last window. Another document takes its place when
+    /// that comes back, so its backup stays, and is not written to any more.
+    pub fn put_away(&mut self, cx: &mut Context<Self>) {
+        self.is_closed = true;
+        cx.emit(BufferEvent::Closed);
+    }
+
     /// To be called when a tab has let go of it. Without any tab it is closed
     /// for good, and the backup of what was not saved goes too.
     pub fn close_unless_shown(&mut self, cx: &mut Context<Self>) {
@@ -634,22 +641,35 @@ impl Buffer {
         let this = cx.entity();
         cx.spawn(async move |_, cx| {
             let written = written.await;
-            this.update(cx, |this, cx| {
-                if this.note_saves(cx) {
-                    this.back_up(cx);
-                }
-            });
+            this.update(cx, Self::catch_up);
             written.result.clone()
         })
     }
 
-    #[cfg(test)]
     pub fn is_saving(&self) -> bool {
         !self.saves.is_empty()
     }
 
+    /// Takes note of the saves that are done. What is in the file by now needs
+    /// no backup.
+    pub fn catch_up(&mut self, cx: &mut Context<Self>) {
+        if self.note_saves(cx) {
+            self.back_up(cx);
+        }
+    }
+
+    /// Waits for all the saves that are on their way.
+    pub fn all_written(&self) -> impl Future<Output = ()> + use<> {
+        let saves: Vec<_> = self.saves.iter().map(|save| save.written.clone()).collect();
+        async move {
+            for written in saves {
+                written.await;
+            }
+        }
+    }
+
     /// Takes note of the saves that are done. Tells whether there are any.
-    pub fn note_saves(&mut self, cx: &mut Context<Self>) -> bool {
+    fn note_saves(&mut self, cx: &mut Context<Self>) -> bool {
         let mut any = false;
         while let Some(save) = self.saves.front()
             && let Some(written) = save.written.clone().now_or_never()

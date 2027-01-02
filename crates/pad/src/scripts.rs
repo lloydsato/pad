@@ -5,18 +5,19 @@ use std::{
     io::{ErrorKind, Read, Write},
     ops::Range,
     path::{Path, PathBuf},
-    process::{Child, Command, Stdio},
+    process::Stdio,
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
     time::{Duration, Instant},
 };
 
 use futures::channel::oneshot;
 use gpui::App;
-use pad_core::{Edit, Selections, Text, storage::explain};
+use pad_core::{Edit, Selections, Text, line_ending::LineEnding, storage::explain};
 
 use crate::{
     commands::{AppCommand, MenuLine},
     macros::{folder_for, is_file_name, names},
+    programs::{Process, command_for, reason},
 };
 
 pub fn folder(cx: &App) -> PathBuf {
@@ -59,10 +60,27 @@ fn first_comment(source: &str) -> Option<String> {
         .map(str::trim)
         .filter(|line| !line.starts_with("#!"))
         .find_map(|line| {
-            let signs = ["#", "//", "--", ";", "REM ", "::"];
-            let text = signs.iter().find_map(|sign| line.strip_prefix(sign))?;
+            let remark = line.trim_start_matches('@');
+            let remark = match remark.split_at_checked(4) {
+                Some((start, text)) if start.eq_ignore_ascii_case("rem ") => Some(text),
+                _ => None,
+            };
+            let signs = ["#", "//", "--", ";", "::"];
+            let mut comments = signs.iter().filter_map(|sign| line.strip_prefix(sign));
+            let text = remark.or_else(|| comments.next())?;
             let text = text.trim().trim_end_matches('.');
-            (!text.is_empty()).then(|| text.to_owned())
+            // Some are for other programs.
+            let others = [
+                "-*-",
+                "vim:",
+                "SPDX-",
+                "shellcheck ",
+                "Requires -",
+                "frozen_string",
+            ];
+            let is_for_people = text.starts_with(|c: char| c.is_alphanumeric());
+            let is_ours = is_for_people && !others.iter().any(|start| text.starts_with(start));
+            is_ours.then(|| text.to_owned())
         })
 }
 
@@ -81,7 +99,7 @@ pub fn prepare_folder(cx: &App) -> std::io::Result<PathBuf> {
 pub fn add_examples(cx: &App) -> std::io::Result<usize> {
     let folder = prepare_folder(cx)?;
     let mut number = 0;
-    for (name, source) in EXAMPLES {
+    for (name, source) in examples() {
         let path = folder.join(name);
         if path.exists() {
             continue;
@@ -97,7 +115,39 @@ pub fn add_examples(cx: &App) -> std::io::Result<usize> {
     Ok(number)
 }
 
-const EXAMPLES: [(&str, &str); 3] = [
+fn examples() -> [(&'static str, &'static str); 3] {
+    if cfg!(windows) {
+        POWERSHELL_EXAMPLES
+    } else {
+        SHELL_EXAMPLES
+    }
+}
+
+const POWERSHELL_EXAMPLES: [(&str, &str); 3] = [
+    (
+        "Number Lines.ps1",
+        "# Puts its number in front of each line.\n\
+         $number = 0\n\
+         $input | ForEach-Object { $number++; \"$number`t$_\" }\n",
+    ),
+    (
+        "Count Words.ps1",
+        "# Lists every word with how often it is there, the most frequent first.\n\
+         $text = (@($input) -join \"`n\").ToLower()\n\
+         [regex]::Matches($text, \"[\\p{L}\\p{N}]+\") | Group-Object Value |\n    \
+         Sort-Object @{ Expression = \"Count\"; Descending = $true }, Name |\n    \
+         ForEach-Object { \"$($_.Count) $($_.Name)\" }\n",
+    ),
+    (
+        "Add File and Line.ps1",
+        "# Writes where the text is from in front of it.\n\
+         $file = if ($env:PAD_FILE) { $env:PAD_FILE } else { \"Note\" }\n\
+         \"${file}:$env:PAD_LINE\"\n\
+         $input\n",
+    ),
+];
+
+const SHELL_EXAMPLES: [(&str, &str); 3] = [
     (
         "Number Lines.sh",
         "#!/bin/sh\n# Puts its number in front of each line.\nexec awk '{ printf \"%d\\t%s\\n\", NR, $0 }'\n",
@@ -126,7 +176,8 @@ These variables are set for it:
   PAD_FILE   the path of the file, if there is one
   PAD_LINE   the number of the line with the cursor, counted from 1
 
-On macOS and Linux a script has to be executable (chmod +x).
+On macOS and Linux a script has to be executable (chmod +x). On Windows, its
+first line (#!) or the end of its name says which program it is for.
 ";
 
 // ----- running them ----------------------------------------------------------------
@@ -134,8 +185,10 @@ On macOS and Linux a script has to be executable (chmod +x).
 /// What a script works on.
 pub struct Input {
     /// Each piece of text and where it is from. They are handled one after the
-    /// other, each by a process of its own.
+    /// other, each by a process of its own. All lines end in the way that
+    /// programs know, whatever the document does.
     pieces: Vec<(Range<usize>, String)>,
+    line_ending: LineEnding,
     path: Option<PathBuf>,
     line: usize,
 }
@@ -144,20 +197,27 @@ pub struct Input {
 const OUTPUT_LIMIT: usize = 256 << 20;
 
 impl Input {
-    pub fn new(text: &Text, selections: &Selections, path: Option<PathBuf>) -> Self {
-        let mut pieces: Vec<_> = selections
+    pub fn new(
+        text: &Text,
+        line_ending: LineEnding,
+        selections: &Selections,
+        path: Option<PathBuf>,
+    ) -> Self {
+        let mut ranges: Vec<_> = selections
             .iter()
             .filter(|selection| !selection.is_empty())
-            .map(|selection| {
-                let range = selection.range();
-                (range.clone(), text.slice(range).into_owned())
-            })
+            .map(|selection| selection.range())
             .collect();
-        if pieces.is_empty() {
-            pieces.push((0..text.len(), text.to_string()));
+        if ranges.is_empty() {
+            ranges.push(0..text.len());
         }
+        let piece = |range: Range<usize>| {
+            let text = text.slice(range.clone());
+            (range, LineEnding::Lf.normalize(&text).into_owned())
+        };
         Self {
-            pieces,
+            pieces: ranges.into_iter().map(piece).collect(),
+            line_ending,
             path,
             line: text.line_of(selections.primary().head) + 1,
         }
@@ -169,9 +229,9 @@ enum Stage {
     /// Not started yet, between two pieces, or done.
     #[default]
     Waiting,
-    Running(Child),
+    Running(Process),
     /// Nobody wants it any more. Whoever waits for the process tidies it up.
-    Stopped(Option<Child>),
+    Stopped(Option<Process>),
 }
 
 type Shared = Arc<Mutex<Stage>>;
@@ -223,26 +283,13 @@ impl Drop for Running {
     fn drop(&mut self) {
         let mut stage = lock(&self.stage);
         *stage = match std::mem::take(&mut *stage) {
-            Stage::Running(mut child) => {
-                kill(&mut child);
-                Stage::Stopped(Some(child))
+            Stage::Running(mut process) => {
+                process.kill();
+                Stage::Stopped(Some(process))
             }
             _ => Stage::Stopped(None),
         };
     }
-}
-
-/// Ends a process that was not waited for yet, and everything it started.
-fn kill(child: &mut Child) {
-    #[cfg(unix)]
-    {
-        use rustix::process::{Pid, Signal, kill_process_group};
-        let group = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
-        if let Some(group) = group {
-            let _ = kill_process_group(group, Signal::KILL);
-        }
-    }
-    let _ = child.kill();
 }
 
 /// Blocks until all is done.
@@ -260,6 +307,7 @@ fn run_on_all(
     for (range, text) in &input.pieces {
         let output = run(&program, text, input, stage)?;
         if output != *text {
+            let output = input.line_ending.normalize(&output).into_owned();
             edits.push(Edit::new(range.clone(), output));
         }
     }
@@ -311,21 +359,24 @@ impl Reader {
 fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<String, String> {
     let title = title(&program.file_name().unwrap_or_default().to_string_lossy());
     let stopped = || format!("{title} was stopped");
-    let mut process = Command::new(program);
-    process
+    let mut command = command_for(program).map_err(|problem| format!("{title} {problem}"))?;
+    command
         .env("PAD_LINE", input.line.to_string())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(path) = &input.path {
-        process.env("PAD_FILE", path);
-        if let Some(folder) = path.parent().filter(|folder| folder.is_dir()) {
-            process.current_dir(folder);
+        command.env("PAD_FILE", path);
+        // The command line of Windows complains about folders on other
+        // computers, in the middle of what a script writes.
+        let can_start_in = |folder: &&Path| {
+            let is_far_away = cfg!(windows) && folder.to_string_lossy().starts_with(r"\\");
+            folder.is_dir() && !is_far_away
+        };
+        if let Some(folder) = path.parent().filter(can_start_in) {
+            command.current_dir(folder);
         }
     }
-    // A group of its own, so that all of it can be stopped.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut process, 0);
 
     let begin = Instant::now();
     let (to_script, output, complaints) = loop {
@@ -333,30 +384,32 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
         if matches!(*stage, Stage::Stopped(_)) {
             return Err(stopped());
         }
-        let mut child = match process.spawn() {
-            Ok(child) => child,
-            Err(error) => match error.kind() {
-                // What was written a moment ago can still be open in another
-                // program that was being started just then.
-                ErrorKind::ExecutableFileBusy if begin.elapsed() < Duration::from_secs(2) => {
-                    drop(stage);
-                    std::thread::sleep(Duration::from_millis(5));
-                    continue;
-                }
-                ErrorKind::PermissionDenied => {
-                    return Err(format!("{title} is not executable. “chmod +x” makes it so"));
-                }
-                _ => {
-                    return Err(format!("{title} could not be started. {}", explain(&error)));
-                }
-            },
+        let mut process = match Process::start(&mut command) {
+            Ok(process) => process,
+            // What was written a moment ago can still be open in another
+            // program that was being started just then.
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy
+                    && begin.elapsed() < Duration::from_secs(2) =>
+            {
+                drop(stage);
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            Err(error) => {
+                return Err(match reason(program, &error) {
+                    Some(reason) => format!("{title} {reason}"),
+                    None => format!("{title} could not be started. {}", explain(&error)),
+                });
+            }
         };
+        let child = &mut process.child;
         let to_script = child.stdin.take();
         let output = child.stdout.take();
         let output = output.map(|output| Reader::new(output, OUTPUT_LIMIT, false));
         let complaints = child.stderr.take();
         let complaints = complaints.map(|it| Reader::new(it, 64 << 10, true));
-        *stage = Stage::Running(child);
+        *stage = Stage::Running(process);
         break (to_script, output, complaints);
     };
     // Reading and writing at the same time: a script may start to answer before
@@ -374,22 +427,22 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
     let status = loop {
         {
             let mut stage = lock(stage);
-            let child = match &mut *stage {
-                Stage::Running(child) => child,
+            let process = match &mut *stage {
+                Stage::Running(process) => process,
                 Stage::Waiting | Stage::Stopped(None) => return Err(stopped()),
-                Stage::Stopped(Some(child)) => {
-                    let _ = child.wait();
+                Stage::Stopped(Some(process)) => {
+                    let _ = process.child.wait();
                     return Err(stopped());
                 }
             };
-            match child.try_wait() {
+            match process.child.try_wait() {
                 Ok(Some(status)) => {
                     *stage = Stage::Waiting;
                     break status;
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    kill(child);
+                    process.kill();
                     *stage = Stage::Waiting;
                     return Err(explain(&error));
                 }
@@ -411,8 +464,14 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
             None => format!("{title} failed"),
         });
     }
-    let mut output = String::from_utf8(output)
+    let output = String::from_utf8(output)
         .map_err(|_| format!("{title} wrote something that is not text"))?;
+    // Some programs begin everything they write with a mark.
+    let output = match output.strip_prefix('\u{feff}') {
+        Some(rest) if !text.starts_with('\u{feff}') => rest,
+        _ => &output,
+    };
+    let mut output = LineEnding::Lf.normalize(output).into_owned();
     // Most tools end the last line too, even if it was not before.
     if !text.ends_with('\n') && output.ends_with('\n') {
         output.pop();
@@ -423,21 +482,42 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(unix)]
-    use pad_core::Selection;
 
-    #[cfg(unix)]
     fn run_on(folder: &Path, name: &str, input: &Input) -> Result<Vec<Edit>, String> {
         run_on_all(folder, name, input, &Shared::default())
     }
 
-    #[cfg(unix)]
     fn script(folder: &Path, name: &str, source: &str) {
-        use std::os::unix::fs::PermissionsExt;
         let path = folder.join(name);
         std::fs::write(&path, source).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
     }
+
+    /// Everything in a text.
+    fn whole(text: &str) -> Input {
+        let text = Text::from(text);
+        Input::new(&text, LineEnding::Lf, &Selections::default(), None)
+    }
+
+    /// What a script makes of a text.
+    fn result_of(folder: &Path, name: &str, text: &str) -> String {
+        let edits = run_on(folder, name, &whole(text)).unwrap_or_else(|error| panic!("{error}"));
+        match edits.into_iter().next() {
+            Some(edit) => edit.text,
+            None => text.to_owned(),
+        }
+    }
+
+    /// A script that gives back what it gets, whatever that is.
+    const SAME: (&str, &str) = if cfg!(windows) {
+        ("same.cmd", "@findstr \"^\"\r\n")
+    } else {
+        ("same.sh", "#!/bin/sh\ncat\n")
+    };
 
     #[cfg(unix)]
     #[test]
@@ -445,14 +525,42 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         script(folder.path(), "upper.sh", "#!/bin/sh\ntr a-z A-Z\n");
         let text = Text::from("one two three");
-        let selections = Selections::new([Selection::new(0, 3), Selection::new(8, 13)], 0);
-        let input = Input::new(&text, &selections, None);
+        let selections = Selections::new(
+            [(0, 3), (8, 13)].map(|(start, end)| pad_core::Selection::new(start, end)),
+            0,
+        );
+        let input = Input::new(&text, LineEnding::Lf, &selections, None);
         let edits = run_on(folder.path(), "upper.sh", &input).unwrap();
         assert_eq!(edits, [Edit::new(0..3, "ONE"), Edit::new(8..13, "THREE")]);
-
-        let all = Input::new(&text, &Selections::default(), None);
-        let edits = run_on(folder.path(), "upper.sh", &all).unwrap();
+        let edits = run_on(folder.path(), "upper.sh", &whole("one two three")).unwrap();
         assert_eq!(edits, [Edit::new(0..13, "ONE TWO THREE")]);
+    }
+
+    /// Scripts get lines as they know them, and what they write fits to the
+    /// rest of the text.
+    #[test]
+    fn line_endings_stay_what_they_are() {
+        let folder = tempfile::tempdir().unwrap();
+        let (same, source) = SAME;
+        script(folder.path(), same, source);
+        let more = match cfg!(windows) {
+            true => ("more.cmd", "@findstr \"^\"\r\n@echo end\r\n"),
+            false => ("more.sh", "#!/bin/sh\ncat\necho end\n"),
+        };
+        script(folder.path(), more.0, more.1);
+        for (line_ending, text, expected) in [
+            (LineEnding::CrLf, "a\r\nb\r\n", "a\r\nb\r\nend\r\n"),
+            (LineEnding::Lf, "a\nb\n", "a\nb\nend\n"),
+            (LineEnding::Cr, "a\rb\r", "a\rb\rend\r"),
+            // Mixed ones as well, as long as nothing changes.
+            (LineEnding::CrLf, "a\nb\r\n", "a\r\nb\r\nend\r\n"),
+        ] {
+            let text = Text::from(text);
+            let input = Input::new(&text, line_ending, &Selections::default(), None);
+            assert_eq!(run_on(folder.path(), same, &input).unwrap(), []);
+            let edits = run_on(folder.path(), more.0, &input).unwrap();
+            assert_eq!(edits, [Edit::new(0..text.len(), expected)]);
+        }
     }
 
     #[test]
@@ -464,29 +572,43 @@ mod tests {
         );
         assert_eq!(about("// One\n// Two").as_deref(), Some("One"));
         assert_eq!(about("#!/bin/sh\nsort"), None);
-        for (name, source) in EXAMPLES {
+        let batch = "@echo off\r\nrem It sorts.\r\nsort\r\n";
+        assert_eq!(about(batch).as_deref(), Some("It sorts"));
+        // Not what is for other programs.
+        let python = "#!/usr/bin/env python3\n# -*- coding: utf-8 -*-\n# Sorts it.\n";
+        assert_eq!(about(python).as_deref(), Some("Sorts it"));
+        assert_eq!(
+            about("<#\n.SYNOPSIS\n#>\n# Sorts it").as_deref(),
+            Some("Sorts it")
+        );
+        for (name, source) in SHELL_EXAMPLES.into_iter().chain(POWERSHELL_EXAMPLES) {
             assert!(about(source).is_some(), "{name}");
         }
     }
 
-    #[cfg(unix)]
     #[test]
     fn examples_work() {
         let folder = tempfile::tempdir().unwrap();
-        let run = |name: &str, text: &str| {
-            let (_, source) = EXAMPLES.iter().find(|(known, _)| *known == name).unwrap();
+        for (name, source) in examples() {
             script(folder.path(), name, source);
+        }
+        let run = |name: &str, text: &str| {
+            let (name, _) = examples()
+                .into_iter()
+                .find(|it| title(it.0) == name)
+                .unwrap();
             let path = Some(PathBuf::from("/notes/a.txt"));
-            let input = Input::new(&Text::from(text), &Selections::default(), path);
-            let edits = run_on(folder.path(), name, &input).unwrap();
+            let text = Text::from(text);
+            let input = Input::new(&text, LineEnding::Lf, &Selections::default(), path);
+            let edits = run_on(folder.path(), name, &input);
+            let edits = edits.unwrap_or_else(|error| panic!("{error}"));
             edits.into_iter().next().unwrap().text
         };
-        assert_eq!(run("Number Lines.sh", "a\nb"), "1\ta\n2\tb");
-        assert_eq!(
-            run("Count Words.sh", "To be, or to\n"),
-            "2 to\n1 or\n1 be\n"
-        );
-        assert_eq!(run("Add File and Line.sh", "x\n"), "/notes/a.txt:1\nx\n");
+        assert_eq!(run("Number Lines", "ä\nb"), "1\tä\n2\tb");
+        let words = run("Count Words", "To be, or to\n");
+        assert!(words.starts_with("2 to\n"), "{words}");
+        assert_eq!(words.lines().count(), 3);
+        assert_eq!(run("Add File and Line", "x\n"), "/notes/a.txt:1\nx\n");
     }
 
     #[cfg(unix)]
@@ -499,13 +621,21 @@ mod tests {
             "#!/bin/sh\necho 'no such thing' >&2\nexit 3\n",
         );
         std::fs::write(folder.path().join("plain.sh"), "#!/bin/sh\n").unwrap();
-        let input = Input::new(&Text::from("x"), &Selections::default(), None);
-        let run = |name: &str| run_on(folder.path(), name, &input).unwrap_err();
+        script(folder.path(), "odd.txt", "echo\n");
+        script(folder.path(), "lost.sh", "#!/no/such/thing -x\n");
+        script(folder.path(), "theirs.sh", "#!/bin/sh\r\ncat\r\n");
+        let run = |name: &str| run_on(folder.path(), name, &whole("x")).unwrap_err();
         assert_eq!(run("bad.sh"), "bad failed: no such thing");
         assert_eq!(
             run("plain.sh"),
             "plain is not executable. “chmod +x” makes it so"
         );
+        assert!(run("odd.txt").starts_with("odd does not say which program it is for."));
+        assert_eq!(
+            run("lost.sh"),
+            "lost needs “/no/such/thing”, which is not on this computer"
+        );
+        assert!(run("theirs.sh").starts_with("theirs has the line endings of Windows"));
         assert!(run("none.sh").starts_with("none could not be started"));
         assert!(run("../bad.sh").starts_with("There is no script"));
     }
@@ -522,58 +652,87 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             drop(file);
         });
-        let input = Input::new(&Text::from("x\n"), &Selections::default(), None);
-        let edits = run_on(folder.path(), "new.sh", &input).unwrap();
-        assert_eq!(edits[0].text, "x\nend\n");
+        assert_eq!(result_of(folder.path(), "new.sh", "x\n"), "x\nend\n");
         writing.join().unwrap();
     }
 
     /// More text than fits into a pipe, both ways, by a script that writes
     /// before it has read everything, and by one that reads nothing.
-    #[cfg(unix)]
     #[test]
     fn large_texts_do_not_get_stuck() {
         let folder = tempfile::tempdir().unwrap();
-        script(folder.path(), "cat.sh", "#!/bin/sh\ncat\necho end\n");
-        script(folder.path(), "deaf.sh", "#!/bin/sh\necho hello\n");
+        let [all, deaf] = match cfg!(windows) {
+            true => [
+                ("all.cmd", "@findstr \"^\"\r\n@echo end\r\n"),
+                ("deaf.cmd", "@echo hello\r\n"),
+            ],
+            false => [
+                ("all.sh", "#!/bin/sh\ncat\necho end\n"),
+                ("deaf.sh", "#!/bin/sh\necho hello\n"),
+            ],
+        };
+        for (name, source) in [all, deaf] {
+            script(folder.path(), name, source);
+        }
         let long = "line of text\n".repeat(100_000);
-        let input = Input::new(&Text::from(long.as_str()), &Selections::default(), None);
-        let edits = run_on(folder.path(), "cat.sh", &input).unwrap();
-        assert_eq!(edits[0].text, format!("{long}end\n"));
-        let edits = run_on(folder.path(), "deaf.sh", &input).unwrap();
-        assert_eq!(edits[0].text, "hello\n");
+        assert!(result_of(folder.path(), all.0, &long) == format!("{long}end\n"));
+        assert_eq!(result_of(folder.path(), deaf.0, &long), "hello\n");
     }
 
     /// What a script started in the background may outlive it, and it does not
     /// have to be waited for.
-    #[cfg(unix)]
     #[test]
     fn what_a_script_leaves_behind_is_not_waited_for() {
         let folder = tempfile::tempdir().unwrap();
-        script(
-            folder.path(),
-            "leave.sh",
-            "#!/bin/sh\nsleep 20 &\necho done\n",
-        );
-        let input = Input::new(&Text::from("x\n"), &Selections::default(), None);
+        let (name, source) = match cfg!(windows) {
+            true => (
+                "leave.cmd",
+                "@start /b ping -n 20 127.0.0.1 >nul\r\n@echo done\r\n",
+            ),
+            false => ("leave.sh", "#!/bin/sh\nsleep 20 &\necho done\n"),
+        };
+        script(folder.path(), name, source);
         let start = Instant::now();
-        let edits = run_on(folder.path(), "leave.sh", &input).unwrap();
-        assert_eq!(edits[0].text, "done\n");
+        assert_eq!(result_of(folder.path(), name, "x\n"), "done\n");
         assert!(start.elapsed() < Duration::from_secs(10));
     }
 
-    #[cfg(unix)]
+    /// Whether a process runs, by its number.
+    fn runs(id: u32) -> bool {
+        #[cfg(unix)]
+        {
+            let id = rustix::process::Pid::from_raw(id.cast_signed()).unwrap();
+            // It is gone as soon as the system has cleaned up after it.
+            let state = std::fs::read_to_string(format!("/proc/{}/stat", id.as_raw_nonzero()));
+            let is_zombie = state.is_ok_and(|state| state.contains(") Z"));
+            !is_zombie && rustix::process::test_kill_process(id).is_ok()
+        }
+        #[cfg(windows)]
+        {
+            let mut list = std::process::Command::new("tasklist");
+            let list = list.args(["/nh", "/fo", "csv", "/fi", &format!("PID eq {id}")]);
+            let list = String::from_utf8_lossy(&list.output().unwrap().stdout).into_owned();
+            list.contains(&format!("\"{id}\""))
+        }
+    }
+
     #[test]
     fn stopping_a_script_stops_what_it_started() {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().to_owned();
-        script(
-            &path,
-            "long.sh",
-            "#!/bin/sh\nsleep 600 &\necho $! > child\nwait\n",
-        );
+        let (name, source) = match cfg!(windows) {
+            true => (
+                "long.ps1",
+                "$child = Start-Process ping -ArgumentList '-n', '600', '127.0.0.1' \
+                 -WindowStyle Hidden -PassThru\n\
+                 Set-Content child $child.Id\n$child.WaitForExit()\n",
+            ),
+            false => ("long.sh", "#!/bin/sh\nsleep 600 &\necho $! > child\nwait\n"),
+        };
+        script(&path, name, source);
         let text = Text::from("x");
-        let input = Input::new(&text, &Selections::default(), Some(path.join("x.txt")));
+        let file = Some(path.join("x.txt"));
+        let input = Input::new(&text, LineEnding::Lf, &Selections::default(), file);
         let stage = Shared::default();
         let running = Running {
             title: String::new(),
@@ -581,28 +740,107 @@ mod tests {
         };
         let work = {
             let path = path.clone();
-            std::thread::spawn(move || run_on_all(&path, "long.sh", &input, &stage))
-        };
-        let child = loop {
-            let id = std::fs::read_to_string(path.join("child")).unwrap_or_default();
-            if let Ok(id) = id.trim().parse::<i32>() {
-                break rustix::process::Pid::from_raw(id).unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        assert!(rustix::process::test_kill_process(child).is_ok());
-        drop(running);
-        assert_eq!(work.join().unwrap().unwrap_err(), "long was stopped");
-        // It is gone as soon as the system has cleaned up after it.
-        let is_gone = || {
-            let state = std::fs::read_to_string(format!("/proc/{}/stat", child.as_raw_nonzero()));
-            let is_zombie = state.is_ok_and(|state| state.contains(") Z"));
-            is_zombie || rustix::process::test_kill_process(child).is_err()
+            std::thread::spawn(move || run_on_all(&path, name, &input, &stage))
         };
         let start = Instant::now();
-        while !is_gone() {
+        let child = loop {
+            let id = std::fs::read_to_string(path.join("child")).unwrap_or_default();
+            if let Ok(id) = id.trim().parse::<u32>() {
+                break id;
+            }
+            assert!(!work.is_finished(), "{:?}", work.join().unwrap());
+            assert!(start.elapsed() < Duration::from_secs(60), "it never began");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(runs(child));
+        drop(running);
+        assert_eq!(work.join().unwrap().unwrap_err(), "long was stopped");
+        let start = Instant::now();
+        while runs(child) {
             assert!(start.elapsed() < Duration::from_secs(10), "it still runs");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Nothing there looks into a file to see what it is for.
+    #[cfg(windows)]
+    #[test]
+    fn every_kind_of_script_works_on_windows() {
+        let folder = tempfile::tempdir().unwrap();
+        // No sign in a name means anything.
+        let folder = folder.path().join("100% & (mine)! it's ^ %PATH%");
+        std::fs::create_dir(&folder).unwrap();
+        for (name, source, expected) in [
+            (
+                "new & 50%.ps1",
+                "#!/usr/bin/env pwsh\n$input | ForEach-Object { $_.ToUpper() }\n",
+                "ÜBER\nZWEI",
+            ),
+            (
+                "old %PATH%.ps1",
+                "#!/usr/bin/env powershell\n$input | ForEach-Object { $_.ToUpper() }\n",
+                "ÜBER\nZWEI",
+            ),
+            (
+                "raw.ps1",
+                "$text = [Console]::In.ReadToEnd()\n[Console]::Out.Write($text.ToUpper())\n",
+                "ÜBER\nZWEI",
+            ),
+            (
+                "Number (^1)!.cmd",
+                "@echo off\r\nfindstr /n \"^\"\r\n",
+                "1:über\n2:zwei",
+            ),
+            (
+                "Upper.py",
+                "import sys\nprint(sys.stdin.read().upper())\n",
+                "ÜBER\nZWEI",
+            ),
+            (
+                "Upper it's",
+                "#!/usr/bin/env python3\nimport sys\nsys.stdout.write(sys.stdin.read().upper())\n",
+                "ÜBER\nZWEI",
+            ),
+            ("Upper.sh", "tr a-z A-Z\n", "üBER\nZWEI"),
+            ("Upper.txt", "#!/bin/bash -e\ntr a-z A-Z\n", "üBER\nZWEI"),
+            (
+                "Upper.js",
+                "const all = require('fs').readFileSync(0, 'utf8');\nconsole.log(all.toUpperCase());\n",
+                "ÜBER\nZWEI",
+            ),
+        ] {
+            script(&folder, name, source);
+            match run_on(&folder, name, &whole("über\nzwei")) {
+                Ok(edits) => assert_eq!(edits, [Edit::new(0..10, expected)], "{name}"),
+                // Not everybody has everything, but the computers on GitHub do.
+                Err(error) if error.contains("needs “") && std::env::var_os("CI").is_none() => {
+                    println!("{error}");
+                }
+                Err(error) => panic!("{name}: {error}"),
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn scripts_that_fail_say_why_on_windows() {
+        let folder = tempfile::tempdir().unwrap();
+        let run = |name: &str, source: &str| {
+            script(folder.path(), name, source);
+            run_on(folder.path(), name, &whole("x")).unwrap_err()
+        };
+        let source = "[Console]::Error.WriteLine('no such thing')\nexit 3\n";
+        assert_eq!(run("bad.ps1", source), "bad failed: no such thing");
+        let source = "@echo no such thing 1>&2\r\n@exit /b 3\r\n";
+        assert_eq!(run("bad.cmd", source), "bad failed: no such thing");
+        assert_eq!(run("quiet.cmd", "@exit /b 3\r\n"), "quiet failed");
+        let broken = run("broken.ps1", "if (\n");
+        assert!(broken.starts_with("broken failed: "), "{broken}");
+        assert!(run("odd.txt", "echo").starts_with("odd does not say which program it is for."));
+        assert_eq!(
+            run("lost", "#!/usr/bin/env no-such-program\n"),
+            "lost needs “no-such-program”, which is not on this computer"
+        );
+        assert!(run("none.exe", "nothing").starts_with("none could not be started"));
     }
 }
