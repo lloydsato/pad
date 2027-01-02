@@ -52,7 +52,7 @@ and **Pictures** takes the pictures for the README.
 | System  | Command                       | What comes out in `dist/`                        |
 | ------- | ----------------------------- | ------------------------------------------------ |
 | macOS   | `packaging/macos/build.sh`    | `Jotnib.app` for both kinds of Macs, and a disk image |
-| Linux   | `packaging/linux/build.sh`    | An archive with an install script, and a package for Debian and Ubuntu |
+| Linux   | `packaging/linux/build.sh`    | An archive with an install script, and packages for Debian, Ubuntu, Fedora and openSUSE |
 | Windows | `packaging\windows\build.ps1` | An archive, and an installer if [Inno Setup](https://jrsoftware.org/isinfo.php) is there |
 
 On a Mac, `packaging/macos/build.sh --here` is the quick way to an app for yourself.

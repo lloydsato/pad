@@ -121,9 +121,9 @@ def main():
     say(
         "Jotnib contains the work of many others. Thank you!",
         "",
-        "Jotnib itself is free software under the GNU General Public License, version 3 or",
-        "later. What follows are the licences of the libraries, the font and the icons",
-        "that it is built with.",
+        "Jotnib itself is made by lloydsato. It is free software under the GNU General",
+        "Public License, version 3 or later. What follows are the licences of the",
+        "libraries, the font and the icons that it is built with.",
     )
     for name, file in (
         ("The font JetBrains Mono", ASSETS / "fonts" / "OFL.txt"),

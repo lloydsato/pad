@@ -1268,6 +1268,7 @@ impl Preferences {
                 "version",
                 format!("Version {}", env!("CARGO_PKG_VERSION")),
             ))
+            .child(line("author", "Made by lloydsato".to_owned()))
             .child(line(
                 "size",
                 format!(

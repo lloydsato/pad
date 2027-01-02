@@ -1,6 +1,7 @@
 #!/bin/bash
-# Builds dist/jotnib-<version>-linux-<machine>.tar.gz, and a package for Debian,
-# Ubuntu and their relatives if `dpkg-dev` is there.
+# Builds dist/jotnib-<version>-linux-<machine>.tar.gz, a package for Debian,
+# Ubuntu and their relatives if `dpkg-dev` is there, and one for Fedora, Red Hat,
+# openSUSE and theirs if `rpmbuild` is there.
 #
 # Needs a C compiler and some headers:
 #   apt install build-essential clang cmake pkg-config libfontconfig-dev \
@@ -48,7 +49,7 @@ if command -v dpkg-shlibdeps >/dev/null; then
 		Package: jotnib
 		Version: $version
 		Architecture: $architecture
-		Maintainer: The Jotnib contributors <https://github.com/lloydsato/pad/issues>
+		Maintainer: lloydsato <https://github.com/lloydsato/pad/issues>
 		Installed-Size: $(du -sk "$package/usr" | cut -f1)
 		Depends: $linked, libwayland-client0, libvulkan1
 		Recommends: mesa-vulkan-drivers, xdg-desktop-portal
@@ -63,5 +64,18 @@ if command -v dpkg-shlibdeps >/dev/null; then
 	END
 	dpkg-deb --root-owner-group --build "$package" "dist/jotnib_${version}_$architecture.deb"
 	rm -rf "$package"
+fi
+
+if command -v rpmbuild >/dev/null; then
+	work=$PWD/dist/rpm
+	rm -rf "$work"
+	# Without the dependencies of this system, which may be another kind.
+	rpmbuild -bb --quiet --nodeps --target "$machine" \
+		--define "_topdir $work" \
+		--define "version_of_jotnib $version" \
+		--define "made $PWD/$root" \
+		packaging/linux/jotnib.spec
+	mv "$work/RPMS/$machine/"*.rpm dist/
+	rm -rf "$work"
 fi
 ls -l dist

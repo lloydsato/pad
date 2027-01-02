@@ -16,9 +16,6 @@ fn main() -> io::Result<()> {
         .set("ProductName", "Jotnib")
         // What the task manager and the list of apps call it.
         .set("FileDescription", "Jotnib")
-        .set(
-            "LegalCopyright",
-            "The Jotnib contributors, GPL-3.0-or-later",
-        )
+        .set("LegalCopyright", "© 2027 lloydsato, GPL-3.0-or-later")
         .compile()
 }

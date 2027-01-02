@@ -8,7 +8,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/lloydsato/pad"
-authors = ["The Jotnib contributors"]
+authors = ["lloydsato"]
 
 [workspace.dependencies]
 jotnib-core = { path = "crates/jotnib-core" }

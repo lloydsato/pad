@@ -99,6 +99,18 @@ For Debian, Ubuntu and what is made of them there is a package:
 sudo apt install ./jotnib_*.deb
 ```
 
+For Fedora and its relatives there is one too:
+
+```bash
+sudo dnf install ./jotnib-*.rpm
+```
+
+And for openSUSE, the same package:
+
+```bash
+sudo zypper install --allow-unsigned-rpm ./jotnib-*.rpm
+```
+
 For everything else there is an archive. Its script installs Jotnib for you alone, and with
 `--remove` takes it away again:
 
@@ -143,5 +155,5 @@ to [CotEditor](https://coteditor.com), which showed how well one can fit in on a
 are set in [JetBrains Mono](https://www.jetbrains.com/lp/mono/). Jotnib is not connected to any
 of them, and contains no code of the first two.
 
-Jotnib is free software under the [GNU General Public License](LICENSE), version 3 or later. The
+Jotnib is made by [lloydsato](https://github.com/lloydsato). It is free software under the [GNU General Public License](LICENSE), version 3 or later. The
 licenses of everything in it come with the app, in *Settings → About*.
