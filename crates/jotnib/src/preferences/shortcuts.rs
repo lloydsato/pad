@@ -15,7 +15,7 @@ use crate::{
     scripts, scroll,
     skin::Skin,
     state::{AppState, update_settings},
-    ui::{self, Named, Spoken},
+    ui::{self, Named, Shortened, Spoken},
     workspace::reveal,
 };
 
@@ -349,14 +349,14 @@ impl Preferences {
                                 Some(_) => this.flex_none().max_w(gpui::relative(0.6)),
                                 None => this.flex_1(),
                             })
-                            .truncate()
+                            .shortened()
                             .child(title),
                     )
                     .children(about.map(|about| {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
+                            .shortened()
                             .text_size(px(12.5))
                             .text_color(skin.ink_soft)
                             .child(about)

@@ -34,7 +34,7 @@ use crate::{
     paths::readable_path,
     scroll,
     skin::{ActiveSkin, Skin},
-    ui::{self, EDGE, Named, Spoken, Watched},
+    ui::{self, EDGE, Named, Shortened, Spoken, Watched},
 };
 
 const ROW: f32 = 26.0;
@@ -813,7 +813,7 @@ impl Sidebar {
                     None => this.pl(px(EDGE)),
                 })
                 .text_color(skin.ink_faint)
-                .child(div().truncate().child(text.clone()))
+                .child(div().shortened().child(text.clone()))
                 .into_any_element();
         }
         let clicked = row.clone();
@@ -896,7 +896,7 @@ impl Sidebar {
                     .named(format!("{text}, folder")),
                 None => this.heads(text.clone()),
             })
-            .child(div().flex_1().truncate().child(text.clone()))
+            .child(div().flex_1().shortened().child(text.clone()))
             .when(has_keyboard, |this| {
                 let ring = div().absolute().top(px(6.0)).bottom_0().left_0().right_0();
                 let ring = ring.rounded(px(6.0)).shadow(ui::focus_ring(skin));
@@ -970,7 +970,7 @@ impl Sidebar {
             .child(
                 div()
                     .flex_1()
-                    .truncate()
+                    .shortened()
                     .when(tab.is_preview, |this| this.italic())
                     .child(name.clone()),
             )
@@ -1072,7 +1072,13 @@ impl Sidebar {
                             .gap(px(6.0))
                             .when(is_hidden, |this| this.text_color(skin.ink_faint))
                             .child(icon.sized(15.0))
-                            .child(div().flex_1().truncate().readable(name).child(name.clone())),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .shortened()
+                                    .readable(name)
+                                    .child(name.clone()),
+                            ),
                     )
                     .into_any_element()
             }
@@ -1104,7 +1110,7 @@ impl Sidebar {
             .child(
                 div()
                     .flex_1()
-                    .truncate()
+                    .shortened()
                     .readable(&symbol.name)
                     .child(symbol.name.clone()),
             )
@@ -1168,7 +1174,7 @@ impl Sidebar {
                     .child(Icon::Bookmark.sized(13.0))
                     .into_any_element(),
             })
-            .child(div().flex_1().truncate().child(content))
+            .child(div().flex_1().shortened().child(content))
             .child(
                 div()
                     .flex_none()

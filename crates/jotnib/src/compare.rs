@@ -19,7 +19,7 @@ use crate::{
     buffer::Buffer,
     editor::{Differences, EditorView, Kind, Run, Tint, ViewEvent},
     skin::{ActiveSkin, Skin},
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, Named, Shortened, Spoken, Watched},
     workspace::file_search::field_toggle,
 };
 
@@ -469,7 +469,7 @@ impl CompareView {
                 .child(
                     div()
                         .min_w_0()
-                        .truncate()
+                        .shortened()
                         .font_weight(FontWeight::MEDIUM)
                         .readable_from(40.0, &buffer.name())
                         .child(buffer.name()),
@@ -505,7 +505,7 @@ impl CompareView {
             .known_as(found.clone().into())
             .announces(found.clone())
             .min_w_0()
-            .truncate()
+            .shortened()
             .text_color(skin.ink_soft)
             .child(found);
         let buttons = div()

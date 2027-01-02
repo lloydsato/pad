@@ -346,6 +346,12 @@ impl Element for EditorElement {
         let cursor = self.view.read(cx).over.cursor();
         window.set_cursor_style(cursor, &prepared.text_hitbox);
         let frame = prepared.frame.clone();
+        let mut bounds = bounds;
+        if self.view.read(cx).is_field() {
+            // What a first letter reaches out to the left stays visible.
+            bounds.origin.x -= px(ui::TAIL);
+            bounds.size.width += px(ui::TAIL);
+        }
         window.with_content_mask(Some(ContentMask { bounds }), |window| {
             self.view.update(cx, |view, cx| {
                 view.paint(&frame, window, cx);
@@ -739,33 +745,26 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        window.with_content_mask(
-            Some(ContentMask {
-                bounds: frame.bounds.dilate(px(1.0)),
-            }),
-            |window| {
-                let is_empty = self.buffer.read(cx).document.text().is_empty();
-                if is_empty && self.composing.is_none() {
-                    let (font, ..) = self.font(window, cx);
-                    let origin = point(frame.bounds.left(), frame.y_of(0.0));
-                    let place = size(frame.bounds.size.width, frame.line_height);
-                    let place = Bounds::new(origin, place);
-                    let color = skin.ink_faint;
-                    paint_hint(
-                        placeholder,
-                        &font,
-                        frame.font_size,
-                        place,
-                        color,
-                        window,
-                        cx,
-                    );
-                }
-                self.paint_backgrounds(frame, skin, window, cx);
-                self.paint_text(frame, skin, window, cx);
-                self.paint_carets(frame, skin, window);
-            },
-        );
+        let is_empty = self.buffer.read(cx).document.text().is_empty();
+        if is_empty && self.composing.is_none() {
+            let (font, ..) = self.font(window, cx);
+            let origin = point(frame.bounds.left(), frame.y_of(0.0));
+            let place = size(frame.bounds.size.width, frame.line_height);
+            let place = Bounds::new(origin, place);
+            let color = skin.ink_faint;
+            paint_hint(
+                placeholder,
+                &font,
+                frame.font_size,
+                place,
+                color,
+                window,
+                cx,
+            );
+        }
+        self.paint_backgrounds(frame, skin, window, cx);
+        self.paint_text(frame, skin, window, cx);
+        self.paint_carets(frame, skin, window);
     }
 
     /// What is behind everything: the line with the caret, ruled lines.

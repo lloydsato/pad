@@ -39,7 +39,7 @@ use crate::{
     scripts, scroll,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, Named, Shortened, Spoken, Watched},
     workspace::{Workspace, file_icon},
 };
 
@@ -1130,7 +1130,7 @@ impl Palette {
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
+                    .shortened()
                     .readable(&item.title)
                     .child(StyledText::new(item.title.clone()).with_highlights(highlights)),
             )
@@ -1147,7 +1147,7 @@ impl Palette {
                         div()
                             .min_w_0()
                             .max_w(px(300.0))
-                            .truncate()
+                            .shortened()
                             .text_right()
                             .text_size(px(12.0))
                             .text_color(soft)
@@ -1518,7 +1518,7 @@ impl Render for Palette {
                 )
             })
             .children(self.mode.explanation().map(|text| {
-                let text = div().min_w_0().truncate().child(text);
+                let text = div().min_w_0().shortened().child(text);
                 div().child(line()).child(footer().child(text))
             }));
         deferred(

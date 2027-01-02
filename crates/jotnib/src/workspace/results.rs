@@ -20,7 +20,7 @@ use crate::{
     scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, EDGE, Named, Spoken, Watched},
+    ui::{self, EDGE, Named, Shortened, Spoken, Watched},
 };
 
 const GROUP: f32 = 28.0;
@@ -397,7 +397,7 @@ impl Results {
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
+                    .shortened()
                     .font_weight(FontWeight::SEMIBOLD)
                     .readable(&group.name)
                     .child(group.name.clone()),
@@ -407,7 +407,7 @@ impl Results {
                 div()
                     .min_w_0()
                     .flex_shrink(1000.0)
-                    .overflow_hidden()
+                    .within()
                     .text_color(skin.ink_soft)
                     .child(path_text(group.folder.clone())),
             )
@@ -485,7 +485,7 @@ impl Results {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .shortened()
                     .child(StyledText::new(text).with_highlights(highlights)),
             )
             .into_any_element()
@@ -575,7 +575,7 @@ impl Render for Results {
                             .child(
                                 div()
                                     .min_w_0()
-                                    .truncate()
+                                    .shortened()
                                     .text_color(skin.ink_soft)
                                     .child(rest),
                             )

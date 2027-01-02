@@ -16,7 +16,7 @@ use crate::{
     scroll,
     skin::ActiveSkin,
     state::AppState,
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, Named, Shortened, Spoken, Watched},
 };
 
 /// How long an open submenu stays when the pointer crosses other lines on its
@@ -542,7 +542,7 @@ impl Menu {
                                                 }),
                                             )
                                         })
-                                        .child(div().flex_1().truncate().child(
+                                        .child(div().flex_1().shortened().child(
                                             match item.is_path {
                                                 true => {
                                                     path_text(item.title.clone()).into_any_element()
@@ -584,7 +584,7 @@ impl Menu {
                                         )
                                         .relative()
                                         .when(has_checks, |this| this.child(div().w(px(14.0))))
-                                        .child(div().flex_1().truncate().child(title))
+                                        .child(div().flex_1().shortened().child(title))
                                         .child(Icon::ChevronRight.sized(13.0))
                                         .on_hover(cx.listener(
                                             move |this, hovered: &bool, window, cx| match hovered {

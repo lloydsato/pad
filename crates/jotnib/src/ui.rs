@@ -195,6 +195,24 @@ pub fn checked_state(is_checked: bool) -> &'static str {
     }
 }
 
+/// How far a letter may reach out of its place, as the tail of a J does.
+pub const TAIL: f32 = 3.0;
+
+pub trait Shortened: Styled + Sized {
+    /// Hides what has no room, but the first letter keeps what reaches out to
+    /// the left. Not for something with padding or margins of its own.
+    fn within(self) -> Self {
+        self.overflow_hidden().px(px(TAIL)).mx(px(-TAIL))
+    }
+
+    /// For one line of text that ends with “…” if there is no room for all of it.
+    fn shortened(self) -> Self {
+        self.within().whitespace_nowrap().text_ellipsis()
+    }
+}
+
+impl<E: Styled> Shortened for E {}
+
 /// Lets tests see where something is drawn, and how much of it is visible.
 pub trait Watched: ParentElement + Sized {
     /// For what lies over everything else, and has to be looked at alone.
@@ -1116,7 +1134,7 @@ pub fn drop_down(
                 .text_color(skin.ink_soft)
                 .child(icon.sized(14.0))
         }))
-        .child(div().flex_1().min_w_0().truncate().child(shown))
+        .child(div().flex_1().min_w_0().shortened().child(shown))
         .child(
             div()
                 .flex_none()

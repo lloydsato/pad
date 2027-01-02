@@ -17,7 +17,7 @@ use crate::{
     menu::Closed,
     scroll,
     skin::ActiveSkin,
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, Named, Shortened, Spoken, Watched},
 };
 
 const ROW: f32 = 28.0;
@@ -256,7 +256,7 @@ impl Picker {
                 div()
                     .flex_none()
                     .max_w(px(f32::from(self.width) - 4.0 * PAD - 42.0))
-                    .truncate()
+                    .shortened()
                     .readable(&choice.title)
                     .when_some(choice.font.clone(), |this, font| this.font_family(font))
                     .child(title),
@@ -265,7 +265,7 @@ impl Picker {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
+                    .shortened()
                     .text_right()
                     .text_color(if is_chosen {
                         skin.on_accent

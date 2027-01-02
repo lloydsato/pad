@@ -22,7 +22,7 @@ use crate::{
     question, scripts,
     skin::{ActiveSkin, Skin, hsla},
     state::{AppState, update_settings},
-    ui::{self, Named, Spoken},
+    ui::{self, Named, Shortened, Spoken},
 };
 
 /// There is nothing to follow on a Linux desktop.
@@ -1087,7 +1087,7 @@ impl Preferences {
                             .text_size(px(12.5))
                             .child(pattern.clone()),
                     )
-                    .child(div().flex_1().min_w_0().truncate().child(name))
+                    .child(div().flex_1().min_w_0().shortened().child(name))
                     .child(
                         ui::icon_button(
                             ("forget-type", index),
@@ -1550,7 +1550,7 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> Stateful<Di
             div()
                 .flex_none()
                 .max_w(px(width + TILE_RING))
-                .truncate()
+                .shortened()
                 .text_size(px(12.5))
                 .when(is_on, |this| this.font_weight(FontWeight::SEMIBOLD))
                 .child(name.clone()),

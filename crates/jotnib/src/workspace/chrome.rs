@@ -23,7 +23,7 @@ use crate::{
     problems, question, scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Rounding, Spoken, Watched},
+    ui::{self, Named, Rounding, Shortened, Spoken, Watched},
 };
 
 const TITLE_BAR: f32 = 44.0;
@@ -710,7 +710,7 @@ impl Workspace {
                         }),
                 )
             })
-            .child(div().relative().truncate().child(name))
+            .child(div().relative().shortened().child(name))
             .child(end)
             .tooltip(ui::tooltip(hint, None))
             .on_mouse_down(
@@ -1235,7 +1235,7 @@ impl Workspace {
             .min_w_0()
             .items_center()
             .gap(px(SPACE))
-            .overflow_hidden();
+            .within();
         for folder in folders {
             items = items
                 .child(div().flex_none().child(folder))
@@ -1244,7 +1244,7 @@ impl Workspace {
         items = items.child(
             div()
                 .min_w_0()
-                .truncate()
+                .shortened()
                 .when(symbols.is_empty(), |this| this.text_color(skin.ink))
                 .readable(&name)
                 .child(name),
@@ -1256,7 +1256,7 @@ impl Workspace {
                     .id(("symbol", index))
                     .min_w_0()
                     .flex_shrink(1000.0)
-                    .truncate()
+                    .shortened()
                     .readable(name)
                     .when(is_last, |this| this.text_color(skin.ink))
                     .hover(|style| style.text_color(skin.accent))
@@ -1409,11 +1409,11 @@ impl Workspace {
                 .on_press(cx.listener(move |this, _, window, cx| {
                     this.open_paths(vec![path.clone()], window, cx);
                 }))
-                .child(div().min_w_0().truncate().readable(&name).child(name))
+                .child(div().min_w_0().shortened().readable(&name).child(name))
                 .child(
                     div()
                         .flex_1()
-                        .overflow_hidden()
+                        .within()
                         .text_color(skin.ink_faint)
                         .child(path_text(folder)),
                 )
@@ -1577,7 +1577,7 @@ impl Workspace {
                             .rounded(px(2.0))
                             .bg(skin.on_removed),
                     )
-                    .child(div().truncate().child(text))
+                    .child(div().shortened().child(text))
                     .on_press(cx.listener(move |this, _, _, cx| this.stop_script(id, cx)))
                     .into_any_element(),
             });
@@ -1595,7 +1595,7 @@ impl Workspace {
                 element: div()
                     .id("status-message")
                     .announces(message.text.clone())
-                    .truncate()
+                    .shortened()
                     .text_color(color)
                     .child(message.text.clone())
                     .into_any_element(),

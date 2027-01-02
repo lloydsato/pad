@@ -24,7 +24,7 @@ use crate::{
     scroll,
     skin::ActiveSkin,
     state::AppState,
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, Named, Shortened, Spoken, Watched},
 };
 
 /// Something to write, offered below the caret.
@@ -692,7 +692,7 @@ impl EditorView {
                             .child(div().flex_none().child(text))
                             .children(offer.snippet.as_ref().map(|(name, _)| {
                                 div()
-                                    .truncate()
+                                    .shortened()
                                     .text_size(px(12.0))
                                     .opacity(0.75)
                                     .child(name.clone())
