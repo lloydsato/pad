@@ -1,0 +1,228 @@
+#!/bin/bash
+# Installs Pad from its disk image and uses it like a person would, to find out
+# what only a real Mac can tell. Leaves pictures of everything, and what
+# VoiceOver is told, in dist/pictures.
+#
+#   CI=1 packaging/macos/try.sh dist/Pad-0.1.0.dmg
+#
+# It changes the looks of the system and replaces Pad in the folder
+# Applications. It is meant for a Mac that nobody uses, as GitHub has them.
+set -uo pipefail
+cd "$(dirname "$0")/../.." || exit 1
+if [ -z "${CI:-}" ]; then
+	echo "This is for Macs that nobody uses. Set CI=1 if this is one." >&2
+	exit 1
+fi
+image=$1
+pictures=$PWD/dist/pictures
+rm -rf "$pictures"
+mkdir -p "$pictures"
+work=$(mktemp -d)
+hands=$work/hands
+home="$HOME/Library/Application Support/Pad"
+problems=0
+
+clang -fobjc-arc -Wall -framework Cocoa -framework Carbon packaging/macos/hands.m -o "$hands" || exit 1
+
+step() { printf '\n== %s\n' "$*"; }
+
+# Says whether something is as it should be: check "what" command…
+check() {
+	local what=$1
+	shift
+	if "$@" >"$work/said" 2>&1; then
+		echo "ok      $what"
+	else
+		echo "NOT OK  $what"
+		sed 's/^/        /' "$work/said" | head -5
+		problems=$((problems + 1))
+	fi
+}
+
+# Waits up to so many seconds until a command succeeds: soon 10 command…
+soon() {
+	local end=$(($(date +%s) + $1))
+	shift
+	until "$@" >/dev/null 2>&1; do
+		[ "$(date +%s)" -lt "$end" ] || return 1
+		sleep 0.2
+	done
+}
+
+pad_id() { pgrep -x pad | head -1; }
+pic() { # name [seconds to wait before]
+	sleep "${2:-0.6}"
+	screencapture -x "$pictures/$1.png"
+}
+keys() { for key in "$@"; do "$hands" press "$key"; done; }
+typed() { "$hands" type "$1"; }
+told() { "$hands" tell "$(pad_id)" 2>&1; }
+hears() { told | grep -q -F -- "$1"; }
+window() { "$hands" windows "$(pad_id)" | awk '$6 == 0' | head -1; }
+has_window() { [ -n "$(window)" ]; }
+place() { # x y width height
+	osascript -e "tell application \"System Events\" to tell process \"pad\"
+		set position of window 1 to {$1, $2}
+		set size of window 1 to {$3, $4}
+	end tell"
+}
+looks() { # true for dark, false for light
+	osascript -e "tell application \"System Events\" to tell appearance preferences to set dark mode to $1"
+}
+
+step "The Mac"
+sw_vers
+"$hands" screens
+"$hands" screen 1440 900 >"$work/screen" 2>&1 &
+screen=$!
+trap 'kill $screen 2>/dev/null' EXIT
+sleep 3
+cat "$work/screen"
+pic 00-before
+
+step "The disk image"
+volume=$(hdiutil attach "$image" -noautoopen | sed -n 's|.*\(/Volumes/.*\)|\1|p')
+echo "$volume"
+open "$volume"
+pic 01-image-light 3
+looks true
+pic 02-image-dark 2
+looks false
+ls -la "$volume"
+
+step "Installing it"
+rm -rf /Applications/Pad.app
+cp -R "$volume/Pad.app" /Applications/
+osascript -e 'tell application "Finder" to close every window'
+hdiutil detach "$volume" -quiet
+app=/Applications/Pad.app
+check "the signature is whole" codesign --verify --strict --deep "$app"
+check "it is for both kinds of Macs" lipo "$app/Contents/MacOS/pad" -verify_arch arm64 x86_64
+spctl --assess --verbose "$app" 2>&1 | sed 's/^/        the system says: /'
+/System/Library/CoreServices/pbs -update
+open -R "$app"
+pic 03-in-applications 2
+
+step "A copy that was downloaded"
+xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$app"
+open "$app" &
+pic 04-downloaded 4
+keys escape
+sleep 1
+pkill -x CoreServicesUIAgent
+xattr -dr com.apple.quarantine "$app"
+osascript -e 'tell application "Finder" to close every window'
+
+step "The first start"
+mkdir -p "$work/notes"
+cp -R docs crates/pad-core/src/filter.rs crates/pad-core/themes "$work/notes/"
+open "$app"
+check "a window opens" soon 20 has_window
+"$hands" windows "$(pad_id)"
+pic 10-first-start 2
+told >"$pictures/10-first-start.txt"
+check "its folder is where it is said to be" test -d "$home"
+
+step "Files from other apps"
+open -a "$app" "$work/notes" "$work/notes/docs/settings.md" "$work/notes/filter.rs"
+check "they are open" soon 10 hears filter.rs
+place 120 70 1200 760
+pic 11-files 2
+told >"$pictures/11-files.txt"
+
+step "Writing and saving"
+keys cmd+up
+typed "// written by hand"
+keys return
+pic 12-written
+keys cmd+s
+check "what was written is in the file" soon 5 grep -q "written by hand" "$work/notes/filter.rs"
+
+step "The same text everywhere, and the palette"
+keys cmd+f
+typed "text"
+pic 13-find 1
+keys escape cmd+shift+p
+typed "sort"
+pic 14-palette 1
+told >"$pictures/14-palette.txt"
+keys escape escape
+
+step "Menus"
+count=$(osascript -e 'tell application "System Events" to tell process "pad" to count menu bar items of menu bar 1')
+for ((i = 1; i <= ${count:-0}; i++)); do
+	osascript -e "ignoring application responses
+		tell application \"System Events\" to tell process \"pad\" to click menu bar item $i of menu bar 1
+	end ignoring" &
+	pic "2$i-menu" 1
+	keys escape escape
+	wait $!
+done
+
+step "Settings"
+keys cmd+,
+check "they open" soon 5 hears "General"
+pic 30-settings 1
+told >"$pictures/30-settings.txt"
+keys cmd+w
+
+step "Themes"
+n=0
+for theme in "false Paper" "false Legal Pad" "false Steno" "true Ink" "true Graphite" "true Blueprint"; do
+	name=${theme#* }
+	n=$((n + 1))
+	looks "${theme%% *}"
+	printf 'light-theme = "%s"\ndark-theme = "%s"\n' "$name" "$name" >"$home/settings.toml"
+	pic "4$n-$(echo "$name" | tr 'A-Z ' 'a-z-')" 1.5
+done
+looks false
+printf '[shortcuts]\nnote-from-any-app = "ctrl-alt-n"\n' >"$home/settings.toml"
+
+step "What works while another app is in front"
+sleep 1
+open -a Finder
+sleep 1
+keys ctrl+alt+n
+typed "from anywhere"
+check "the shortcut for a note" soon 5 hears "from anywhere"
+pic 50-note
+open -a Finder
+sleep 1
+"$hands" service "New Pad Note with Selection" "from a service"
+check "the service for a note" soon 5 hears "from a service"
+pic 51-service
+
+step "From the terminal"
+pad="$app/Contents/MacOS/pad"
+"$pad" --version
+check "the version" test "$("$pad" --version)" = "Pad $(defaults read "$app/Contents/Info" CFBundleShortVersionString)"
+echo "through a pipe" | "$pad" -
+check "what is piped in" soon 5 hears "through a pipe"
+echo "one" >"$work/message.txt"
+"$pad" --wait "$work/message.txt" &
+waiting=$!
+soon 5 hears message.txt
+check "it waits" kill -0 "$waiting"
+keys cmd+w
+is_over() { ! kill -0 "$waiting"; }
+check "and ends with the tab" soon 5 is_over
+pic 52-terminal
+
+step "Quitting and coming back"
+keys cmd+q
+is_gone() { [ -z "$(pad_id)" ]; }
+check "it ends at once, without a question" soon 5 is_gone
+open "$app"
+check "it comes back" soon 20 has_window
+check "with the notes that are in no file" soon 5 hears "from a service"
+pic 60-back 2
+keys cmd+q
+soon 5 is_gone
+
+step "Problems"
+check "nothing crashed" test -z "$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'pad*' 2>/dev/null)"
+find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'pad*' -exec cp {} "$pictures/" \; 2>/dev/null
+log show --last 10m --predicate 'process == "pad" AND messageType >= 16' --style compact 2>/dev/null | head -40
+echo
+echo "$problems problems"
+[ "$problems" = 0 ]

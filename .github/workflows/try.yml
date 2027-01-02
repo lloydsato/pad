@@ -1,0 +1,35 @@
+# Installs what people download on a computer of each kind, uses it, and keeps
+# pictures of it. Used by CI, and by hand for the packages of an earlier run.
+name: Try
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: The number of the run that made the packages
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  macos:
+    name: Pad on macOS
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Pad-macos
+          path: dist
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: packaging/macos/try.sh dist/*.dmg
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures-macos
+          path: dist/pictures
