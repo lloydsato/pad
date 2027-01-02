@@ -594,6 +594,8 @@ impl Render for Tooltip {
         if window.context_stack().iter().any(is_covered) {
             return div();
         }
+        #[cfg(test)]
+        tests::TOOLTIPS.set(tests::TOOLTIPS.get() + 1);
         let skin = cx.skin();
         // Away from the pointer, on whatever side of it there is room.
         div().px(px(8.0)).py(px(12.0)).child(
@@ -1214,6 +1216,9 @@ pub const POPUP: usize = 3;
 
 /// How high a field for text is.
 pub const FIELD: f32 = 34.0;
+/// Beside the page, everything with a ground of its own starts and ends so far
+/// from the edge: buttons, rows, fields. What is written starts at twice as much.
+pub const EDGE: f32 = 8.0;
 
 /// The key context of what has the focus while it is open, and covers the rest.
 pub const IN_POPUP: &str = "Popup";
@@ -1409,8 +1414,15 @@ pub fn dot(color: Hsla, size: f32) -> Div {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use std::cell::Cell;
+
     use super::*;
+
+    thread_local! {
+        /// How many tooltips were drawn.
+        pub static TOOLTIPS: Cell<usize> = const { Cell::new(0) };
+    }
 
     #[test]
     fn keys_read_well() {

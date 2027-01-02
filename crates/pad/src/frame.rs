@@ -6,9 +6,10 @@ use std::{cell::Cell, rc::Rc, sync::OnceLock};
 
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, Div, Entity,
-    HitboxBehavior, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge,
-    Size, Stateful, Task, Tiling, Window, WindowBackgroundAppearance, WindowBounds, WindowButton,
-    WindowControlArea, WindowHandle, WindowOptions, canvas, div, point, prelude::*, px,
+    HitboxBehavior, Hsla, MouseButton, MouseExitEvent, MouseMoveEvent, MouseUpEvent, Pixels,
+    PlatformInput, Point, ResizeEdge, Size, Stateful, Task, Tiling, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowButton, WindowControlArea, WindowHandle,
+    WindowOptions, canvas, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -53,12 +54,15 @@ pub fn on_screen(window: &mut Window, act: impl FnOnce(&mut Window)) {
 /// Moves a window that is dragged by its title bar. A press alone does nothing:
 /// the system would take the mouse over, and a click would never end.
 #[derive(Clone, Default)]
-pub struct Grip(Rc<Cell<bool>>);
+pub struct Grip {
+    is_held: Rc<Cell<bool>>,
+    has_pointer: Rc<Cell<bool>>,
+}
 
 impl Grip {
     /// Makes an element part of the title bar.
     pub fn bar<E: InteractiveElement>(&self, element: E) -> E {
-        let is_held = self.0.clone();
+        let is_held = self.is_held.clone();
         #[cfg(test)]
         let element = element.on_scroll(|_, _, _| tests::BAR_HEARD.set(true));
         element
@@ -87,23 +91,56 @@ impl Grip {
     }
 
     /// Belongs somewhere in the window. The pointer may leave the bar before
-    /// it is known to be dragged.
+    /// it is known to be dragged, and the window without another movement.
     pub fn watch(&self) -> impl IntoElement + use<> {
-        let (moved, released) = (self.0.clone(), self.0.clone());
+        let (moved, released) = (self.is_held.clone(), self.is_held.clone());
+        let has_pointer = self.has_pointer.clone();
         canvas(
             |_, _, _| {},
-            move |_, (), window, _| {
+            move |_, (), window, cx| {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                     if phase == DispatchPhase::Capture && moved.take() && event.dragging() {
                         on_screen(window, |window| system::move_window(window));
                     }
                 });
                 window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| released.set(false));
+                window.on_mouse_event(|event: &MouseExitEvent, phase, window, cx| {
+                    // While something is dragged, the movements go on outside.
+                    if phase == DispatchPhase::Capture && event.pressed_button.is_none() {
+                        pointer_left(window, cx);
+                    }
+                });
+                // Windows only has the window drawn again.
+                let is_here = window.is_window_hovered();
+                if cfg!(windows)
+                    && has_pointer.replace(is_here)
+                    && !is_here
+                    && !system::has_pointer(window)
+                {
+                    pointer_left(window, cx);
+                }
             },
         )
         .absolute()
         .size(px(0.0))
     }
+}
+
+/// Lets go of what was under the pointer. The toolkit would keep it lit up, with
+/// its tooltip, until the pointer comes back.
+fn pointer_left(window: &mut Window, cx: &mut App) {
+    let inside = Bounds::new(Point::default(), window.viewport_size());
+    if !inside.contains(&window.mouse_position()) {
+        return;
+    }
+    window.defer(cx, |window, cx| {
+        let event = MouseMoveEvent {
+            position: point(px(-1000.0), px(-1000.0)),
+            pressed_button: None,
+            modifiers: window.modifiers(),
+        };
+        window.dispatch_event(PlatformInput::MouseMove(event), cx);
+    });
 }
 
 /// The size that a window filling the screen has, and the one it had before.

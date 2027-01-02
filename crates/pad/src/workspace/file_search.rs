@@ -39,7 +39,7 @@ use crate::{
     question,
     skin::ActiveSkin,
     state::{self, AppState, State},
-    ui::{self, Spoken},
+    ui::{self, EDGE, Spoken},
 };
 
 /// Where to search.
@@ -360,7 +360,7 @@ impl FileSearch {
             let texts: Vec<Text> = documents.iter().map(|(_, text)| text.clone()).collect();
             async move {
                 let (in_buffers, mut summary) = if in_documents {
-                    files::search_texts(&texts, &finder, &cancel)
+                    files::search_texts(&texts, None, &finder, &cancel)
                 } else {
                     let summary = files::search(
                         &scope,
@@ -738,10 +738,10 @@ impl Render for FileSearch {
             .flex_col()
             .gap(px(8.0))
             .size_full()
-            .px(px(12.0))
+            .px(px(EDGE))
             // What scrolls cuts off the ring around a field at its edge.
             .pt(px(4.0))
-            .pb(px(12.0))
+            .pb(px(EDGE))
             .overflow_y_scroll()
             .text_color(skin.ink)
             .on_key_down(cx.listener(Self::on_key))

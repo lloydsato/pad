@@ -138,7 +138,7 @@ fn notes_from_outside(cx: &mut TestAppContext) {
 }
 
 /// The names of the documents that something was found in.
-fn found(bench: &mut Bench) -> Vec<String> {
+pub(super) fn found(bench: &mut Bench) -> Vec<String> {
     let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
         let groups = workspace.results.read(cx).groups.iter();
         groups.map(|group| group.name.to_string()).collect()
@@ -402,6 +402,158 @@ fn no_filter_in_a_comparison(cx: &mut TestAppContext) {
     assert_eq!(rows(&mut bench), some);
 }
 
+/// What the bar counts is what its commands work with, whatever is selected at
+/// the moment: everywhere, or only where the search was narrowed down to.
+#[gpui::test]
+fn the_find_bar_means_what_it_counts(cx: &mut TestAppContext) {
+    const TEXT: &str = "level 1\nlevel 2\nother 3\nlevel 4\nother 5\nlevel 6\n";
+    let mut bench = Bench::new(cx);
+    std::fs::write(bench.path_of("levels.txt"), TEXT).unwrap();
+    bench.open("levels.txt");
+    bench.run(A::Find);
+    bench.type_in("level");
+    bench.wait(300);
+    // The first one that was found is selected by now.
+    assert_eq!(bench.carets(), [0..5]);
+    bench.keys("alt-enter");
+    assert_eq!(bench.carets(), [0..5, 8..13, 24..29, 40..45]);
+
+    let middle = 8..32;
+    let mut menu = |name: &str| {
+        // Several lines are where to look rather than what to look for.
+        bench.select(std::slice::from_ref(&middle));
+        bench.run(A::Find);
+        bench.type_in("level");
+        bench.wait(300);
+        assert_eq!(bench.carets(), [8..13]);
+        match name {
+            "enter" => bench.keys("alt-enter"),
+            name => {
+                bench.press("More");
+                bench.press(name);
+            }
+        }
+        bench.settle();
+        let now = (bench.text(), bench.carets());
+        bench.run(A::Find);
+        bench.keys("escape");
+        bench.edit(Command::Undo);
+        assert_eq!(bench.text(), TEXT);
+        now
+    };
+    assert_eq!(menu("enter").1, [8..13, 24..29]);
+    let (left, _) = menu("Delete Matching Lines");
+    assert_eq!(left, "level 1\nother 3\nother 5\nlevel 6\n");
+    let (left, _) = menu("Keep Only Matching Lines");
+    assert_eq!(left, "level 1\nlevel 2\nlevel 4\nother 5\nlevel 6\n");
+    // What only looks at the text leaves the match that was found selected.
+    assert_eq!(menu("Bookmark Matching Lines").1, [8..13]);
+    let bookmarks = bench.with_view(|view, _, cx| {
+        let document = &view.buffer.read(cx).document;
+        document.bookmarks().collect::<Vec<_>>()
+    });
+    assert_eq!(bookmarks, [1, 3]);
+
+    // A pen marks all of them, and takes off what it has marked.
+    let marks = |bench: &mut Bench| {
+        bench.with_view(|view, _, cx| {
+            let document = &view.buffer.read(cx).document;
+            let starts = document.marks().iter().map(|mark| mark.range.start);
+            starts.collect::<Vec<_>>()
+        })
+    };
+    let (yellow, name) = (Command::ToggleMark(0), "Highlight all matches in yellow");
+    bench.select(&[16..21]);
+    bench.edit(yellow);
+    bench.select(&[0..0]);
+    // There is only room for the pens in a wide window.
+    let size = gpui::size(px(1500.0), px(800.0));
+    bench.cx.simulate_window_resize(bench.window.into(), size);
+    bench.settle();
+    bench.run(A::Find);
+    bench.type_in("level");
+    bench.wait(300);
+    bench.press(name);
+    assert_eq!(marks(&mut bench), [0, 8, 16, 24, 40]);
+    bench.press(name);
+    assert_eq!(marks(&mut bench), [16]);
+    bench.keys("escape");
+}
+
+/// A quick hand leaves the window from the middle of it. What was under the
+/// pointer must not stay lit up then, with its tooltip.
+#[gpui::test]
+fn nothing_stays_under_a_pointer_that_left(cx: &mut TestAppContext) {
+    use crate::ui::tests::TOOLTIPS;
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    let window = bench.window.into();
+    let settings = bench.open_settings(Section::Appearance);
+    let tooltips = |bench: &mut Bench| {
+        TOOLTIPS.take();
+        bench.places(window);
+        TOOLTIPS.take()
+    };
+    let leave = |bench: &mut Bench, window, pressed_button| {
+        let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
+        cx.simulate_event(gpui::MouseExitEvent {
+            position: point(px(-3.0), px(20.0)),
+            pressed_button,
+            modifiers: Modifiers::none(),
+        });
+        bench.settle();
+    };
+    let button = bench.place_of("Split Side by Side", window).unwrap();
+    let mut main = gpui::VisualTestContext::from_window(window, &bench.cx);
+    main.simulate_mouse_move(button.center(), None, Modifiers::none());
+    bench.wait(700);
+    assert_eq!(tooltips(&mut bench), 1);
+    // While something is dragged, the movements go on outside.
+    leave(&mut bench, window, Some(MouseButton::Left));
+    assert_eq!(tooltips(&mut bench), 1);
+    leave(&mut bench, window, None);
+    assert_eq!(tooltips(&mut bench), 0);
+
+    let mut other = gpui::VisualTestContext::from_window(settings, &bench.cx);
+    other.simulate_mouse_move(point(px(300.0), px(300.0)), None, Modifiers::none());
+    leave(&mut bench, settings, None);
+    let pointer = |_: gpui::AnyView, window: &mut Window, _: &mut App| window.mouse_position();
+    let pointer = bench.cx.update_window(settings, pointer).unwrap();
+    assert!(pointer.x < px(0.0), "{pointer:?}");
+}
+
+/// Going somewhere must not leave half a row at the top.
+#[gpui::test]
+fn a_jump_ends_with_a_whole_row(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let lines: String = (1..=400).map(|line| format!("line {line}\n")).collect();
+    std::fs::write(bench.path_of("long.txt"), lines).unwrap();
+    bench.open("long.txt");
+    let top = |bench: &mut Bench, place: &str| {
+        bench.run(A::GoToLine);
+        bench.type_in(place);
+        bench.keys("enter");
+        bench.with_view(|view, _, _| {
+            let frame = view.frame().expect("nothing is drawn").clone();
+            let top = frame.text_bounds.top() - px(0.5);
+            let whole = frame.rows.iter().find(|row| row.y >= top);
+            let whole = whole.expect("there are rows");
+            (whole.row.line, whole.y - frame.text_bounds.top())
+        })
+    };
+    for line in [200, 100, 90, 390, 40] {
+        let (first, above) = top(&mut bench, &line.to_string());
+        assert!(above < px(1.0), "{above:?} above line {first} after {line}");
+        assert!(
+            (line - 30..line).contains(&(first + 1)),
+            "{first} for {line}"
+        );
+    }
+    // At the start there is a little room above the text.
+    let (first, above) = top(&mut bench, "3");
+    assert!(first == 0 && above > px(2.0), "{first} {above:?}");
+}
+
 #[gpui::test]
 fn tabs_go_where_they_are_dropped(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
@@ -617,7 +769,7 @@ fn asked(bench: &mut Bench) -> (String, String) {
 }
 
 /// How many matches are listed, and whether there are still more to come.
-fn listed(bench: &mut Bench) -> (usize, bool) {
+pub(super) fn listed(bench: &mut Bench) -> (usize, bool) {
     let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
         let results = workspace.results.read(cx);
         (results.matches(), results.is_running)

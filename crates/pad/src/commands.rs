@@ -216,7 +216,7 @@ pub struct Entry {
 
 impl Entry {
     /// The shortcuts it has unless others are set.
-    fn default_keys(&self) -> Vec<String> {
+    pub fn default_keys(&self) -> Vec<String> {
         let keys = if cfg!(target_os = "macos") {
             self.mac
         } else {

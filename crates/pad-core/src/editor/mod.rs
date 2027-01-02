@@ -460,7 +460,10 @@ impl Editor {
                 Outcome::caret()
             }
             Command::SplitIntoLines => self.split_into_lines(document),
-            Command::SelectMatches(query) => self.select_matches(document, query),
+            Command::SelectMatches {
+                query,
+                in_selection,
+            } => self.select_matches(document, query, *in_selection),
             Command::FilterSelections { query, keep } => {
                 self.filter_selections(document, query, *keep)
             }
@@ -522,10 +525,15 @@ impl Editor {
                 preserve_case,
                 in_selection,
             } => self.replace_all(document, query, with, *preserve_case, *in_selection, cx),
-            Command::MatchingLines { query, action } => {
-                self.matching_lines(document, query, *action, cx)
-            }
-            Command::BookmarkMatches(query) => self.bookmark_matches(document, query),
+            Command::MatchingLines {
+                query,
+                action,
+                in_selection,
+            } => self.matching_lines(document, query, *action, *in_selection, cx),
+            Command::BookmarkMatches {
+                query,
+                in_selection,
+            } => self.bookmark_matches(document, query, *in_selection),
 
             Command::ToggleBookmark => {
                 let lines: Vec<usize> = self
@@ -551,10 +559,15 @@ impl Editor {
                 if lines.is_empty() {
                     return Outcome::failed("There are no bookmarks");
                 }
-                self.act_on_lines(document, &lines, *action, cx)
+                let all = 0..document.text().line_count();
+                self.act_on_lines(document, &lines, &[all], *action, cx)
             }
             Command::ToggleMark(pen) => self.toggle_mark(document, *pen),
-            Command::MarkMatches { query, pen } => self.mark_matches(document, query, *pen),
+            Command::MarkMatches {
+                query,
+                pen,
+                in_selection,
+            } => self.mark_matches(document, query, *pen, *in_selection),
             Command::ClearMarks(pen) => {
                 document.marks_mut().clear(*pen);
                 Outcome::default()
@@ -959,17 +972,8 @@ impl Editor {
         if ranges.is_empty() {
             return Outcome::failed("Select some text to mark");
         }
-        let marked = ranges.iter().all(|range| {
-            let covered: usize = document
-                .marks()
-                .in_range(range.clone())
-                .filter(|mark| mark.pen == pen)
-                .map(|mark| mark.range.end.min(range.end) - mark.range.start.max(range.start))
-                .sum();
-            covered == range.len()
-        });
         let marks = document.marks_mut();
-        if marked {
+        if ranges.iter().all(|range| marks.covers(range, pen)) {
             marks.erase(&ranges, Some(pen));
         } else {
             marks.add(ranges, pen);
@@ -1129,11 +1133,13 @@ impl Editor {
         });
     }
 
-    /// Runs an action on whole lines, given in order.
+    /// Runs an action on whole lines, given in order. To keep them means to
+    /// remove the others `among` which they are.
     fn act_on_lines(
         &mut self,
         document: &mut Document,
         lines: &[usize],
+        among: &[Range<usize>],
         action: LineAction,
         cx: &mut Context,
     ) -> Outcome {
@@ -1152,7 +1158,8 @@ impl Editor {
             LineAction::Cut | LineAction::Remove => lines.to_vec(),
             LineAction::Keep => {
                 let mut keep = lines.iter().copied().peekable();
-                (0..text.line_count())
+                let others = among.iter().cloned().flatten();
+                others
                     .filter(|&line| keep.next_if_eq(&line).is_none())
                     .collect()
             }

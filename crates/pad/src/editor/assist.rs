@@ -196,6 +196,14 @@ impl EditorView {
         self.scope.as_ref()
     }
 
+    /// The parts of the text that are, if there are any.
+    pub fn scope_ranges(&self) -> Option<Vec<Range<usize>>> {
+        let ranges = self.scope.iter().flat_map(Selections::iter);
+        let ranges = ranges.map(|selection| selection.range());
+        let ranges: Vec<_> = ranges.filter(|range| !range.is_empty()).collect();
+        (!ranges.is_empty()).then_some(ranges)
+    }
+
     pub fn set_scope(&mut self, scope: Option<Selections>, cx: &mut Context<Self>) {
         if self.scope != scope {
             self.scope = scope;

@@ -26,7 +26,7 @@ use crate::{
     problems, scripts,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Rounding, Spoken, Watched},
+    ui::{self, EDGE, Named, Rounding, Spoken, Watched},
 };
 use rows::Row;
 use shortcuts::Capture;
@@ -87,12 +87,17 @@ impl Section {
 }
 
 const NAVIGATION: f32 = 212.0;
+const IS_MAC: bool = cfg!(target_os = "macos");
+/// How high each of them is there, and how much room there is above the title.
+const SECTION: f32 = 32.0;
+const HEADER: f32 = 18.0;
 /// Beside the settings, and how wide they are at most: a switch should not be
 /// far from what it is for.
 const MARGIN: f32 = 28.0;
 const WIDEST: f32 = 720.0;
-/// The room of the button that closes the window.
-const CLOSE: f32 = 42.0;
+/// The room of the button that closes the window. Its cross, in the middle of 28
+/// points and 8 wide, ends where the switches do.
+const CLOSE: f32 = MARGIN - 10.0 + 28.0;
 
 /// The room for the page beside the names of the sections.
 fn page_width(window: &Window) -> f32 {
@@ -454,7 +459,7 @@ impl Preferences {
             .flex_none()
             .gap(px(2.0))
             .w(px(NAVIGATION))
-            .px(px(12.0))
+            .px(px(EDGE))
             .children(
                 Section::ALL
                     .into_iter()
@@ -476,8 +481,8 @@ impl Preferences {
                             .flex()
                             .items_center()
                             .gap(px(10.0))
-                            .h(px(32.0))
-                            .px(px(10.0))
+                            .h(px(SECTION))
+                            .px(px(EDGE))
                             .rounded(px(8.0))
                             // What the app is comes last, a little apart.
                             .when(section == Section::About, |this| this.mt(px(12.0)))
@@ -681,6 +686,12 @@ impl Render for Preferences {
             is_there.then(|| frame::button(WindowButton::Close, Some(at_right), window, cx))
         };
         let (before, after) = (close(before, false), close(after, true));
+        // Where there is no button above it, the first section is in line with
+        // the title.
+        let top = match IS_MAC || before.is_some() {
+            true => 48.0,
+            false => 8.0 + HEADER + (ui::FIELD - SECTION) / 2.0,
+        };
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
         let side = side(window);
         // The button that closes the window is in the same row.
@@ -696,7 +707,7 @@ impl Render for Preferences {
             .gap(px(12.0))
             .pl(px(side))
             .pr(px(end))
-            .pt(px(18.0))
+            .pt(px(HEADER))
             .pb(px(12.0))
             .child(
                 div()
@@ -773,10 +784,10 @@ impl Render for Preferences {
                     .flex_none()
                     .child(
                         self.grip
-                            .bar(div().flex_none().h(px(48.0)).w_full())
+                            .bar(div().flex_none().h(px(top)).w_full())
                             // In line with the icons below it.
                             .pt(px(12.0))
-                            .pl(px(16.0))
+                            .pl(px(10.0))
                             .children(before),
                     )
                     .child(self.navigation(is_searching, &skin, window, cx)),

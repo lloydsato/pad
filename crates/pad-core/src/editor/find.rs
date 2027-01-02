@@ -8,7 +8,7 @@ use crate::{
     command::LineAction,
     document::Document,
     history::EditKind,
-    search::{Finder, Query, Template},
+    search::{Finder, Query, Template, starts_after},
     selection::{Selection, Selections},
 };
 
@@ -19,16 +19,6 @@ pub(super) fn find_all(
 ) -> Result<Vec<Range<usize>>, String> {
     let found = finder.find_all(text, range, usize::MAX, &|| false)?;
     Ok(found.matches)
-}
-
-/// Whether a match of nothing, as `^` gives, is at the start of the line after a
-/// range rather than in it.
-fn starts_after(text: &str, range: &Range<usize>, hit: &Range<usize>) -> bool {
-    hit.is_empty()
-        && hit.start == range.end
-        && !range.is_empty()
-        && *range != (0..text.len())
-        && text[..range.end].ends_with(['\n', '\r'])
 }
 
 fn not_found(query: &Query) -> Outcome {
@@ -54,17 +44,9 @@ impl Editor {
         let finder = Finder::new(query).map_err(Outcome::failed)?;
         let text = document.text();
         let content = text.slice(0..text.len());
-        let mut hits = Vec::new();
-        for range in self.scope(document, in_selection) {
-            let mut found = find_all(&finder, &content, range.clone()).map_err(Outcome::failed)?;
-            if found
-                .last()
-                .is_some_and(|hit| starts_after(&content, &range, hit))
-            {
-                found.pop();
-            }
-            hits.extend(found);
-        }
+        let scope = self.scope(document, in_selection);
+        let found = finder.find_within(&content, &scope, usize::MAX, &|| false);
+        let hits = found.map_err(Outcome::failed)?.matches;
         if hits.is_empty() {
             return Err(not_found(query));
         }
@@ -216,10 +198,15 @@ impl Editor {
     }
 
     /// The lines a query matches on, in order.
-    fn lines_with(&self, document: &Document, query: &Query) -> Result<Vec<usize>, Outcome> {
+    fn lines_with(
+        &self,
+        document: &Document,
+        query: &Query,
+        in_selection: bool,
+    ) -> Result<Vec<usize>, Outcome> {
         let text = document.text();
         let mut lines: Vec<usize> = Vec::new();
-        for hit in self.matches(document, query, false)? {
+        for hit in self.matches(document, query, in_selection)? {
             for line in text.line_of(hit.start)..=text.line_of(hit.end) {
                 if lines.last().is_none_or(|&last| line > last) {
                     lines.push(line);
@@ -234,16 +221,26 @@ impl Editor {
         document: &mut Document,
         query: &Query,
         action: LineAction,
+        in_selection: bool,
         cx: &mut Context,
     ) -> Outcome {
-        match self.lines_with(document, query) {
-            Ok(lines) => self.act_on_lines(document, &lines, action, cx),
+        let among = match in_selection && self.selections.has_ranges() {
+            true => self.blocks(document.text()),
+            false => vec![0..document.text().line_count()],
+        };
+        match self.lines_with(document, query, in_selection) {
+            Ok(lines) => self.act_on_lines(document, &lines, &among, action, cx),
             Err(outcome) => outcome,
         }
     }
 
-    pub(super) fn bookmark_matches(&mut self, document: &mut Document, query: &Query) -> Outcome {
-        let lines = match self.lines_with(document, query) {
+    pub(super) fn bookmark_matches(
+        &mut self,
+        document: &mut Document,
+        query: &Query,
+        in_selection: bool,
+    ) -> Outcome {
+        let lines = match self.lines_with(document, query, in_selection) {
             Ok(lines) => lines,
             Err(outcome) => return outcome,
         };
@@ -258,11 +255,22 @@ impl Editor {
         document: &mut Document,
         query: &Query,
         pen: u8,
+        in_selection: bool,
     ) -> Outcome {
-        match self.matches(document, query, false) {
-            Ok(hits) => {
+        match self.matches(document, query, in_selection) {
+            Ok(mut hits) => {
+                // There is nothing to see of a match of nothing.
+                hits.retain(|hit| !hit.is_empty());
+                if hits.is_empty() {
+                    return Outcome::failed("There is no text in these matches to mark");
+                }
                 let number = count(hits.len(), "match", "matches");
-                document.marks_mut().add(hits, pen);
+                let marks = document.marks_mut();
+                if hits.iter().all(|hit| marks.covers(hit, pen)) {
+                    marks.erase(&hits, Some(pen));
+                    return Outcome::default().say(format!("Unmarked {number}"));
+                }
+                marks.add(hits, pen);
                 Outcome::default().say(format!("Marked {number}"))
             }
             Err(outcome) => outcome,

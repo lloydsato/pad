@@ -103,6 +103,16 @@ impl Marks {
         }
     }
 
+    /// Whether all of `range` is marked with one pen.
+    pub fn covers(&self, range: &Range<usize>, pen: u8) -> bool {
+        let marks = self.in_range(range.clone()).filter(|mark| mark.pen == pen);
+        let covered = marks.map(|mark| {
+            let (start, end) = (mark.range.start, mark.range.end);
+            end.min(range.end) - start.max(range.start)
+        });
+        !range.is_empty() && covered.sum::<usize>() == range.len()
+    }
+
     /// Marks touching `range`.
     pub fn in_range(&self, range: Range<usize>) -> impl Iterator<Item = &Mark> {
         // Marks do not overlap each other, so both ends are sorted.

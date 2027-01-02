@@ -17,6 +17,7 @@ use crate::{
     question,
 };
 
+mod buttons;
 mod everyday;
 mod keyboard;
 mod sizes;
@@ -235,6 +236,10 @@ impl Bench {
     ) {
         let modifiers = Modifiers::none();
         for click_count in 1..=count {
+            // The click before may have closed the window.
+            if !self.cx.windows().contains(&window) {
+                return;
+            }
             let press = gpui::MouseDownEvent {
                 button,
                 position,
@@ -251,7 +256,6 @@ impl Bench {
             let mut cx = gpui::VisualTestContext::from_window(window, &self.cx);
             cx.simulate_mouse_move(position, None, modifiers);
             cx.simulate_event(press);
-            // It may have closed the window.
             if self.cx.windows().contains(&window) {
                 cx.simulate_event(release);
             }

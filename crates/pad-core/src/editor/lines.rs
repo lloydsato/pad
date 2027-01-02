@@ -51,7 +51,7 @@ pub(super) fn removal(text: &Text, lines: &[usize]) -> Vec<Edit> {
 
 impl Editor {
     /// The lines each selection touches, joined where they meet.
-    fn blocks(&self, text: &Text) -> Vec<Range<usize>> {
+    pub(super) fn blocks(&self, text: &Text) -> Vec<Range<usize>> {
         let mut blocks: Vec<Range<usize>> = Vec::new();
         for selection in self.selections.iter() {
             let lines = selection.lines(text);

@@ -31,6 +31,34 @@ pub fn join_terminal() {
     }
 }
 
+/// Whether the pointer is over a window. Only Windows needs to be asked.
+pub fn has_pointer(window: &gpui::Window) -> bool {
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[repr(C)]
+        struct Place {
+            x: i32,
+            y: i32,
+        }
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn GetCursorPos(place: *mut Place) -> i32;
+            fn WindowFromPoint(place: Place) -> isize;
+        }
+        let mut place = Place { x: 0, y: 0 };
+        // SAFETY: The place is there to be written to.
+        if unsafe { GetCursorPos(&raw mut place) } != 0
+            && let Ok(handle) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            // SAFETY: It takes two numbers, and answers with one.
+            return unsafe { WindowFromPoint(place) } == handle.hwnd.get();
+        }
+    }
+    window.is_window_hovered()
+}
+
 /// Makes a window as large as the screen, or as large as it was before.
 pub fn zoom(window: &mut gpui::Window) {
     // The toolkit knows only the first half of it there.

@@ -1505,10 +1505,12 @@ impl Workspace {
             return;
         };
         let text = buffer.read(cx).document.text().clone();
+        let view = self.active_view(cx);
+        let parts = view.and_then(|view| view.read(cx).scope_ranges());
         let results = self.show_results(window, cx);
         let search = results.update(cx, |results, cx| results.begin(cx));
         let work = cx.background_spawn(async move {
-            pad_core::files::search_texts(&[text], &finder, &false.into())
+            pad_core::files::search_texts(&[text], parts.as_deref(), &finder, &false.into())
         });
         cx.spawn(async move |_, cx| {
             let (found, summary) = work.await;

@@ -459,11 +459,13 @@ fn several_carets() {
     check("abc\na|bc\nabc", Command::AddCaretBelow, "abc\na|bc\na|bc");
     check("a«b»c\nabc", Command::AddCaretBelow, "a«b»c\na«b»c");
     check("«a\nbc\n»d", Command::SplitIntoLines, "«a»\n«bc»\nd");
-    check(
-        "«a1 b2»",
-        Command::SelectMatches(Query::regex("[a-z]")),
-        "«a»1 «b»2",
-    );
+    let letters = |in_selection| Command::SelectMatches {
+        query: Query::regex("[a-z]"),
+        in_selection,
+    };
+    check("«a1 b2» c3", letters(true), "«a»1 «b»2 c3");
+    // One that was found already is selected.
+    check("a1 «b»2 c3", letters(false), "«a»1 «b»2 «c»3");
     check(
         "«a, b,c»",
         Command::SplitSelections(Query::regex(", ?")),
@@ -682,12 +684,36 @@ fn finding_and_replacing() {
     let outcome = Bench::new("x|").outcome(all(false));
     assert_eq!(outcome.message.unwrap(), "“(\\w)1” was not found");
 
-    let lines = |action| Command::MatchingLines {
+    let lines = |action, in_selection| Command::MatchingLines {
         query: Query::text("b"),
         action,
+        in_selection,
     };
-    check("ab\nc\nb|", lines(LineAction::Remove), "c|");
-    check("ab\nc\nb|", lines(LineAction::Keep), "ab\nb|");
+    check("ab\nc\nb|", lines(LineAction::Remove, false), "c|");
+    check("ab\nc\nb|", lines(LineAction::Keep, false), "ab\nb|");
+    // Nothing happens to lines that are not selected.
+    let parts = "b1\na1\n«b2\na2\nb3\n»a3\nb4";
+    let after = |action| {
+        let mut bench = Bench::new(parts);
+        bench.run(lines(action, true));
+        bench.document.text().to_string()
+    };
+    assert_eq!(after(LineAction::Remove), "b1\na1\na2\na3\nb4");
+    assert_eq!(after(LineAction::Keep), "b1\na1\nb2\nb3\na3\nb4");
+    let mut bench = Bench::new(parts);
+    bench.run(lines(LineAction::Copy, true));
+    assert_eq!(bench.clip.text, "b2\nb3\n");
+    bench.run(Command::BookmarkMatches {
+        query: Query::text("a"),
+        in_selection: true,
+    });
+    assert_eq!(bench.document.bookmarks().collect::<Vec<_>>(), [3]);
+    bench.run(Command::MarkMatches {
+        query: Query::regex("[a-z]"),
+        pen: 0,
+        in_selection: true,
+    });
+    assert_eq!(bench.document.marks().len(), 3);
 }
 
 #[test]
@@ -726,8 +752,21 @@ fn marks_bookmarks_and_changes() {
     let outcome = bench.outcome(Command::MarkMatches {
         query: Query::text("o"),
         pen: 0,
+        in_selection: false,
     });
     assert_eq!(outcome.message.unwrap(), "Marked 3 matches");
+    // Once more takes them off again, and leaves others with that pen alone.
+    let of_w = |pen| Command::MarkMatches {
+        query: Query::text("w"),
+        pen,
+        in_selection: false,
+    };
+    bench.run(of_w(0)).run(of_w(0));
+    assert_eq!(bench.document.marks().len(), 3);
+    bench.run(of_w(0)).run(of_w(1));
+    let pens = bench.document.marks().iter().map(|mark| mark.pen);
+    assert_eq!(pens.collect::<Vec<_>>(), [0, 1, 0, 0]);
+    bench.run(of_w(1));
     bench.run(Command::Move(Motion::NextMark(None)));
     assert_eq!(bench.show(), "one tw|o\nthree\nfour");
 
@@ -980,7 +1019,10 @@ fn random_macros_end() {
 #[test]
 fn columns_replace_what_is_selected() {
     let mut bench = Bench::new("1«2\n3»4\n5«6\n»");
-    bench.run(Command::SelectMatches(Query::regex("[1-5]")));
+    bench.run(Command::SelectMatches {
+        query: Query::regex("[1-5]"),
+        in_selection: true,
+    });
     let text = bench.document.text().clone();
     bench
         .editor

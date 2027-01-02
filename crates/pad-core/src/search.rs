@@ -72,6 +72,16 @@ pub struct Found {
     pub is_partial: bool,
 }
 
+/// Whether a match of nothing, as `^` gives, is at the start of the line after a
+/// part of a text rather than in it.
+pub(crate) fn starts_after(text: &str, part: &Range<usize>, hit: &Range<usize>) -> bool {
+    hit.is_empty()
+        && hit.start == part.end
+        && !part.is_empty()
+        && *part != (0..text.len())
+        && text[..part.end].ends_with(['\n', '\r'])
+}
+
 /// Backtracking steps before a pattern is called too slow.
 const BACKTRACK_LIMIT: usize = 5_000_000;
 
@@ -170,6 +180,34 @@ impl Finder {
             }
         }
         Ok(found)
+    }
+
+    /// Finds every match inside some parts of a text, which are given in order.
+    pub fn find_within(
+        &self,
+        text: &str,
+        parts: &[Range<usize>],
+        limit: usize,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<Found, String> {
+        let mut all = Found::default();
+        for part in parts {
+            if cancelled() {
+                return Ok(Found::default());
+            }
+            let left = limit - all.matches.len();
+            let mut found = self.find_all(text, part.clone(), left, cancelled)?;
+            let last = found.matches.last();
+            if last.is_some_and(|hit| starts_after(text, part, hit)) {
+                found.matches.pop();
+            }
+            all.matches.append(&mut found.matches);
+            all.is_partial = found.is_partial;
+            if all.is_partial {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     /// The edits that replace every match inside the ranges.

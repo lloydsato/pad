@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use gpui::{Decorations, Tiling};
+use gpui::{Decorations, Size, Tiling};
 
 use super::*;
 use crate::ui::names::{self, Place};
@@ -299,9 +299,9 @@ struct Gallery {
     bench: Bench,
     window: AnyWindowHandle,
     least: (usize, usize),
-    /// How high everything with a name is where there is room enough. Nothing
+    /// How large everything with a name is where there is room enough. Nothing
     /// for what contains something else, which can grow.
-    heights: BTreeMap<String, Vec<Option<Pixels>>>,
+    usual: BTreeMap<String, Vec<Option<Size<Pixels>>>>,
     faults: BTreeMap<String, Vec<(f32, f32)>>,
 }
 
@@ -311,7 +311,7 @@ impl Gallery {
             window: bench.window.into(),
             bench,
             least: (420, 300),
-            heights: BTreeMap::new(),
+            usual: BTreeMap::new(),
             faults: BTreeMap::new(),
         }
     }
@@ -329,18 +329,23 @@ impl Gallery {
         self.resize(size);
         let (mut faults, places) = self.bench.look_at(self.window);
         for place in &places {
-            let (name, height) = (&place.name, place.bounds.size.height);
-            let usual = self.heights.entry(name.clone()).or_insert_with(|| {
+            let (name, size) = (&place.name, place.bounds.size);
+            let usual = self.usual.entry(name.clone()).or_insert_with(|| {
                 let same = places.iter().filter(|other| other.name == *name);
-                let height = |place: &Place| {
+                let size = |place: &Place| {
                     let is_in = |other: &&Place| is_inside(&other.bounds, &place.bounds);
                     let is_alone = places.iter().filter(is_in).count() == 1;
-                    is_alone.then_some(place.bounds.size.height)
+                    is_alone.then_some(place.bounds.size)
                 };
-                same.map(height).collect()
+                same.map(size).collect()
             });
-            let is_usual =
-                |usual: &Option<Pixels>| usual.is_none_or(|usual| (usual - height).abs() <= SLACK);
+            let is_usual = |usual: &Option<Size<Pixels>>| {
+                usual.is_none_or(|usual| {
+                    let (lower, narrower) = (usual.height - size.height, usual.width - size.width);
+                    // A picture is smaller in both directions.
+                    lower.abs() <= SLACK || (lower > px(0.0) && lower <= narrower)
+                })
+            };
             // Only a text can take more lines where it is narrow.
             if !is_text(place) && !usual.iter().any(is_usual) {
                 faults.insert(format!("“{name}” is not always as high"));
@@ -357,7 +362,7 @@ impl Gallery {
     }
 
     fn walk_through(&mut self, sizes: impl IntoIterator<Item = (f32, f32)>, what: &str) {
-        self.heights.clear();
+        self.usual.clear();
         for size in sizes {
             self.look(size);
         }

@@ -349,8 +349,13 @@ impl Editor {
         Outcome::caret().say(format!("Selected {number}"))
     }
 
-    pub(super) fn select_matches(&mut self, document: &mut Document, query: &Query) -> Outcome {
-        let hits = match self.matches(document, query, true) {
+    pub(super) fn select_matches(
+        &mut self,
+        document: &mut Document,
+        query: &Query,
+        in_selection: bool,
+    ) -> Outcome {
+        let hits = match self.matches(document, query, in_selection) {
             Ok(hits) => hits,
             Err(outcome) => return outcome,
         };

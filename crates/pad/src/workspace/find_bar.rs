@@ -74,8 +74,6 @@ pub struct FindBar {
     filter: filter::Options,
     matches: Arc<[Range<usize>]>,
     is_partial: bool,
-    /// The pen that the matches on show were last marked with.
-    marked: Option<u8>,
     problem: Option<SharedString>,
     searching: Option<Task<()>>,
     /// The matches are not known yet.
@@ -98,7 +96,6 @@ impl FindBar {
         let subscriptions = vec![
             cx.subscribe(&find, |this, _, event, cx| match event {
                 ViewEvent::Edited => {
-                    this.marked = None;
                     this.search(true, Duration::ZERO, cx);
                     cx.notify();
                 }
@@ -125,7 +122,6 @@ impl FindBar {
             filter: filter::Options::default(),
             matches: Arc::new([]),
             is_partial: false,
-            marked: None,
             problem: None,
             searching: None,
             is_busy: false,
@@ -223,7 +219,6 @@ impl FindBar {
         }
         self.target = target;
         self.origin = None;
-        self.marked = None;
         self.matches = Arc::new([]);
         if self.is_open {
             self.search(false, Duration::ZERO, cx);
@@ -273,36 +268,21 @@ impl FindBar {
                 cx.background_executor().timer(delay).await;
             }
             let snapshot = target.read_with(cx, |target, cx| {
-                let scope = target.scope().map(|scope| {
-                    let ranges = scope.iter().map(|selection| selection.range());
-                    ranges.filter(|range| !range.is_empty()).collect::<Vec<_>>()
-                });
                 let document = &target.buffer.read(cx).document;
-                (document.text().clone(), document.revision(), scope)
+                let text = document.text().clone();
+                (text, document.revision(), target.scope_ranges())
             });
             let (text, revision, scope) = snapshot;
             let work = cx.background_spawn(async move {
                 let content = text.to_string();
                 let is_cancelled = || cancel.load(Ordering::Relaxed);
-                let scope = scope
-                    .filter(|scope| !scope.is_empty())
-                    .unwrap_or_else(|| vec![0..content.len()]);
-                let mut matches = Vec::new();
-                let mut is_partial = false;
-                for range in scope {
-                    let left = LIMIT - matches.len();
-                    let found = finder.find_all(&content, range, left, &is_cancelled)?;
-                    matches.extend(found.matches);
-                    is_partial |= found.is_partial;
-                    if matches.len() >= LIMIT {
-                        break;
-                    }
-                }
+                let scope = scope.unwrap_or_else(|| vec![0..content.len()]);
+                let found = finder.find_within(&content, &scope, LIMIT, &is_cancelled)?;
                 let shown = match options {
                     Some(options) => filter::lines(&text, &finder, options, &is_cancelled)?,
                     None => None,
                 };
-                Ok::<_, String>((matches, is_partial, shown))
+                Ok::<_, String>((found.matches, found.is_partial, shown))
             });
             let result = work.await;
             let _ = this.update(cx, |this, cx| {
@@ -424,21 +404,44 @@ impl FindBar {
     }
 
     fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.query(cx);
+        let with = self.replace.read(cx).text(cx).to_string();
+        let preserve_case = self.preserve_case;
+        let command = |in_selection| Command::ReplaceAll {
+            query,
+            with,
+            preserve_case,
+            in_selection,
+        };
+        self.run_in_scope(command, window, cx);
+    }
+
+    /// Does something with every match that is counted in the bar. What is
+    /// selected is the one that was found last, and not what was selected when
+    /// the search was narrowed down to it.
+    fn run_in_scope(
+        &mut self,
+        command: impl FnOnce(bool) -> Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(target) = self.target.clone() else {
             return;
         };
-        let scope = target.read(cx).scope().cloned();
-        let command = Command::ReplaceAll {
-            query: self.query(cx),
-            with: self.replace.read(cx).text(cx).to_string(),
-            preserve_case: self.preserve_case,
-            in_selection: scope.is_some(),
-        };
         self.keep_search(cx);
+        let scope = target.read(cx).scope().cloned();
+        let command = command(scope.is_some());
+        let leaves_all = !command.edits() && !matches!(command, Command::SelectMatches { .. });
+        let before = target.read(cx).selections().clone();
+        let has_scope = scope.is_some();
         if let Some(scope) = scope {
             target.update(cx, |target, cx| target.select(scope, window, cx));
         }
         self.run(command, window, cx);
+        if has_scope && leaves_all {
+            self.origin = Some(before.clone());
+            target.update(cx, |target, cx| target.select(before, window, cx));
+        }
     }
 
     fn can_filter(&self, cx: &App) -> bool {
@@ -485,14 +488,21 @@ impl FindBar {
         if query.find.is_empty() {
             return;
         }
-        if self.marked == Some(pen) {
-            self.marked = None;
-            self.run(Command::ClearMarks(Some(pen)), window, cx);
-        } else {
-            self.keep_search(cx);
-            self.run(Command::MarkMatches { query, pen }, window, cx);
-            self.marked = Some(pen);
-        }
+        let command = |in_selection| Command::MarkMatches {
+            query,
+            pen,
+            in_selection,
+        };
+        self.run_in_scope(command, window, cx);
+    }
+
+    /// The pen that all matches are marked with.
+    fn marked(&self, cx: &App) -> Option<u8> {
+        let target = self.target.as_ref()?.read(cx);
+        let marks = target.buffer.read(cx).document.marks();
+        let pen = marks.in_range(self.matches.first()?.clone()).next()?.pen;
+        let is_marked = self.matches.iter().all(|hit| marks.covers(hit, pen));
+        is_marked.then_some(pen)
     }
 
     fn set_regex(&mut self, is_regex: bool, cx: &mut Context<Self>) {
@@ -549,8 +559,11 @@ impl FindBar {
     /// A caret at every match.
     fn select_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let query = self.query(cx);
-        self.keep_search(cx);
-        self.run(Command::SelectMatches(query), window, cx);
+        let command = |in_selection| Command::SelectMatches {
+            query,
+            in_selection,
+        };
+        self.run_in_scope(command, window, cx);
         cx.emit(FindEvent::FocusText);
     }
 
@@ -576,7 +589,12 @@ impl FindBar {
             Line::new(title.to_owned(), move |window, cx| {
                 this.update(cx, |this, cx| {
                     let query = this.query(cx);
-                    this.run(Command::MatchingLines { query, action }, window, cx);
+                    let command = |in_selection| Command::MatchingLines {
+                        query,
+                        action,
+                        in_selection,
+                    };
+                    this.run_in_scope(command, window, cx);
                 });
             })
         };
@@ -621,7 +639,11 @@ impl FindBar {
             line("Select All Matches", Self::select_all),
             line("Bookmark Matching Lines", |this, window, cx| {
                 let query = this.query(cx);
-                this.run(Command::BookmarkMatches(query), window, cx);
+                let command = |in_selection| Command::BookmarkMatches {
+                    query,
+                    in_selection,
+                };
+                this.run_in_scope(command, window, cx);
             }),
             on_lines("Copy Matching Lines", LineAction::Copy),
             on_lines("Cut Matching Lines", LineAction::Cut),
@@ -832,6 +854,7 @@ impl Render for FindBar {
                 .rounded(px(8.0))
                 .when(is_on, |this| this.bg(skin.hover).text_color(skin.accent))
         };
+        let marked = self.marked(cx);
         let pens = div()
             .flex()
             .flex_none()
@@ -844,7 +867,7 @@ impl Render for FindBar {
                     .child(Icon::Highlighter.sized(16.0)),
             )
             .children(PEN_NAMES.iter().enumerate().map(|(pen, name)| {
-                let is_on = self.marked == Some(pen as u8);
+                let is_on = marked == Some(pen as u8);
                 let ring = ui::focus_ring(&skin);
                 let label = format!("Highlight all matches in {}", name.to_lowercase());
                 ui::as_button(div().id(("pen", pen)), label.clone(), ring)

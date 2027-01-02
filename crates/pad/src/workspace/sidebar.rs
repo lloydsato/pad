@@ -28,7 +28,7 @@ use crate::{
     menu::Line,
     palette::Mode,
     skin::{ActiveSkin, Skin},
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, EDGE, Named, Spoken, Watched},
 };
 
 const ROW: f32 = 26.0;
@@ -728,7 +728,7 @@ impl Sidebar {
             .flex()
             .flex_none()
             .gap(px(4.0))
-            .px(px(14.0))
+            .px(px(EDGE))
             .pt(px(4.0))
             .pb(px(4.0))
             .role(Role::TabList)
@@ -793,8 +793,8 @@ impl Sidebar {
             .items_center()
             .gap(px(6.0))
             .h(px(ROW))
-            .mx(px(8.0))
-            .pr(px(8.0))
+            .mx(px(EDGE))
+            .pr(px(EDGE))
             .rounded(px(6.0));
         let note = match row {
             Row::Note(text) => Some((text.clone(), None)),
@@ -806,9 +806,9 @@ impl Sidebar {
                 .says(text.clone())
                 .map(|this| match depth {
                     Some(depth) => this
-                        .pl(px(8.0 + *depth as f32 * step))
+                        .pl(px(EDGE + *depth as f32 * step))
                         .child(arrow_place(None, skin)),
-                    None => this.pl(px(10.0)),
+                    None => this.pl(px(EDGE)),
                 })
                 .text_color(skin.ink_faint)
                 .child(div().truncate().child(text.clone()))
@@ -881,7 +881,7 @@ impl Sidebar {
             .items_center()
             .h(px(TITLE))
             .pt(px(8.0))
-            .pl(px(18.0))
+            .pl(px(2.0 * EDGE))
             .pr(px(10.0))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
@@ -890,13 +890,13 @@ impl Sidebar {
                 Some(_) => this
                     .role(Role::ListItem)
                     .aria_position_in_set(index)
-                    .aria_label(format!("{text}, folder")),
+                    .named(format!("{text}, folder")),
                 None => this.heads(text.clone()),
             })
             .child(div().flex_1().truncate().child(text.clone()))
             .when(has_keyboard, |this| {
                 let ring = div().absolute().top(px(6.0)).bottom_0();
-                let ring = ring.left(px(8.0)).right(px(8.0)).rounded(px(6.0));
+                let ring = ring.left(px(EDGE)).right(px(EDGE)).rounded(px(6.0));
                 this.aria_active_descendant()
                     .child(ring.shadow(ui::focus_ring(skin)))
             })
@@ -959,7 +959,7 @@ impl Sidebar {
             Content::Compare(_) => Icon::FileDiff,
         };
         let close = self.workspace.clone();
-        base.pl(px(8.0))
+        base.pl(px(EDGE))
             .named(tab.spoken_name(cx))
             .aria_selected(is_active)
             .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
@@ -1053,7 +1053,7 @@ impl Sidebar {
                     (true, false) => "collapsed",
                     _ => "",
                 };
-                base.pl(px(8.0 + *depth as f32 * step))
+                base.pl(px(EDGE + *depth as f32 * step))
                     .known_as(name.clone().into())
                     .aria_label(ui::spoken_with(name.clone(), &[ui::open_state(state)]))
                     .aria_level(*depth)
@@ -1094,7 +1094,7 @@ impl Sidebar {
         };
         let line = self.caret_line(cx);
         let is_current = is_current_symbol(&buffer.symbols, index, line);
-        base.pl(px(8.0 + symbol.depth.min(DEEPEST_SYMBOL) as f32 * step))
+        base.pl(px(EDGE + symbol.depth.min(DEEPEST_SYMBOL) as f32 * step))
             .named(format!("{} {}", symbol.kind.label(), symbol.name))
             .aria_selected(is_current)
             .when(is_current, |this| this.bg(skin.hover).text_color(skin.ink))
@@ -1152,7 +1152,7 @@ impl Sidebar {
             Some(pen) => format!("Line {}, {}", line + 1, PEN_NAMES[pen].to_lowercase()),
             None => format!("Line {}", line + 1),
         };
-        base.pl(px(10.0))
+        base.pl(px(EDGE))
             .gap(px(8.0))
             .named(format!("{place}: {content}"))
             .child(match pen {
@@ -1309,7 +1309,7 @@ impl Render for Sidebar {
             this.child(
                 div()
                     .flex_none()
-                    .px(px(12.0))
+                    .px(px(EDGE))
                     .pb(px(8.0))
                     .on_key_down(cx.listener(Self::on_filter_key))
                     .child(field),
@@ -1322,7 +1322,7 @@ impl Render for Sidebar {
                 .what
                 .clone();
             this.child(
-                div().flex_none().p(px(12.0)).child(
+                div().flex_none().p(px(EDGE)).child(
                     ui::button("sidebar-open-folder", "Open Folder…", false, cx)
                         .w_full()
                         .on_press(move |_, window, cx| {

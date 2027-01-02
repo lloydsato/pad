@@ -403,36 +403,41 @@ impl Preferences {
             capture("Add Another…", true).disabled(!has_keys),
             {
                 let id = id.clone();
-                Line::new("Remove Shortcut", move |_, cx| {
+                let title = match keys.len() {
+                    0 | 1 => "Remove Shortcut",
+                    _ => "Remove Shortcuts",
+                };
+                Line::new(title, move |_, cx| {
                     update_settings(cx, |settings| commands::set_keys(&id, Vec::new(), settings));
                 })
                 .disabled(!has_keys)
             },
         ];
-        if commands::find(&id).is_some() {
-            let id = id.clone();
-            let can = is_changed(&id, &settings);
-            lines.push(Line::Separator);
-            lines.push(
-                Line::new("Back to the Usual One", move |_, cx| {
-                    update_settings(cx, |settings| {
-                        settings.shortcuts.remove(&id);
-                    });
-                })
-                .disabled(!can),
-            );
+        // Without a usual one, removing it does the same.
+        let usual = commands::find(&id).map_or(0, |entry| entry.default_keys().len());
+        if usual > 0 {
+            let (id, can) = (id.clone(), is_changed(&id, &settings));
+            let title = match usual {
+                1 => "Back to the Usual One",
+                _ => "Back to the Usual Ones",
+            };
+            let go_back = Line::new(title, move |_, cx| {
+                update_settings(cx, |settings| {
+                    settings.shortcuts.remove(&id);
+                });
+            });
+            lines.extend([Line::Separator, go_back.disabled(!can)]);
         } else if let Some((kind, name)) = id.split_once(':') {
-            let folder = match kind {
+            let file = match kind {
                 "macro" => macros::macros_folder(cx).join(format!("{name}.json")),
                 _ => scripts::folder(cx).join(name),
             };
-            let shown = folder.clone();
-            let edited = folder;
-            lines.push(Line::Separator);
-            lines.push(Line::new("Edit", move |_, cx| {
-                crate::workspace::open_files(vec![edited.clone().into()], cx);
-            }));
-            lines.push(Line::new("Show File", move |_, cx| reveal(&shown, cx)));
+            let shown = file.clone();
+            let edit = Line::new("Edit", move |_, cx| {
+                crate::workspace::open_files(vec![file.clone().into()], cx);
+            });
+            let show = Line::new("Show File", move |_, cx| reveal(&shown, cx));
+            lines.extend([Line::Separator, edit, show]);
         }
         let menu = Menu::open(lines, position, Anchor::TopLeft, window, cx);
         let closed = cx.subscribe(&menu, |this, _, _: &Closed, cx| {

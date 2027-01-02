@@ -205,7 +205,10 @@ fn command(rng: &mut Rng) -> Command {
         44 => C::SelectAllOccurrences,
         45 => C::RemoveLastCaret,
         46 => C::SplitIntoLines,
-        47 => C::SelectMatches(query(rng)),
+        47 => C::SelectMatches {
+            query: query(rng),
+            in_selection: is_on,
+        },
         48 => C::FilterSelections {
             query: query(rng),
             keep: is_on,
@@ -249,6 +252,7 @@ fn command(rng: &mut Rng) -> Command {
         66 => C::MatchingLines {
             query: query(rng),
             action,
+            in_selection: is_on,
         },
         67 => (*rng.pick(&[
             C::ToggleBookmark,
@@ -257,12 +261,16 @@ fn command(rng: &mut Rng) -> Command {
             C::BookmarkedLines(action),
         ]))
         .clone(),
-        68 => C::BookmarkMatches(query(rng)),
+        68 => C::BookmarkMatches {
+            query: query(rng),
+            in_selection: is_on,
+        },
         69 => match rng.below(3) {
             0 => C::ToggleMark(pen),
             1 => C::MarkMatches {
                 query: query(rng),
                 pen,
+                in_selection: is_on,
             },
             _ => C::ClearMarks(is_on.then_some(pen)),
         },

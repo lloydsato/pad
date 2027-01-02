@@ -228,7 +228,7 @@ impl Workspace {
         let has_lights = IS_MAC && !window.is_fullscreen();
         let [before, after] = frame::buttons(window, cx);
         // In line with the icons below it.
-        let start = if has_lights { 78.0 } else { 16.0 };
+        let start = if has_lights { 78.0 } else { 10.0 };
         let menu = room_for(&before) + if IS_MAC { 0.0 } else { ICON + 4.0 };
         let left = self.sidebar_shown.unwrap_or(start + menu + ICON + 4.0);
         let side = div()

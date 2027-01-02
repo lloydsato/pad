@@ -197,7 +197,8 @@ pub fn search(
             },
         };
         searched.fetch_add(1, Ordering::Relaxed);
-        match search_text(finder, &text, MATCH_LIMIT - total, cancelled) {
+        let whole = [0..text.len()];
+        match search_text(finder, &text, &whole, MATCH_LIMIT - total, cancelled) {
             Ok(lines) if lines.is_empty() => {}
             Ok(lines) => {
                 let count: usize = lines.iter().map(|line| line.ranges.len()).sum();
@@ -223,9 +224,11 @@ pub fn search(
     }
 }
 
-/// Searches texts that are open. Gives the lines that match for each of them.
+/// Searches texts that are open, or only some `parts` of them. Gives the lines
+/// that match for each of them.
 pub fn search_texts(
     texts: &[Text],
+    parts: Option<&[Range<usize>]>,
     finder: &Finder,
     cancelled: &AtomicBool,
 ) -> (Vec<Vec<MatchingLine>>, Summary) {
@@ -236,7 +239,9 @@ pub fn search_texts(
             return Vec::new();
         }
         summary.files_searched += 1;
-        let found = search_text(finder, &text.to_string(), room, cancelled);
+        let whole = [0..text.len()];
+        let parts = parts.unwrap_or(&whole);
+        let found = search_text(finder, &text.to_string(), parts, room, cancelled);
         let lines = found.unwrap_or_else(|message| {
             summary.problem.get_or_insert(message);
             Vec::new()
@@ -255,11 +260,12 @@ pub fn search_texts(
 fn search_text(
     finder: &Finder,
     text: &str,
+    parts: &[Range<usize>],
     limit: usize,
     cancelled: &AtomicBool,
 ) -> Result<Vec<MatchingLine>, String> {
     let is_cancelled = || cancelled.load(Ordering::Relaxed);
-    let found = finder.find_all(text, 0..text.len(), limit, &is_cancelled)?;
+    let found = finder.find_within(text, parts, limit, &is_cancelled)?;
     let mut lines: Vec<MatchingLine> = Vec::new();
     let bytes = text.as_bytes();
     // Counts line endings from one match to the next.
@@ -471,7 +477,9 @@ mod tests {
     fn long_lines_are_cut_down_to_the_match() {
         let finder = Finder::new(&Query::text("needle")).unwrap();
         let text = format!("{}needle{}needle", "é".repeat(400), "x".repeat(900));
-        let lines = search_text(&finder, &text, 100, &AtomicBool::new(false)).unwrap();
+        let whole = [0..text.len()];
+        let found = search_text(&finder, &text, &whole, 100, &AtomicBool::new(false));
+        let lines = found.unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].text.len() < 300);
         assert_eq!(&lines[0].text[lines[0].ranges[0].clone()], "needle");
@@ -518,7 +526,7 @@ mod tests {
     fn texts_are_searched_one_after_the_other() {
         let texts = ["needle", "nothing", "a needle\na needle and a needle"].map(Text::from);
         let finder = Finder::new(&Query::text("needle")).unwrap();
-        let (lines, summary) = search_texts(&texts, &finder, &AtomicBool::new(false));
+        let (lines, summary) = search_texts(&texts, None, &finder, &AtomicBool::new(false));
         let counts: Vec<usize> = lines.iter().map(Vec::len).collect();
         assert_eq!(counts, [1, 0, 2]);
         assert_eq!(
@@ -528,12 +536,18 @@ mod tests {
         );
         assert_eq!((summary.matches, summary.is_partial), (4, false));
         // Not one after it was stopped.
-        let (lines, summary) = search_texts(&texts, &finder, &AtomicBool::new(true));
+        let (lines, summary) = search_texts(&texts, None, &finder, &AtomicBool::new(true));
         assert_eq!((lines.len(), summary.files_searched), (3, 0));
+        // Only what was asked for.
+        let (text, parts) = (&texts[2..], [2..8, 9..19, 23..28]);
+        let (lines, summary) = search_texts(text, Some(&parts), &finder, &AtomicBool::new(false));
+        let places: Vec<_> = lines[0].iter().map(|it| (it.line, it.offset)).collect();
+        assert_eq!((places, summary.matches), (vec![(0, 2), (1, 11)], 2));
 
         let many = Text::from("x ".repeat(MATCH_LIMIT + 5));
         let finder = Finder::new(&Query::text("x")).unwrap();
-        let (_, summary) = search_texts(&[many.clone(), many], &finder, &AtomicBool::new(false));
+        let many = [many.clone(), many];
+        let (_, summary) = search_texts(&many, None, &finder, &AtomicBool::new(false));
         assert_eq!((summary.matches, summary.is_partial), (MATCH_LIMIT, true));
         assert_eq!(summary.files_searched, 1);
     }

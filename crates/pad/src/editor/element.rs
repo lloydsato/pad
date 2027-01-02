@@ -383,7 +383,8 @@ impl EditorView {
             (row_count as f64 - rows_high + 0.8).max(0.0)
         };
         let before = self.position;
-        self.follow_caret(&text, rows_high, text_width, cell);
+        let above = f64::from(f32::from(top_padding) / f32::from(line_height));
+        self.follow_caret(&text, (above, rows_high), text_width, cell);
         self.position.row = self.position.row.clamp(0.0, last_position);
         // Whole device pixels, so that text does not shimmer while scrolling.
         let scale = f64::from(window.scale_factor());
@@ -491,8 +492,15 @@ impl EditorView {
         frame
     }
 
-    /// Scrolls as far as the last command asked for.
-    fn follow_caret(&mut self, text: &Text, rows_high: f64, text_width: Pixels, cell: f64) {
+    /// Scrolls as far as the last command asked for. There is room `above` the
+    /// first row, for which the others make way.
+    fn follow_caret(
+        &mut self,
+        text: &Text,
+        (above, rows_high): (f64, f64),
+        text_width: Pixels,
+        cell: f64,
+    ) {
         let follow = std::mem::take(&mut self.follow);
         if follow == Scroll::None {
             return;
@@ -503,10 +511,12 @@ impl EditorView {
             let row = display.row_of(text, head) as f64;
             let margin = (rows_high / 4.0).floor().min(3.0);
             let (first, last) = (self.position.row, self.position.row + rows_high - 1.0);
+            // The row at the top is a whole one.
+            let starting_with = |row: f64| if row > 0.0 { row + above } else { 0.0 };
             if follow == Scroll::Jump && (row < first || row > last) {
-                self.position.row = row - (rows_high * 0.4).floor();
+                self.position.row = starting_with(row - (rows_high * 0.4).floor());
             } else if row < first + margin {
-                self.position.row = row - margin;
+                self.position.row = starting_with(row - margin);
             } else if row > last - margin {
                 self.position.row = row - rows_high + 1.0 + margin;
             }

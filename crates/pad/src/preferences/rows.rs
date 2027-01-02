@@ -392,7 +392,10 @@ impl Preferences {
         let zoom = if zoom.is_empty() {
             String::new()
         } else {
-            format!("{} change the size for now.", zoom.join(" and "))
+            format!(
+                "To change it for a moment only, use {}.",
+                zoom.join(" and ")
+            )
         };
         let chosen_font = font.clone();
         vec![
@@ -1301,10 +1304,12 @@ impl Preferences {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The ones that are always there are in one row.
-        const GAP: f32 = 2.0 * TILE_RING;
+        // The ones that are always there fill one row, up to where everything
+        // below them ends.
+        const IN_A_ROW: usize = 6;
         let room = super::page_width(window) - 2.0 * super::side(window);
-        let width = ((room - 5.0 * GAP) / 6.0).floor().clamp(62.0, 90.0);
+        let width = ((room - 10.0 * TILE_RING) / 6.0).floor().max(62.0);
+        let gap = ((room - 6.0 * width) / 5.0).max(0.0);
         let current = skin.name.clone();
         let themes: Vec<Theme> = cx.state().themes.iter().cloned().collect();
         let count = themes.len();
@@ -1314,6 +1319,19 @@ impl Preferences {
             .map(|theme| (theme.name.clone(), theme.is_dark));
         let known: Vec<(String, bool)> = known.collect();
         let has_keyboard = ui::shows_focus(&self.themes, window);
+        let mut tiles = themes.into_iter().enumerate().map(|(index, theme)| {
+            let is_on = Some(index) == at;
+            theme_tile(theme, is_on, width, skin)
+                .aria_position_in_set(index)
+                .when(is_on, |this| {
+                    this.aria_active_descendant()
+                        .when(has_keyboard, |this| this.shadow(ui::focus_ring(skin)))
+                })
+        });
+        let rows = (0..count.div_ceil(IN_A_ROW)).map(|_| {
+            let row = div().flex().flex_none().gap(px(gap));
+            row.children(tiles.by_ref().take(IN_A_ROW))
+        });
         div()
             .id("themes")
             .role(Role::RadioGroup)
@@ -1329,25 +1347,16 @@ impl Preferences {
                 }
             })
             .flex()
+            .flex_col()
             .flex_none()
-            .flex_wrap()
-            .gap_x(px(GAP))
-            .gap_y(px(14.0))
+            .gap(px(14.0))
             // Room for the ring around the chosen one, and around the one that
             // has the keyboard.
             .mx(px(-TILE_RING))
             .px(px(TILE_RING))
             .pt(px(6.0))
             .pb(px(16.0))
-            .children(themes.into_iter().enumerate().map(|(index, theme)| {
-                let is_on = Some(index) == at;
-                theme_tile(theme, is_on, width, skin)
-                    .aria_position_in_set(index)
-                    .when(is_on, |this| {
-                        this.aria_active_descendant()
-                            .when(has_keyboard, |this| this.shadow(ui::focus_ring(skin)))
-                    })
-            }))
+            .children(rows)
             .into_any_element()
     }
 
@@ -1426,7 +1435,7 @@ fn buttons(row: Vec<AnyElement>) -> AnyElement {
 }
 
 /// How much room there is around what can be seen of a theme's tile. Twice that
-/// is the gap between two of them.
+/// is between two of them at least.
 const TILE_RING: f32 = 6.0;
 
 /// A small page in the colours of a theme.
@@ -1471,7 +1480,7 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> Stateful<Di
         .flex()
         .flex_col()
         .w(px(width))
-        .h(px(62.0))
+        .h(px((width * 0.69).round().max(50.0)))
         .rounded(px(9.0))
         .border_1()
         .border_color(edge)

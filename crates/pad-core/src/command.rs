@@ -230,8 +230,12 @@ pub enum Command {
     RemoveLastCaret,
     /// A caret on every selected line.
     SplitIntoLines,
-    /// Selects every match, inside the selections if there are any.
-    SelectMatches(Query),
+    /// Selects every match.
+    SelectMatches {
+        query: Query,
+        #[serde(default)]
+        in_selection: bool,
+    },
     /// Keeps the selections whose text matches, or the ones that do not.
     FilterSelections {
         query: Query,
@@ -283,8 +287,14 @@ pub enum Command {
     MatchingLines {
         query: Query,
         action: LineAction,
+        #[serde(default)]
+        in_selection: bool,
     },
-    BookmarkMatches(Query),
+    BookmarkMatches {
+        query: Query,
+        #[serde(default)]
+        in_selection: bool,
+    },
 
     // ----- marks and bookmarks ----------------------------------------------------
     ToggleBookmark,
@@ -293,10 +303,12 @@ pub enum Command {
     InvertBookmarks,
     /// Marks the selection with a pen, or takes that mark off again.
     ToggleMark(u8),
-    /// Marks every match.
+    /// Marks every match with a pen, or takes those marks off again.
     MarkMatches {
         query: Query,
         pen: u8,
+        #[serde(default)]
+        in_selection: bool,
     },
     ClearMarks(Option<u8>),
 
@@ -341,12 +353,12 @@ impl Command {
                 | Self::SelectAllOccurrences
                 | Self::RemoveLastCaret
                 | Self::SplitIntoLines
-                | Self::SelectMatches(_)
+                | Self::SelectMatches { .. }
                 | Self::FilterSelections { .. }
                 | Self::SplitSelections(_)
                 | Self::FindNext(_)
                 | Self::FindPrevious(_)
-                | Self::BookmarkMatches(_)
+                | Self::BookmarkMatches { .. }
                 | Self::MatchingLines {
                     action: LineAction::Copy,
                     ..
