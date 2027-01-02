@@ -17,6 +17,7 @@ use crate::{
     question,
 };
 
+mod bars;
 mod buttons;
 mod everyday;
 mod keyboard;
@@ -1734,6 +1735,12 @@ fn wandering_about_in_the_settings(cx: &mut TestAppContext) {
     assert_eq!(*settings, *restored);
 }
 
+/// What a text is once it has been in a file: at its start this sign says how
+/// the file is written.
+fn as_read(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// What Pad calls saved has to be in the file.
 fn check_files(bench: &mut Bench) {
     let check = |cx: &mut App| {
@@ -1750,8 +1757,8 @@ fn check_files(bench: &mut Bench) {
             }
             let encoding = buffer.document.encoding();
             let file = storage::load(path, Some(encoding)).unwrap();
-            let text = buffer.document.text();
-            assert_eq!(file.text.to_string(), text.to_string(), "{path:?}");
+            let text = buffer.document.text().to_string();
+            assert_eq!(file.text.to_string(), as_read(&text), "{path:?}");
         }
     };
     bench.cx.update(check);
@@ -1925,8 +1932,12 @@ fn check_restart(mut bench: Bench) {
     let mut bench = bench.restart();
     bench.wait(500);
     let mut gained: Vec<_> = everything_open(&bench.cx).into_iter().flatten().collect();
-    lost.retain(|page| {
-        let same = gained.iter().position(|other| other == page);
+    lost.retain(|(name, text)| {
+        // What was in no file comes back exactly as it was.
+        let is_same = |other: &(String, String)| {
+            other.0 == *name && (other.1 == *text || other.1 == as_read(text))
+        };
+        let same = gained.iter().position(is_same);
         same.map(|index| gained.remove(index)).is_none()
     });
     // A window that had nothing in it has an empty note now.

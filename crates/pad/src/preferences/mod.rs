@@ -23,7 +23,7 @@ use crate::{
     macros,
     menu::{Closed, Menu},
     picker::{Opening, Picker},
-    problems, scripts,
+    problems, scripts, scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
     ui::{self, EDGE, Named, Rounding, Spoken, Watched},
@@ -641,17 +641,22 @@ impl Preferences {
         };
         self.parts.follow(&self.scroll, window, cx);
         let parts = self.parts.of(parts, cx);
-        ui::watches(div().id("settings"), &self.page)
+        let page = ui::watches(div().id("settings"), &self.page)
             .flex()
             .flex_col()
-            .flex_1()
-            .min_h_0()
-            .w_full()
+            .size_full()
             .px(px(side(window)))
             .pb(px(20.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .children(parts)
+            .children(parts);
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(page)
+            .child(scroll::bar("bar", &self.scroll))
             .into_any_element()
     }
 

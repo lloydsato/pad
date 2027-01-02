@@ -251,16 +251,21 @@ pub mod names {
         pub opening: Bounds<Pixels>,
     }
 
+    /// Notes where something is that has no element of its own.
+    pub fn note_place(name: String, least: f32, bounds: Bounds<Pixels>, window: &gpui::Window) {
+        let opening = window.content_mask().bounds;
+        let place = Place {
+            name,
+            least,
+            bounds,
+            opening,
+        };
+        PLACES.with(|places| places.borrow_mut().push(place));
+    }
+
     pub fn watch(name: String, least: f32) -> impl IntoElement {
         let note = move |bounds, window: &mut gpui::Window, _: &mut gpui::App| {
-            let opening = window.content_mask().bounds;
-            let place = Place {
-                name,
-                least,
-                bounds,
-                opening,
-            };
-            PLACES.with(|places| places.borrow_mut().push(place));
+            note_place(name, least, bounds, window);
         };
         canvas(note, |_, (), _, _| {})
             .absolute()
@@ -1341,7 +1346,8 @@ pub fn floating(skin: &Skin) -> Vec<BoxShadow> {
 // ----- lists --------------------------------------------------------------------------
 
 /// A list that makes only the rows that can be seen, however many there are.
-/// Rows may differ in height, as long as it is known beforehand.
+/// Rows may differ in height, as long as it is known beforehand. There is some
+/// room below the last one.
 pub fn long_list(
     id: &'static str,
     scroll: &gpui::ScrollHandle,
@@ -1349,7 +1355,7 @@ pub fn long_list(
     window: &Window,
     mut row: impl FnMut(usize) -> AnyElement,
 ) -> Stateful<Div> {
-    let total: f32 = heights.iter().sum();
+    let total = heights.iter().sum::<f32>() + EDGE;
     let bounds = f32::from(scroll.bounds().size.height);
     let shown = if bounds > 0.0 {
         bounds
@@ -1391,7 +1397,12 @@ pub fn long_list(
 pub fn reveal_row(scroll: &gpui::ScrollHandle, heights: &[f32], index: usize) {
     let shown = f32::from(scroll.bounds().size.height);
     let top: f32 = heights.iter().take(index).sum();
-    let bottom = top + heights.get(index).copied().unwrap_or_default();
+    let end = if index + 1 == heights.len() {
+        EDGE
+    } else {
+        0.0
+    };
+    let bottom = top + heights.get(index).copied().unwrap_or_default() + end;
     let offset = scroll.offset();
     let at = f32::from(-offset.y);
     let wanted = if top < at {

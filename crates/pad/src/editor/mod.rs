@@ -41,13 +41,16 @@ use crate::{
     buffer::Buffer,
     macros,
     metrics::FontMetrics,
+    scroll,
     state::{self, AppState},
 };
 
-/// After scrolling, scrollbars start to fade at the first and are gone at the
-/// second.
-const BARS_FADE: Duration = Duration::from_millis(900);
-const BARS_GONE: Duration = Duration::from_millis(1100);
+/// What decides how much room a text takes.
+#[derive(Clone, Copy, Debug, Default)]
+struct Extent {
+    lines: usize,
+    longest: f64,
+}
 
 /// What a view is for.
 #[derive(Clone, Debug, PartialEq)]
@@ -142,9 +145,12 @@ pub struct EditorView {
     offers: Option<assist::Offers>,
     looking_for_words: Option<Task<()>>,
     stops: Option<assist::Stops>,
-    /// When it was last scrolled, for showing scrollbars.
-    scrolled: Option<Instant>,
-    near_bars: bool,
+    /// Where it was scrolled to when it was last drawn.
+    drawn_at: Option<Position>,
+    /// When it was last scrolled up or down, and when to a side.
+    scrolled: [Option<Instant>; 2],
+    /// Whether the pointer is near the bar at the right, and the one below.
+    near_bars: [bool; 2],
     hiding_bars: Option<Task<()>>,
     map: map::Map,
     /// Where the part in view was taken hold of, in rows from its top.
@@ -154,6 +160,10 @@ pub struct EditorView {
     pub followed: Option<usize>,
     /// The longest line, its length and its width.
     longest: Option<((usize, usize), f64)>,
+    /// How wide a row was that turned out to be wider, and in which revision.
+    wider: (u64, f64),
+    /// What the other side of a comparison needs.
+    beside: Extent,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -228,14 +238,17 @@ impl EditorView {
             offers: None,
             looking_for_words: None,
             stops: None,
-            scrolled: None,
-            near_bars: false,
+            drawn_at: None,
+            scrolled: [None; 2],
+            near_bars: [false; 2],
             hiding_bars: None,
             map: map::Map::default(),
             map_grab: 0.0,
             hovered_line: None,
             followed: None,
             longest: None,
+            wider: (0, 0.0),
+            beside: Extent::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -649,7 +662,6 @@ impl EditorView {
             self.position = position;
             self.follow = Scroll::None;
             self.close_offers(cx);
-            self.show_bars(cx);
             cx.emit(ViewEvent::Scrolled);
             cx.notify();
         }
@@ -657,22 +669,30 @@ impl EditorView {
 
     // ----- scrollbars -------------------------------------------------------------------
 
-    /// Shows the scrollbars for a moment, where they are usually hidden.
+    /// Shows the bar of the way it was scrolled for a moment, where they are
+    /// usually hidden.
     fn show_bars(&mut self, cx: &mut Context<Self>) {
-        self.scrolled = Some(Instant::now());
-        if self.hiding_bars.is_some() || !cx.should_auto_hide_scrollbars() {
+        let (before, now) = (self.drawn_at.replace(self.position), self.position);
+        let moved = [
+            before.is_none_or(|before| before.row != now.row),
+            before.is_none_or(|before| before.x != now.x),
+        ];
+        for (scrolled, _) in self
+            .scrolled
+            .iter_mut()
+            .zip(moved)
+            .filter(|(_, moved)| *moved)
+        {
+            *scrolled = Some(cx.background_executor().now());
+        }
+        if moved == [false; 2] || self.hiding_bars.is_some() || !scroll::hides(cx) {
             return;
         }
         self.hiding_bars = Some(cx.spawn(async move |this, cx| {
             loop {
-                let pause = this.read_with(cx, |this, _| {
-                    let since = this.scrolled.map_or(BARS_GONE, |at| at.elapsed());
-                    (since < BARS_GONE).then(|| {
-                        // A few steps are enough to see it go.
-                        BARS_FADE
-                            .checked_sub(since)
-                            .unwrap_or(Duration::from_millis(25))
-                    })
+                let pause = this.read_with(cx, |this, cx| {
+                    let last = this.scrolled.into_iter().max().flatten();
+                    scroll::next_step(last, cx)
                 });
                 let Ok(Some(pause)) = pause else { break };
                 cx.background_executor().timer(pause).await;
@@ -687,24 +707,20 @@ impl EditorView {
         }));
     }
 
-    /// How visible the scrollbars are, from 0 to 1.
-    fn bar_strength(&self, cx: &gpui::App) -> f32 {
-        let is_held = matches!(
-            self.drag,
-            Some(mouse::Drag::Vertical(_) | mouse::Drag::Horizontal(_))
-        );
-        if self.near_bars || is_held || !cx.should_auto_hide_scrollbars() {
-            return 1.0;
-        }
-        let Some(since) = self.scrolled.map(|at| at.elapsed()) else {
-            return 0.0;
-        };
-        let fading = since.saturating_sub(BARS_FADE).as_secs_f32();
-        let left = 1.0 - fading / (BARS_GONE - BARS_FADE).as_secs_f32();
-        if cx.reduce_motion() && fading > 0.0 {
-            return 0.0;
-        }
-        left.clamp(0.0, 1.0)
+    /// How visible the scroll bars are, from 0 to 1: the one at the right and
+    /// the one below.
+    pub fn strength_of_bars(&self, cx: &gpui::App) -> [f32; 2] {
+        let is_held = [
+            matches!(self.drag, Some(mouse::Drag::Vertical(_))),
+            matches!(self.drag, Some(mouse::Drag::Horizontal(_))),
+        ];
+        [0, 1].map(|way| {
+            if self.near_bars[way] || is_held[way] {
+                1.0
+            } else {
+                scroll::strength(self.scrolled[way], cx)
+            }
+        })
     }
 
     /// The line at the top, for remembering where someone was.
@@ -893,11 +909,40 @@ impl EditorView {
         }
     }
 
+    /// Lets both sides of a comparison be laid out the same, so that each of
+    /// them can go wherever the other one does.
+    pub fn align(sides: &[Entity<Self>; 2], cx: &mut App) {
+        let [left, right] = sides.each_ref().map(|side| {
+            side.update(cx, |side, cx| {
+                let text = side.text(cx);
+                Extent {
+                    lines: text.line_count(),
+                    longest: side.longest_width(&text, cx),
+                }
+            })
+        });
+        for (side, other) in sides.iter().zip([right, left]) {
+            side.update(cx, |side, _| side.beside = other);
+        }
+    }
+
     /// How wide the longest line is, as far as is known.
     fn longest_width(&mut self, text: &Text, cx: &gpui::App) -> f64 {
-        if self.editor.display().is_wrapped() {
+        let display = self.editor.display();
+        if display.is_wrapped() || display.is_empty() {
             return 0.0;
         }
+        let width = self.width_of_longest(text, cx);
+        let (revision, wider) = self.wider;
+        if revision == self.buffer.read(cx).document.revision() {
+            width.max(wider)
+        } else {
+            width
+        }
+    }
+
+    /// Of the one with the most bytes, which is not always the widest.
+    fn width_of_longest(&mut self, text: &Text, cx: &gpui::App) -> f64 {
         let buffer = self.buffer.read(cx);
         let line = buffer.longest_line.min(text.last_line());
         let key = (line, text.line_range(line).len());

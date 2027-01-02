@@ -39,6 +39,18 @@ pub enum Invisibles {
     Never,
 }
 
+/// When scroll bars can be seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ScrollBars {
+    /// Like everywhere else on the computer.
+    #[default]
+    System,
+    Always,
+    /// While something is scrolled, and where the pointer comes close.
+    Scrolling,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Wrap {
@@ -79,6 +91,7 @@ pub struct Settings {
     /// Columns to draw a line at.
     pub rulers: Vec<usize>,
     pub scroll_past_end: bool,
+    pub scroll_bars: ScrollBars,
     pub blink_caret: bool,
 
     pub wrap: Wrap,
@@ -168,6 +181,7 @@ impl Default for Settings {
             invisibles: Invisibles::Selected,
             rulers: Vec::new(),
             scroll_past_end: true,
+            scroll_bars: ScrollBars::System,
             blink_caret: true,
             wrap: Wrap::Off,
             wrap_column: 80,

@@ -5,9 +5,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use gpui::{Decorations, Size, Tiling};
+use pad_core::settings::ScrollBars;
 
 use super::*;
-use crate::ui::names::{self, Place};
+use crate::{
+    state::update_settings,
+    ui::names::{self, Place},
+};
 
 /// Less than this is a matter of rounding.
 const SLACK: Pixels = px(1.0);
@@ -223,6 +227,22 @@ impl Bench {
         if let Some(above) = places.iter().rposition(is_above) {
             places.drain(..=above);
         }
+        // Nothing that can be seen is below a scroll bar.
+        let is_room = |place: &Place| place.name == "the room for a bar";
+        let (rooms, others): (Vec<Place>, Vec<Place>) = places.into_iter().partition(is_room);
+        places = others;
+        for (room, place) in rooms
+            .iter()
+            .flat_map(|room| places.iter().map(move |place| (room, place)))
+        {
+            let (a, b) = (visible(room), visible(place));
+            let both = a.intersect(&b).size;
+            let is_below = both.width > SLACK && both.height > SLACK && !is_inside(&a, &b);
+            if is_below {
+                println!("below {room:?}: {place:?}");
+                faults.insert(format!("“{}” is below a scroll bar", place.name));
+            }
+        }
         for place in &places {
             let (name, size) = (&place.name, place.bounds.size);
             if is_cut_at_a_side(place) && !may_be_cut(place) {
@@ -387,6 +407,10 @@ impl Bench {
     /// A project with names as people really have them.
     fn with_long_names(cx: &mut TestAppContext) -> Self {
         let mut bench = Self::new(cx);
+        // They take the most room that way.
+        bench.cx.update(|cx| {
+            update_settings(cx, |settings| settings.scroll_bars = ScrollBars::Always);
+        });
         let folder = bench
             .files
             .path()

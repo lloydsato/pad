@@ -15,6 +15,7 @@ use crate::{
     assets::Icon,
     editor::{Chosen, EditorView, Run, ViewEvent},
     menu::Closed,
+    scroll,
     skin::ActiveSkin,
     ui::{self, Named, Spoken, Watched},
 };
@@ -365,8 +366,10 @@ impl Render for Picker {
                         .role(Role::ListBox)
                         .aria_label("Choices")
                         .aria_size_of_set(total)
+                        .relative()
                         .pb(px(PAD))
-                        .child(list),
+                        .child(list)
+                        .child(scroll::bar_of_rows("bar", &self.scroll).in_popup()),
                 )
             });
         let close = cx.listener(|this, _, window, cx| this.close(window, cx));

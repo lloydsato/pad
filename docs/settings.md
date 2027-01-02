@@ -56,6 +56,7 @@ indent-guides = true
 invisibles = "selected"       # or "always", "never"
 rulers = [80, 100]            # columns with a line
 scroll-past-end = true
+scroll-bars = "system"        # or "always", "scrolling"
 blink-caret = true
 
 # Writing

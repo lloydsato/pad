@@ -85,7 +85,7 @@ impl EditorView {
         let y_of = |row: f64| origin.y + px((row - shown.top) as f32 * ROW);
 
         // What can be seen in the text right now.
-        let rows_high = f32::from(frame.bounds.size.height) / f32::from(frame.line_height);
+        let rows_high = frame.rows_high() as f32;
         let view = Bounds::new(
             point(bounds.left() + px(1.0), y_of(frame.top)),
             size(bounds.size.width - px(1.0), px(rows_high * ROW)),
@@ -265,7 +265,7 @@ impl EditorView {
         let shown = place(bounds, frame);
         let row =
             shown.top + f64::from(f32::from(position.y - bounds.top()) - 4.0) / f64::from(ROW);
-        let rows_high = f64::from(f32::from(bounds.size.height) / f32::from(frame.line_height));
+        let rows_high = frame.rows_high();
         let in_view = (frame.top..frame.top + rows_high).contains(&row);
         self.map_grab = if in_view {
             row - frame.top

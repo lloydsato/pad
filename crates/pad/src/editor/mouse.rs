@@ -5,15 +5,18 @@ use std::{ops::Range, time::Duration};
 use gpui::{
     Context, CursorStyle, DispatchPhase, Entity, Hitbox, Modifiers, ModifiersChangedEvent,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, ScrollEvent, Window,
-    px,
+    point, px,
 };
 use pad_core::{
     Edit, Selection, Selections,
     links::{link_at, whole_address},
 };
 
-use super::{EditorView, Kind, ViewEvent, element::Frame};
-use crate::frame;
+use super::{
+    EditorView, Kind, ViewEvent,
+    element::{Frame, TextBar},
+};
+use crate::{frame, scroll};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
@@ -44,9 +47,9 @@ pub enum Drag {
     },
     /// A web address, to be opened when the button goes up over it.
     Link(Range<usize>),
-    /// Distance between the mouse and the start of the thumb.
-    Vertical(Pixels),
-    Horizontal(Pixels),
+    /// Where on its thumb a bar is held.
+    Vertical(f32),
+    Horizontal(f32),
     Map,
 }
 
@@ -239,28 +242,15 @@ impl EditorView {
             return false;
         }
         let position = event.position;
-        if let Some(thumb) = Self::vertical_thumb(frame)
-            && position.x >= thumb.left() - px(5.0)
-        {
-            let grab = if (thumb.top()..thumb.bottom()).contains(&position.y) {
-                position.y - thumb.top()
-            } else {
-                thumb.size.height / 2.0
-            };
-            self.drag = Some(Drag::Vertical(grab));
-            self.mouse_dragged(position, window, cx);
-            return true;
-        }
-        if let Some(thumb) = self.horizontal_thumb(frame)
-            && position.y >= thumb.top() - px(3.0)
-            && (frame.text_bounds.left()..frame.text_bounds.right()).contains(&position.x)
-        {
-            let grab = if (thumb.left()..thumb.right()).contains(&position.x) {
-                position.x - thumb.left()
-            } else {
-                thumb.size.width / 2.0
-            };
-            self.drag = Some(Drag::Horizontal(grab));
+        let on_bar = Self::bar_under(position, frame).map(|(bar, is_vertical)| {
+            let (thumb, start) = (bar.thumb, bar.start);
+            match is_vertical {
+                true => Drag::Vertical(thumb.grab((position.y - start).into())),
+                false => Drag::Horizontal(thumb.grab((position.x - start).into())),
+            }
+        });
+        if on_bar.is_some() {
+            self.drag = on_bar;
             self.mouse_dragged(position, window, cx);
             return true;
         }
@@ -432,24 +422,20 @@ impl EditorView {
         };
         match drag {
             Drag::Vertical(grab) => {
-                let Some(thumb) = Self::vertical_thumb(&frame) else {
+                let Some(bar) = Self::vertical_bar(&frame) else {
                     return;
                 };
-                let track = frame.bounds.size.height - px(8.0) - thumb.size.height;
-                let offset = position.y - grab - frame.bounds.top() - px(4.0);
-                let share = f64::from((offset / track).clamp(0.0, 1.0));
+                let share = bar.thumb.share((position.y - bar.start).into(), grab);
                 self.position.row = share * frame.last_position;
                 cx.emit(ViewEvent::Scrolled);
                 cx.notify();
                 return;
             }
             Drag::Horizontal(grab) => {
-                let Some(thumb) = self.horizontal_thumb(&frame) else {
+                let Some(bar) = Self::horizontal_bar(&frame) else {
                     return;
                 };
-                let track = frame.text_bounds.size.width - px(20.0) - thumb.size.width;
-                let offset = position.x - grab - frame.text_bounds.left() - px(4.0);
-                let share = f64::from((offset / track).clamp(0.0, 1.0));
+                let share = bar.thumb.share((position.x - bar.start).into(), grab);
                 self.position.x = share * frame.widest_scroll;
                 cx.emit(ViewEvent::Scrolled);
                 cx.notify();
@@ -662,6 +648,20 @@ impl EditorView {
         is_on_it.then_some(link)
     }
 
+    /// The scroll bar at a place, and whether it is the one at the right.
+    fn bar_under(position: Point<Pixels>, frame: &Frame) -> Option<(TextBar, bool)> {
+        let (bounds, text) = (frame.bounds, frame.text_bounds);
+        let track = px(scroll::TRACK);
+        let at_right = position.x >= bounds.right() - track;
+        if at_right && let Some(bar) = Self::vertical_bar(frame) {
+            return Some((bar, true));
+        }
+        let at_bottom = position.y >= bounds.bottom() - track
+            && (text.left()..text.right()).contains(&position.x);
+        let bar = Self::horizontal_bar(frame).filter(|_| at_bottom)?;
+        Some((bar, false))
+    }
+
     /// What the pointer is over, if it is in the text or what belongs to it.
     fn what_is_under(
         &self,
@@ -670,11 +670,7 @@ impl EditorView {
         frame: &Frame,
         cx: &gpui::App,
     ) -> Over {
-        let on_bar = Self::vertical_thumb(frame)
-            .is_some_and(|thumb| position.x >= thumb.left() - px(5.0))
-            || self
-                .horizontal_thumb(frame)
-                .is_some_and(|thumb| position.y >= thumb.top() - px(3.0));
+        let on_bar = Self::bar_under(position, frame).is_some();
         let on_sign = frame.rows.iter().any(|row| {
             row.row.folded > 0 && row.row.is_last && Self::fold_sign(frame, row).contains(&position)
         });
@@ -707,18 +703,18 @@ impl EditorView {
             row.map_or(usize::MAX, |row| row.row.line)
         });
         // Scrollbars show when the mouse comes close to where they are.
-        let near_bars = is_over
-            && ((Self::vertical_thumb(frame).is_some()
-                && position.x > frame.bounds.right() - px(22.0))
-                || (self.horizontal_thumb(frame).is_some()
-                    && position.y > frame.bounds.bottom() - px(22.0)));
+        let corner = frame.bounds.bottom_right() - point(px(scroll::NEAR), px(scroll::NEAR));
+        let near_bars = [
+            is_over && position.x > corner.x && Self::vertical_bar(frame).is_some(),
+            is_over && position.y > corner.y && Self::horizontal_bar(frame).is_some(),
+        ];
         let over = match in_text {
             true => self.what_is_under(position, modifiers, frame, cx),
             false => Over::Text,
         };
         if self.hovered_line != hovered
             || self.near_bars != near_bars
-            || near_bars
+            || near_bars.contains(&true)
             || self.over != over
         {
             self.hovered_line = hovered;

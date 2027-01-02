@@ -24,6 +24,7 @@ use super::{EditorView, Kind, Tint, ViewEvent, map, mouse::Over, region};
 use crate::{
     assets::Icon,
     metrics::sign_size,
+    scroll::{self, Thumb},
     skin::{ActiveSkin, Look, Skin},
     state::AppState,
     ui,
@@ -33,6 +34,8 @@ use crate::{
 const NUMBER_GAP: f32 = 14.0;
 /// Space above the first line.
 const TOP: f32 = 8.0;
+/// How wide the caret is, which is beside a letter and not on it.
+const CARET: f64 = 2.0;
 /// Rows longer than this are measured out in characters, and only what can be
 /// seen is shaped.
 const LONG_ROW: usize = 6_000;
@@ -139,7 +142,8 @@ fn paint_hint(
 /// What was last drawn, for finding out what is under the mouse.
 pub struct Frame {
     pub bounds: Bounds<Pixels>,
-    /// Where text can be seen: right of the gutter and left of the map.
+    /// Where text can be seen: right of the gutter, left of the map, and without
+    /// the room that scroll bars have for themselves.
     pub text_bounds: Bounds<Pixels>,
     pub map_bounds: Option<Bounds<Pixels>>,
     /// Where what is scrolled to in a line is. Everything is measured from
@@ -210,6 +214,29 @@ impl Frame {
             point(self.origin_x + row.x_of(offset), row.y),
             size(px(2.0), self.line_height),
         ))
+    }
+
+    /// The text and its gutter.
+    fn page(&self) -> Bounds<Pixels> {
+        Bounds::from_corners(self.bounds.origin, self.text_bounds.bottom_right())
+    }
+
+    /// The room that the bar at the right has for itself, and the one below. A
+    /// map does without the first.
+    fn rooms_for_bars(&self) -> [Option<Bounds<Pixels>>; 2] {
+        let (bounds, page) = (self.bounds, self.page());
+        let beside = Bounds::from_corners(page.top_right(), bounds.bottom_right());
+        let below = point(page.right(), bounds.bottom());
+        let below = Bounds::from_corners(page.bottom_left(), below);
+        [
+            (self.map_bounds.is_none() && beside.size.width > px(0.0)).then_some(beside),
+            (below.size.height > px(0.0)).then_some(below),
+        ]
+    }
+
+    /// How many rows there is room for, whole ones and not.
+    pub fn rows_high(&self) -> f64 {
+        f64::from(f32::from(self.text_bounds.size.height) / f32::from(self.line_height))
     }
 
     /// The offsets that are on screen, roughly.
@@ -336,6 +363,7 @@ impl EditorView {
         let line_height = measure.line_height;
         let buffer = self.buffer.clone();
         let line_count = buffer.read(cx).document.text().line_count();
+        let line_count = line_count.max(self.beside.lines);
 
         let gutter = if is_field {
             px(0.0)
@@ -355,13 +383,17 @@ impl EditorView {
         let has_map =
             self.kind == Kind::Page && settings.document_map && bounds.size.width > px(map::FROM);
         let map_width = if has_map { px(map::WIDTH) } else { px(0.0) };
-        let text_bounds = Bounds::from_corners(
-            point(bounds.left() + gutter, bounds.top()),
-            point(bounds.right() - map_width, bounds.bottom()),
-        );
         let right_gap = if is_field { px(2.0) } else { px(14.0) };
-        let text_width = (text_bounds.size.width - text_left - right_gap).max(px(20.0));
-        self.rewrap(text_width, is_new, cx);
+        // Bars that are always there have room of their own, so that nothing is
+        // below them.
+        let keeps_bars = !is_field && !scroll::hides(cx);
+        let track = |is_there: bool| px(if is_there { scroll::TRACK } else { 0.0 });
+        let may_have_bar = keeps_bars && !has_map;
+        let width_beside = |has_bar: bool| {
+            let others = gutter + text_left + right_gap + map_width + track(has_bar);
+            (bounds.size.width - others).max(px(20.0))
+        };
+        self.rewrap(width_beside(may_have_bar), is_new, cx);
 
         let top_padding = if is_field {
             ((bounds.size.height - line_height) / 2.0).max(px(0.0))
@@ -370,10 +402,30 @@ impl EditorView {
         };
         let document = &buffer.read(cx).document;
         let text = document.text().clone();
+        let longest = self.longest_width(&text, cx).max(self.beside.longest);
         let display = self.editor.display();
         let row_count = display.row_count();
-        let rows_high =
-            f64::from(f32::from(bounds.size.height - top_padding) / f32::from(line_height));
+        let rows_above = |has_bar: bool| {
+            let height = bounds.size.height - top_padding - track(has_bar);
+            f64::from(f32::from(height) / f32::from(line_height))
+        };
+        // Wrapped text needs none below, and does not change its width with what
+        // is in it. Otherwise each of them takes room from the other.
+        let (mut bar_beside, mut bar_below) = (may_have_bar, false);
+        if !display.is_wrapped() {
+            bar_beside = false;
+            for _ in 0..2 {
+                let width = f64::from(f32::from(width_beside(bar_beside)));
+                bar_below = keeps_bars && longest + CARET > width;
+                bar_beside = may_have_bar && row_count as f64 > rows_above(bar_below);
+            }
+        }
+        let text_bounds = Bounds::from_corners(
+            point(bounds.left() + gutter, bounds.top()),
+            bounds.bottom_right() - point(map_width + track(bar_beside), track(bar_below)),
+        );
+        let text_width = width_beside(bar_beside);
+        let rows_high = rows_above(bar_below);
         let fits = row_count as f64 <= rows_high;
         let last_position = if is_field || fits {
             0.0
@@ -413,22 +465,18 @@ impl EditorView {
             .collect();
         let is_wrapped = display.is_wrapped();
         let width = f64::from(f32::from(text_width));
-        // Room for the caret, and some air after text that is wider than the page.
-        let caret = 2.0;
-        let room = if is_field { caret } else { cell * 6.0 };
-        let reach = |widest: f64| match widest + caret <= width {
+        // Some air after text that is wider than the page.
+        let room = if is_field { CARET } else { cell * 6.0 };
+        let reach = |widest: f64| match widest + CARET <= width {
             fits if fits || is_wrapped => 0.0,
             _ => widest + room - width,
         };
-        let mut widest = match is_empty {
-            true => 0.0,
-            false => self.longest_width(&text, cx),
-        };
-        widest = ends.iter().copied().fold(widest, f64::max);
+        let mut widest = ends.iter().copied().fold(longest, f64::max);
         self.position.x = self.position.x.clamp(0.0, reach(widest));
         if self.position != before && !is_field {
             cx.emit(ViewEvent::Scrolled);
         }
+        self.show_bars(cx);
         let scrolled = (self.position.x * scale).round() / scale;
 
         let mut laid_out = Vec::with_capacity(rows.len());
@@ -462,6 +510,20 @@ impl EditorView {
                 end,
             });
         }
+        let is_wider = widest > longest;
+        if is_wider {
+            // It should not be forgotten once it is out of sight, or the text
+            // would move sideways.
+            self.wider = (buffer.read(cx).document.revision(), widest);
+        }
+        let needs_bar = is_wider && keeps_bars && !bar_below && reach(widest) > 0.0;
+        let is_other_behind = self.kind == Kind::Side && (is_wider || is_new);
+        if needs_bar || is_other_behind {
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |_, cx| cx.notify());
+            });
+        }
         let same_text = self.same_text_in(&text, &laid_out, cx);
 
         let map_bounds = has_map.then(|| {
@@ -488,6 +550,10 @@ impl EditorView {
             top_padding,
             font_size: measure.size,
         });
+        #[cfg(test)]
+        for room in frame.rooms_for_bars().into_iter().flatten() {
+            scroll::note_room(room, window);
+        }
         self.frame = Some(frame.clone());
         frame
     }
@@ -609,7 +675,12 @@ impl EditorView {
             self.paint_field(frame, placeholder, &skin, window, cx);
             return;
         }
-        self.paint_page(frame, &skin, window, cx);
+        let on_page = Some(ContentMask {
+            bounds: frame.page(),
+        });
+        window.with_content_mask(on_page, |window| {
+            self.paint_page(frame, &skin, window, cx);
+        });
         if self.editor.display().is_empty() {
             let origin = point(frame.origin_x, frame.y_of(0.0));
             let room = (frame.text_bounds.right() - origin.x).max(px(0.0));
@@ -627,7 +698,9 @@ impl EditorView {
                 self.paint_carets(frame, &skin, window);
             },
         );
-        self.paint_gutter(frame, &skin, window, cx);
+        window.with_content_mask(on_page, |window| {
+            self.paint_gutter(frame, &skin, window, cx);
+        });
         if let Some(bounds) = frame.map_bounds {
             self.paint_map(bounds, frame, &skin, window, cx);
         }
@@ -673,9 +746,9 @@ impl EditorView {
 
     /// What is behind everything: the line with the caret, ruled lines.
     fn paint_page(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &mut Context<Self>) {
-        let width = frame.text_bounds.right() - frame.bounds.left();
+        let page = frame.page();
         let across = |y: Pixels, height: Pixels| {
-            Bounds::new(point(frame.bounds.left(), y), size(width, height))
+            Bounds::new(point(page.left(), y), size(page.size.width, height))
         };
         let pixel = px(1.0 / window.scale_factor()).max(px(0.5));
         if let Some(differences) = &self.differences {
@@ -713,7 +786,7 @@ impl EditorView {
         if skin.is_ruled {
             // Like real paper, the lines go on below the text.
             let mut y = frame.y_of(frame.top.floor() - 1.0) + frame.line_height;
-            while y < frame.bounds.bottom() {
+            while y < page.bottom() {
                 window.paint_quad(fill(across(y - pixel, pixel), skin.rule));
                 y += frame.line_height;
             }
@@ -1302,60 +1375,80 @@ impl EditorView {
 
     // ----- scrollbars --------------------------------------------------------------------
 
-    /// The vertical thumb, unless the map does its job.
-    pub(super) fn vertical_thumb(frame: &Frame) -> Option<Bounds<Pixels>> {
-        if frame.map_bounds.is_some() || frame.last_position <= 0.0 {
+    /// The bar at the right, unless the map does its job.
+    pub(super) fn vertical_bar(frame: &Frame) -> Option<TextBar> {
+        if frame.map_bounds.is_some() {
             return None;
         }
-        let track = f32::from(frame.bounds.size.height) - 8.0;
-        let rows = f64::from(f32::from(frame.bounds.size.height) / f32::from(frame.line_height));
-        let share = (rows / (frame.last_position + rows)) as f32;
-        let length = (track * share).max(32.0).min(track);
-        let offset = (frame.top / frame.last_position) as f32 * (track - length);
-        Some(Bounds::new(
-            point(
-                frame.bounds.right() - px(11.0),
-                frame.bounds.top() + px(4.0 + offset),
+        let bounds = frame.bounds;
+        let track = f32::from(frame.text_bounds.size.height) - 2.0 * scroll::INSET;
+        let thumb = Thumb::new(track, frame.rows_high(), frame.last_position, frame.top)?;
+        let start = bounds.top() + px(scroll::INSET);
+        let across = bounds.right() - px(scroll::INSET + scroll::THICK);
+        Some(TextBar {
+            thumb,
+            start,
+            place: Bounds::new(
+                point(across, start + px(thumb.start)),
+                size(px(scroll::THICK), px(thumb.length)),
             ),
-            size(px(7.0), px(length)),
-        ))
+        })
     }
 
-    pub(super) fn horizontal_thumb(&self, frame: &Frame) -> Option<Bounds<Pixels>> {
-        if self.is_field() || frame.widest_scroll <= 0.0 {
-            return None;
-        }
-        let width = f32::from(frame.text_bounds.size.width);
-        let track = width - 20.0;
-        let share = f64::from(width) / (f64::from(width) + frame.widest_scroll);
-        let length = (track * share as f32).max(32.0).min(track);
-        let offset = (self.position.x / frame.widest_scroll) as f32 * (track - length);
-        Some(Bounds::new(
-            point(
-                frame.text_bounds.left() + px(4.0 + offset),
-                frame.bounds.bottom() - px(11.0),
+    /// The bar at the bottom.
+    pub(super) fn horizontal_bar(frame: &Frame) -> Option<TextBar> {
+        let (bounds, text) = (frame.bounds, frame.text_bounds);
+        // Both of them over the text should not meet in the corner.
+        let is_shared = frame.map_bounds.is_none() && text.right() == bounds.right();
+        let others = if is_shared {
+            scroll::TRACK
+        } else {
+            scroll::INSET
+        };
+        let width = f32::from(text.size.width);
+        let track = width - scroll::INSET - others;
+        let thumb = Thumb::new(track, width.into(), frame.widest_scroll, frame.scrolled)?;
+        let start = text.left() + px(scroll::INSET);
+        let down = bounds.bottom() - px(scroll::INSET + scroll::THICK);
+        Some(TextBar {
+            thumb,
+            start,
+            place: Bounds::new(
+                point(start + px(thumb.start), down),
+                size(px(thumb.length), px(scroll::THICK)),
             ),
-            size(px(length), px(7.0)),
-        ))
+        })
     }
 
     fn paint_scrollbars(&self, frame: &Frame, skin: &Skin, window: &mut Window, cx: &App) {
-        let strength = self.bar_strength(cx);
-        if strength <= 0.0 {
-            return;
+        let bars = [Self::vertical_bar(frame), Self::horizontal_bar(frame)];
+        // Lines set off the room that they have for themselves.
+        let [beside, below] = frame.rooms_for_bars();
+        if let Some(room) = beside.filter(|_| bars[0].is_some()) {
+            let edge = Bounds::new(room.origin, size(px(1.0), room.size.height));
+            window.paint_quad(fill(edge, skin.line));
         }
-        let mouse = window.mouse_position();
-        for thumb in [Self::vertical_thumb(frame), self.horizontal_thumb(frame)]
-            .into_iter()
-            .flatten()
-        {
-            let is_near = thumb.dilate(px(5.0)).contains(&mouse);
-            let color = skin
-                .ink_faint
-                .opacity(if is_near { 0.7 } else { 0.38 } * strength);
-            window.paint_quad(fill(thumb, color).corner_radii(px(3.5)));
+        if let Some(room) = below {
+            let edge = Bounds::new(room.origin, size(room.size.width, px(1.0)));
+            window.paint_quad(fill(edge, skin.line));
+        }
+        for (bar, strength) in bars.into_iter().zip(self.strength_of_bars(cx)) {
+            let Some(bar) = bar.filter(|_| strength > 0.0) else {
+                continue;
+            };
+            let color = scroll::color(strength, scroll::is_at(bar.place, window), skin);
+            let quad = fill(bar.place, color).corner_radii(px(scroll::THICK / 2.0));
+            window.paint_quad(quad);
         }
     }
+}
+
+/// A scroll bar of the text.
+pub(super) struct TextBar {
+    pub thumb: Thumb,
+    /// Where its track starts, from the top or from the left.
+    pub start: Pixels,
+    pub place: Bounds<Pixels>,
 }
 
 pub(super) fn number_scale() -> f32 {

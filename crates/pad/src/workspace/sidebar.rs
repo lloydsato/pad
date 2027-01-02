@@ -27,6 +27,7 @@ use crate::{
     editor::{EditorView, ViewEvent},
     menu::Line,
     palette::Mode,
+    scroll,
     skin::{ActiveSkin, Skin},
     ui::{self, EDGE, Named, Spoken, Watched},
 };
@@ -881,8 +882,9 @@ impl Sidebar {
             .items_center()
             .h(px(TITLE))
             .pt(px(8.0))
-            .pl(px(2.0 * EDGE))
-            .pr(px(10.0))
+            .mx(px(EDGE))
+            .pl(px(EDGE))
+            .pr(px(2.0))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(skin.ink_soft)
@@ -895,10 +897,9 @@ impl Sidebar {
             })
             .child(div().flex_1().truncate().child(text.clone()))
             .when(has_keyboard, |this| {
-                let ring = div().absolute().top(px(6.0)).bottom_0();
-                let ring = ring.left(px(EDGE)).right(px(EDGE)).rounded(px(6.0));
-                this.aria_active_descendant()
-                    .child(ring.shadow(ui::focus_ring(skin)))
+                let ring = div().absolute().top(px(6.0)).bottom_0().left_0().right_0();
+                let ring = ring.rounded(px(6.0)).shadow(ui::focus_ring(skin));
+                this.aria_active_descendant().child(ring)
             })
             .when_some(folder, |this, folder| {
                 let workspace = self.workspace.clone();
@@ -1315,7 +1316,14 @@ impl Render for Sidebar {
                     .child(field),
             )
         })
-        .child(div().flex_1().min_h_0().child(list))
+        .child(
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .child(scroll::bar("bar", &scroll).in_gap()),
+        )
         .when(self.section == Section::Files && !has_folder, |this| {
             let what = commands::find("open-folder")
                 .expect("it exists")

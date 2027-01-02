@@ -36,7 +36,7 @@ use crate::{
     buffer::Buffer,
     editor::{EditorView, Run},
     menu::Line,
-    question,
+    question, scroll,
     skin::ActiveSkin,
     state::{self, AppState, State},
     ui::{self, EDGE, Spoken},
@@ -78,6 +78,7 @@ pub struct FileSearch {
     searched: Option<(Wanted, Search)>,
     is_replacing: bool,
     problem: Option<SharedString>,
+    scroll: gpui::ScrollHandle,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -116,6 +117,7 @@ impl FileSearch {
             searched: None,
             is_replacing: false,
             problem: None,
+            scroll: gpui::ScrollHandle::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -732,7 +734,7 @@ impl Render for FileSearch {
             Place::Folder(folder) => place.tooltip(ui::tooltip(readable_path(folder), None)),
             _ => place,
         };
-        div()
+        let form = div()
             .id("file-search")
             .flex()
             .flex_col()
@@ -743,6 +745,7 @@ impl Render for FileSearch {
             .pt(px(4.0))
             .pb(px(EDGE))
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .text_color(skin.ink)
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
@@ -815,7 +818,12 @@ impl Render for FileSearch {
                     .text_size(px(12.0))
                     .text_color(skin.on_removed)
                     .child(problem)
-            }))
+            }));
+        div()
+            .relative()
+            .size_full()
+            .child(form)
+            .child(scroll::bar("bar", &self.scroll).in_gap())
     }
 }
 

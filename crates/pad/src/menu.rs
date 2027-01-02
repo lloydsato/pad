@@ -11,7 +11,7 @@ use gpui::{
 use crate::{
     assets::Icon,
     commands::{self, MenuLine, What},
-    frame,
+    frame, scroll,
     skin::ActiveSkin,
     state::AppState,
     ui::{self, Named, Spoken, Watched},
@@ -485,116 +485,126 @@ impl Menu {
             .text_size(px(13.0))
             .shadow(ui::floating(&skin))
             .child(
-                content.children(lines.into_iter().enumerate().map(|(index, line)| {
-                    let is_chosen = self.chosen == Some(index)
-                        || self
-                            .submenu
-                            .as_ref()
-                            .is_some_and(|(open, ..)| *open == index);
-                    let has_keyboard = self.chosen == Some(index);
-                    let row = |title: SharedString, spoken: String, is_disabled: bool| {
-                        div()
-                            .id(index)
-                            .role(Role::MenuItem)
-                            .known_as(title)
-                            .aria_label(spoken)
-                            .aria_position_in_set(places[index])
-                            .when(has_keyboard, |this| this.aria_active_descendant())
-                            .flex()
-                            .items_center()
-                            .gap(px(8.0))
-                            .h(px(26.0))
-                            .px(px(9.0))
-                            .rounded(px(6.0))
-                            .when(is_disabled, |this| {
-                                this.text_color(skin.ink_faint)
-                                    .opacity(0.75)
-                                    .fact(|node| node.set_disabled())
-                            })
-                            .when(is_chosen && !is_disabled, |this| {
-                                this.bg(skin.accent).text_color(skin.on_accent)
-                            })
-                    };
-                    match line {
-                        Line::Separator => div()
-                            .my(px(5.0))
-                            .mx(px(9.0))
-                            .h(px(1.0))
-                            .bg(skin.line)
-                            .into_any_element(),
-                        Line::Item(item) => {
-                            row(item.title.clone(), item.spoken(), item.is_disabled)
-                                .when(item.is_checked, |this| {
-                                    this.role(Role::MenuItemCheckBox).aria_toggled(true.into())
-                                })
-                                .when_some(item.keys.as_deref(), |this, keys| {
-                                    this.aria_keyshortcuts(ui::spoken_keys(keys))
-                                })
-                                .when(has_checks, |this| {
-                                    this.child(div().w(px(14.0)).when(item.is_checked, |this| {
-                                        this.child(Icon::Check.sized(14.0))
-                                    }))
-                                })
-                                .child(div().flex_1().truncate().child(item.title.clone()))
-                                .children(item.keys.as_ref().map(|keys| {
-                                    div()
-                                        .pl(px(20.0))
-                                        .text_color(if is_chosen {
-                                            skin.on_accent
-                                        } else {
-                                            skin.ink_faint
+                div()
+                    .relative()
+                    .child(
+                        content.children(lines.into_iter().enumerate().map(|(index, line)| {
+                            let is_chosen = self.chosen == Some(index)
+                                || self
+                                    .submenu
+                                    .as_ref()
+                                    .is_some_and(|(open, ..)| *open == index);
+                            let has_keyboard = self.chosen == Some(index);
+                            let row = |title: SharedString, spoken: String, is_disabled: bool| {
+                                div()
+                                    .id(index)
+                                    .role(Role::MenuItem)
+                                    .known_as(title)
+                                    .aria_label(spoken)
+                                    .aria_position_in_set(places[index])
+                                    .when(has_keyboard, |this| this.aria_active_descendant())
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .h(px(26.0))
+                                    .px(px(9.0))
+                                    .rounded(px(6.0))
+                                    .when(is_disabled, |this| {
+                                        this.text_color(skin.ink_faint)
+                                            .opacity(0.75)
+                                            .fact(|node| node.set_disabled())
+                                    })
+                                    .when(is_chosen && !is_disabled, |this| {
+                                        this.bg(skin.accent).text_color(skin.on_accent)
+                                    })
+                            };
+                            match line {
+                                Line::Separator => div()
+                                    .my(px(5.0))
+                                    .mx(px(9.0))
+                                    .h(px(1.0))
+                                    .bg(skin.line)
+                                    .into_any_element(),
+                                Line::Item(item) => {
+                                    row(item.title.clone(), item.spoken(), item.is_disabled)
+                                        .when(item.is_checked, |this| {
+                                            this.role(Role::MenuItemCheckBox)
+                                                .aria_toggled(true.into())
                                         })
-                                        .child(ui::readable_keys(keys).join(" "))
-                                }))
-                                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                                    match hovered {
-                                        true => this.point_at(index, window, cx),
-                                        false => this.point_away(index, cx),
-                                    }
-                                }))
-                                .on_press(cx.listener(move |this, _, window, cx| {
-                                    this.choose(index, window, cx);
-                                }))
-                                .into_any_element()
-                        }
-                        Line::Submenu { title, lines } => {
-                            let spoken =
-                                ui::spoken_with(title.clone(), &[ui::open_state("submenu")]);
-                            row(title.clone(), spoken, lines.is_empty())
-                                .aria_expanded(
-                                    self.submenu
-                                        .as_ref()
-                                        .is_some_and(|(open, ..)| *open == index),
-                                )
-                                .relative()
-                                .when(has_checks, |this| this.child(div().w(px(14.0))))
-                                .child(div().flex_1().truncate().child(title))
-                                .child(Icon::ChevronRight.sized(13.0))
-                                .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
-                                    match hovered {
-                                        true => this.point_at(index, window, cx),
-                                        false => this.point_away(index, cx),
-                                    }
-                                }))
-                                .on_press(cx.listener(
-                                    move |this, event: &ClickEvent, window, cx| {
-                                        match event.is_keyboard() {
-                                            true => this.choose(index, window, cx),
-                                            // The pointer is not in there yet.
-                                            false => this.turn_to(index, window, cx),
-                                        }
-                                    },
-                                ))
-                                .children(
-                                    self.submenu
-                                        .as_ref()
-                                        .filter(|(open, ..)| *open == index)
-                                        .map(|(_, menu, _)| ui::submenu(menu.clone())),
-                                )
-                                .into_any_element()
-                        }
-                    }
-                })),
+                                        .when_some(item.keys.as_deref(), |this, keys| {
+                                            this.aria_keyshortcuts(ui::spoken_keys(keys))
+                                        })
+                                        .when(has_checks, |this| {
+                                            this.child(
+                                                div().w(px(14.0)).when(item.is_checked, |this| {
+                                                    this.child(Icon::Check.sized(14.0))
+                                                }),
+                                            )
+                                        })
+                                        .child(div().flex_1().truncate().child(item.title.clone()))
+                                        .children(item.keys.as_ref().map(|keys| {
+                                            div()
+                                                .pl(px(20.0))
+                                                .text_color(if is_chosen {
+                                                    skin.on_accent
+                                                } else {
+                                                    skin.ink_faint
+                                                })
+                                                .child(ui::readable_keys(keys).join(" "))
+                                        }))
+                                        .on_hover(cx.listener(
+                                            move |this, hovered: &bool, window, cx| match hovered {
+                                                true => this.point_at(index, window, cx),
+                                                false => this.point_away(index, cx),
+                                            },
+                                        ))
+                                        .on_press(cx.listener(move |this, _, window, cx| {
+                                            this.choose(index, window, cx);
+                                        }))
+                                        .into_any_element()
+                                }
+                                Line::Submenu { title, lines } => {
+                                    let spoken = ui::spoken_with(
+                                        title.clone(),
+                                        &[ui::open_state("submenu")],
+                                    );
+                                    row(title.clone(), spoken, lines.is_empty())
+                                        .aria_expanded(
+                                            self.submenu
+                                                .as_ref()
+                                                .is_some_and(|(open, ..)| *open == index),
+                                        )
+                                        .relative()
+                                        .when(has_checks, |this| this.child(div().w(px(14.0))))
+                                        .child(div().flex_1().truncate().child(title))
+                                        .child(Icon::ChevronRight.sized(13.0))
+                                        .on_hover(cx.listener(
+                                            move |this, hovered: &bool, window, cx| match hovered {
+                                                true => this.point_at(index, window, cx),
+                                                false => this.point_away(index, cx),
+                                            },
+                                        ))
+                                        .on_press(cx.listener(
+                                            move |this, event: &ClickEvent, window, cx| {
+                                                match event.is_keyboard() {
+                                                    true => this.choose(index, window, cx),
+                                                    // The pointer is not in there yet.
+                                                    false => this.turn_to(index, window, cx),
+                                                }
+                                            },
+                                        ))
+                                        .children(
+                                            self.submenu
+                                                .as_ref()
+                                                .filter(|(open, ..)| *open == index)
+                                                .map(|(_, menu, _)| ui::submenu(menu.clone())),
+                                        )
+                                        .into_any_element()
+                                }
+                            }
+                        })),
+                    )
+                    .child(scroll::bar("bar", &self.scroll).in_popup()),
             )
     }
 }

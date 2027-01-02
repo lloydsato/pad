@@ -9,7 +9,7 @@ use gpui::{
 use pad_core::{
     LineEnding,
     editor::grouped,
-    settings::{Appearance, Invisibles, LanguageSettings, LineNumbers, Settings, Wrap},
+    settings::{Appearance, Invisibles, LanguageSettings, LineNumbers, ScrollBars, Settings, Wrap},
     theme::Theme,
 };
 
@@ -23,6 +23,21 @@ use crate::{
     skin::{ActiveSkin, Skin, hsla},
     state::{AppState, update_settings},
     ui::{self, Named, Spoken},
+};
+
+/// There is nothing to follow on a Linux desktop.
+const SCROLL_BARS: &[(ScrollBars, &str)] = if cfg!(any(target_os = "macos", target_os = "windows"))
+{
+    &[
+        (ScrollBars::System, "Like the system"),
+        (ScrollBars::Always, "Always"),
+        (ScrollBars::Scrolling, "When scrolling"),
+    ]
+} else {
+    &[
+        (ScrollBars::Always, "Always"),
+        (ScrollBars::Scrolling, "When scrolling"),
+    ]
 };
 
 type Change = Rc<dyn Fn(&mut Settings)>;
@@ -497,6 +512,18 @@ impl Preferences {
                 cx,
             )
             .words("minimap overview"),
+            choice(
+                "Scroll bars",
+                "In the text and beside lists. Hidden ones come back when the pointer is close.",
+                SCROLL_BARS,
+                |s| match s.scroll_bars {
+                    ScrollBars::System if SCROLL_BARS.len() == 2 => ScrollBars::Scrolling,
+                    chosen => chosen,
+                },
+                |s, value| s.scroll_bars = value,
+                cx,
+            )
+            .words("scrollbar thumb hide"),
             switch(
                 "Highlight the current line",
                 "A soft band behind the line you are on.",
@@ -1501,6 +1528,7 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> Stateful<Di
         .items_center()
         .gap(px(9.0))
         // Larger than what is in it, for the ring of the keyboard.
+        .w(px(width + 2.0 * TILE_RING))
         .m(px(-TILE_RING))
         .p(px(TILE_RING))
         .rounded(px(16.0))
@@ -1526,8 +1554,10 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> Stateful<Di
                 .child(picture),
         )
         .child(
+            // A long one may reach out a little, but not as far as the next.
             div()
-                .max_w(px(width + 2.0 * TILE_RING))
+                .flex_none()
+                .max_w(px(width + TILE_RING))
                 .truncate()
                 .text_size(px(12.5))
                 .when(is_on, |this| this.font_weight(FontWeight::SEMIBOLD))

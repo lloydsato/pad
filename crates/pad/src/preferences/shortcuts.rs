@@ -12,7 +12,7 @@ use crate::{
     commands::{self, Clash},
     macros,
     menu::{Closed, Line, Menu},
-    scripts,
+    scripts, scroll,
     skin::Skin,
     state::{AppState, update_settings},
     ui::{self, Named, Spoken},
@@ -237,11 +237,12 @@ impl Preferences {
         .track_focus(&self.list)
         .on_key_down(cx.listener(Self::on_list_key));
         ui::watches(div(), &self.page)
+            .relative()
             .flex_1()
             .min_h_0()
             .w_full()
-            .pb(px(8.0))
             .child(list)
+            .child(scroll::bar("bar", &self.scroll))
             .into_any_element()
     }
 

@@ -176,6 +176,7 @@ pub struct Workspace {
     /// What was closed last, newest at the end.
     closed: Vec<files::ClosedTab>,
     tab_scroll: ScrollHandle,
+    welcome_scroll: ScrollHandle,
     /// Stands for what the tabs looked like when the active one was brought into
     /// view last.
     tabs_look: u64,
@@ -298,6 +299,7 @@ impl Workspace {
             forward: Vec::new(),
             closed: Vec::new(),
             tab_scroll: ScrollHandle::new(),
+            welcome_scroll: ScrollHandle::new(),
             tabs_look: 0,
             focus,
             places: Places::new(cx),

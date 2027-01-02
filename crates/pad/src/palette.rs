@@ -35,7 +35,7 @@ use crate::{
     editor::{Chosen, EditorView, Run, ViewEvent, put_on_clipboard},
     frame, macros,
     menu::Closed,
-    scripts,
+    scripts, scroll,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
     ui::{self, Named, Spoken, Watched},
@@ -1092,82 +1092,76 @@ impl Palette {
             .aria_position_in_set(index)
             .named(item.spoken())
             .aria_selected(is_chosen)
-            .h(px(ROW))
-            .w_full()
-            .px(px(8.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .size_full()
+            .px(px(14.0))
+            .rounded(px(9.0))
+            .when(is_chosen, |this| {
+                this.bg(skin.accent).text_color(skin.on_accent)
+            })
+            .when(has_current, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .w(px(15.0))
+                        .when(item.is_current, |this| this.child(Icon::Check.sized(15.0))),
+                )
+            })
+            .when(has_icons, |this| {
+                this.child(
+                    div()
+                        .flex_none()
+                        .w(px(16.0))
+                        .text_color(soft)
+                        .children(item.icon.map(|icon| icon.sized(16.0))),
+                )
+            })
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
+                    .readable(&item.title)
+                    .child(StyledText::new(item.title.clone()).with_highlights(highlights)),
+            )
+            .child(
+                // Gives way long before the title does.
+                div()
                     .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .size_full()
-                    .px(px(14.0))
-                    .rounded(px(9.0))
-                    .when(is_chosen, |this| {
-                        this.bg(skin.accent).text_color(skin.on_accent)
-                    })
-                    .when(has_current, |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .w(px(15.0))
-                                .when(item.is_current, |this| this.child(Icon::Check.sized(15.0))),
-                        )
-                    })
-                    .when(has_icons, |this| {
-                        this.child(
-                            div()
-                                .flex_none()
-                                .w(px(16.0))
-                                .text_color(soft)
-                                .children(item.icon.map(|icon| icon.sized(16.0))),
-                        )
-                    })
+                    .flex_1()
+                    .flex_basis(gpui::auto())
+                    .flex_shrink(1000.0)
+                    .justify_end()
+                    .min_w_0()
                     .child(
                         div()
                             .min_w_0()
+                            .max_w(px(300.0))
                             .truncate()
-                            .readable(&item.title)
-                            .child(StyledText::new(item.title.clone()).with_highlights(highlights)),
-                    )
-                    .child(
-                        // Gives way long before the title does.
+                            .text_size(px(12.0))
+                            .text_color(soft)
+                            .child(item.detail.clone()),
+                    ),
+            )
+            .children(item.keys.as_ref().map(|keys| {
+                div().flex().flex_none().gap(px(3.0)).children(
+                    ui::readable_keys(keys).into_iter().map(|stroke| {
                         div()
                             .flex()
-                            .flex_1()
-                            .flex_basis(gpui::auto())
-                            .flex_shrink(1000.0)
-                            .justify_end()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .max_w(px(300.0))
-                                    .truncate()
-                                    .text_size(px(12.0))
-                                    .text_color(soft)
-                                    .child(item.detail.clone()),
-                            ),
-                    )
-                    .children(item.keys.as_ref().map(|keys| {
-                        div().flex().flex_none().gap(px(3.0)).children(
-                            ui::readable_keys(keys).into_iter().map(|stroke| {
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .min_w(px(20.0))
-                                    .h(px(20.0))
-                                    .px(px(6.0))
-                                    .rounded(px(5.0))
-                                    .bg(caps)
-                                    .text_color(soft)
-                                    .text_size(px(12.0))
-                                    .child(stroke)
-                            }),
-                        )
-                    })),
-            )
+                            .items_center()
+                            .justify_center()
+                            .min_w(px(20.0))
+                            .h(px(20.0))
+                            .px(px(6.0))
+                            .rounded(px(5.0))
+                            .bg(caps)
+                            .text_color(soft)
+                            .text_size(px(12.0))
+                            .child(stroke)
+                    }),
+                )
+            }))
             .on_mouse_move(cx.listener(move |this, _, window, cx| {
                 if this.chosen != index {
                     this.chosen = index;
@@ -1378,7 +1372,10 @@ impl Render for Palette {
             total,
             cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {
                 let skin = cx.skin();
-                range.map(|index| this.row(index, &skin, cx)).collect()
+                let boxed = |row| div().w_full().h(px(ROW)).px(px(8.0)).child(row);
+                range
+                    .map(|index| boxed(this.row(index, &skin, cx)))
+                    .collect()
             }),
         )
         .track_scroll(&self.scroll)
@@ -1476,8 +1473,10 @@ impl Render for Palette {
                         .role(Role::ListBox)
                         .aria_label("Results")
                         .aria_size_of_set(total)
+                        .relative()
                         .py(px(8.0))
-                        .child(list),
+                        .child(list)
+                        .child(scroll::bar_of_rows("bar", &self.scroll).in_gap()),
                 )
             })
             .when(is_empty, |this| {

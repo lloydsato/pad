@@ -19,6 +19,7 @@ mod preferences;
 mod problems;
 mod question;
 mod scripts;
+mod scroll;
 mod skin;
 mod state;
 mod system;

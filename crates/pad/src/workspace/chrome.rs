@@ -19,7 +19,7 @@ use crate::{
     editor::{EditorView, MAP_FROM},
     frame, macros,
     menu::Line,
-    problems, question,
+    problems, question, scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
     ui::{self, Named, Rounding, Spoken, Watched},
@@ -737,7 +737,12 @@ impl Workspace {
             ..Rounding::all(RADIUS)
         };
         let content = if self.tabs.is_empty() {
-            self.welcome(&skin, cx).into_any_element()
+            div()
+                .relative()
+                .size_full()
+                .child(self.welcome(&skin, cx))
+                .child(scroll::bar("welcome-bar", &self.welcome_scroll))
+                .into_any_element()
         } else {
             self.panes(width, window, cx)
         };
@@ -890,6 +895,8 @@ impl Workspace {
             dragged
         };
         let focus = &self.places.edges[edge as usize];
+        // The bar of the list in the sidebar is right beside its edge.
+        let before = if edge == Edge::Sidebar { -1.0 } else { -3.0 };
         // It ends where the corners of the page begin.
         let is_in_use = ui::shows_focus(focus, window) || self.is_dragged(edge, cx);
         let hovered = skin.accent.opacity(if is_in_use { 1.0 } else { 0.5 });
@@ -900,7 +907,7 @@ impl Workspace {
                 if is_vertical {
                     this.top(px(RADIUS))
                         .bottom(px(RADIUS))
-                        .left(px(2.0))
+                        .left(px(-1.0 - before))
                         .w(px(3.0))
                 } else {
                     this.left(px(RADIUS))
@@ -948,7 +955,7 @@ impl Workspace {
                 if is_vertical {
                     this.top_0()
                         .bottom_0()
-                        .left(px(-3.0))
+                        .left(px(before))
                         .w(px(7.0))
                         .cursor(CursorStyle::ResizeLeftRight)
                 } else {
@@ -1373,13 +1380,15 @@ impl Workspace {
             .flex_col()
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.welcome_scroll)
             .text_size(px(13.0))
             .child(
                 div()
                     .m_auto()
-                    .w(px(440.0))
+                    .w(px(420.0 + 2.0 * scroll::TRACK))
                     .max_w_full()
-                    .p(px(10.0))
+                    .px(px(scroll::TRACK))
+                    .py(px(10.0))
                     .flex_none()
                     .flex()
                     .flex_col()

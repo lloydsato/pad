@@ -21,6 +21,7 @@ use pad_core::{
 use super::{EditorView, ViewEvent};
 use crate::{
     macros::{self, Step},
+    scroll,
     skin::ActiveSkin,
     state::AppState,
     ui::{self, Named, Spoken, Watched},
@@ -711,6 +712,7 @@ impl EditorView {
         )
         .track_scroll(&offers.scroll)
         .h(px(rows * ROW));
+        let bar = scroll::bar_of_rows("bar", &offers.scroll).in_popup();
         let popup = div()
             .id("offers")
             .above_the_rest()
@@ -733,7 +735,7 @@ impl EditorView {
                     .absolute()
                     .announces(format!("Suggestion: {chosen}"))
             }))
-            .child(list);
+            .child(div().relative().child(list).child(bar));
         let (view, start) = (cx.entity(), offers.word.start);
         let popup = ui::placed(popup, move |_, needed, room, cx| {
             // By now the text has its new place.

@@ -16,9 +16,10 @@ use super::{GoTo, Workspace, readable_path};
 use crate::{
     assets::Icon,
     buffer::Buffer,
+    scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Spoken, Watched},
+    ui::{self, EDGE, Named, Spoken, Watched},
 };
 
 const GROUP: f32 = 28.0;
@@ -372,7 +373,8 @@ impl Results {
             .items_center()
             .gap(px(8.0))
             .h(px(GROUP))
-            .mx(px(8.0))
+            .ml(px(EDGE))
+            .mr(px(beside(cx)))
             .px(px(10.0))
             .rounded(px(6.0))
             .text_size(px(13.0))
@@ -452,7 +454,8 @@ impl Results {
             .items_center()
             .gap(px(14.0))
             .h(px(LINE))
-            .mx(px(8.0))
+            .ml(px(EDGE))
+            .mr(px(beside(cx)))
             .px(px(10.0))
             .rounded(px(6.0))
             .font_family(SharedString::from(cx.settings().font.clone()))
@@ -481,11 +484,19 @@ impl Results {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
+                    .truncate()
                     .child(StyledText::new(text).with_highlights(highlights)),
             )
             .into_any_element()
+    }
+}
+
+/// Between the rows and the edge, where a bar that is always there has room.
+fn beside(cx: &App) -> f32 {
+    if scroll::hides(cx) {
+        EDGE
+    } else {
+        scroll::TRACK
     }
 }
 
@@ -582,6 +593,14 @@ impl Render for Results {
                         .on_press(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             )
-            .child(div().flex_1().min_h_0().w_full().pb(px(6.0)).child(list))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(list)
+                    .child(scroll::bar("bar", &scroll)),
+            )
     }
 }

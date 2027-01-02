@@ -399,9 +399,7 @@ impl CompareView {
         let side = &self.sides[0];
         let position = {
             let side = side.read(cx);
-            let shown = side.frame().map_or(30.0, |frame| {
-                f64::from(f32::from(frame.bounds.size.height) / f32::from(frame.line_height))
-            });
+            let shown = side.frame().map_or(30.0, |frame| frame.rows_high());
             let mut position = side.position();
             let is_seen = rows.start as f64 >= position.row + 1.0
                 && (rows.end as f64) < position.row + shown - 1.0;
@@ -791,6 +789,7 @@ impl Focusable for CompareView {
 impl Render for CompareView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
+        EditorView::align(&self.sides, cx);
         let side = |index: usize| {
             div()
                 .id(("side", index))
