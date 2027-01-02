@@ -14,45 +14,60 @@ Start-Process $Installer "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
 $folder = "$env:LOCALAPPDATA\Programs\Pad"
 $right = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Right
 function Handle { [IntPtr](Get-PadWindow | Select-Object -First 1).Current.NativeWindowHandle }
-function Say-What([int]$x, [int]$y) {
-    $at = ([long]$y -shl 32) -bor [long]$x
-    $there = [Pad.Ask]::WindowFromPoint($at)
+
+Add-Type -Namespace Pad -Name More -MemberDefinition @"
+[StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; public override string ToString() { return Left + "," + Top + " to " + Right + "," + Bottom; } }
+[DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr window, ref long point);
+[DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr window, out Rect rect);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int how);
+[DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint what);
+[DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int what, out Rect rect, int size);
+"@
+function Name-At([int]$x, [int]$y) {
+    $there = [Pad.More]::GetAncestor([Pad.Ask]::WindowFromPoint(([long]$y -shl 32) -bor [long]$x), 2)
     $name = [System.Text.StringBuilder]::new(200)
     [Pad.Ask]::GetClassName($there, $name, 200) | Out-Null
-    $now = [long]0
-    [Pad.Ask]::GetCursorPos([ref]$now) | Out-Null
-    $hit = [Pad.Ask]::SendMessage((Handle), 0x84, [IntPtr]::Zero, [IntPtr](($y -shl 16) -bor $x))
-    Write-Host "        $x,$y`: window $there ($name), ours $(Handle), in front $([Pad.Ask]::GetForegroundWindow()), it says $hit, the mouse is at $($now -band 0xffffffff),$($now -shr 32)"
+    "$name"
 }
-function Try-It([string]$what, [scriptblock]$do) {
+function Look([string]$what, [IntPtr]$window) {
     Write-Host "== $what"
-    Start-Process "$folder\pad.exe"
-    Soon 20 { Get-PadWindow } | Out-Null
+    [Pad.More]::ShowWindow($window, 3) | Out-Null
     Start-Sleep 2
-    [Pad.Hands]::MoveWindow((Handle), 120, 60, 1280, 800, $true) | Out-Null
-    Start-Sleep 1
-    try { & $do } catch { Write-Host "        $_" }
-    if (Soon 4 { -not (Get-Process pad -ErrorAction SilentlyContinue) }) { Write-Host "   closed"; return }
-    Write-Host "   STILL THERE"
-    Told | Select-String "FOCUSED" | Write-Host
+    $rect = [Pad.More+Rect]::new()
+    [Pad.More]::GetWindowRect($window, [ref]$rect) | Out-Null
+    Write-Host "        window $rect"
+    [Pad.More]::GetClientRect($window, [ref]$rect) | Out-Null
+    $at = [long]0
+    [Pad.More]::ClientToScreen($window, [ref]$at) | Out-Null
+    Write-Host "        inside $rect from $([int]($at -band 0xffffffff)),$([int]($at -shr 32))"
+    [Pad.More]::DwmGetWindowAttribute($window, 9, [ref]$rect, 16) | Out-Null
+    Write-Host "        frame $rect"
+    Write-Host "        region $([Pad.More]::GetWindowRgnBox($window, [ref]$rect)) $rect"
+    foreach ($x in 0, 900, 1919) { Write-Host "        at $x`: $((0..3 | ForEach-Object { Name-At $x $_ }) -join ' | ')" }
+    foreach ($y in 500) { Write-Host "        left and right: $(Name-At 0 $y) | $(Name-At 1919 $y), below $((1030..1033 | ForEach-Object { Name-At 900 $_ }) -join ' | ')" }
     Take-Picture ($what -replace "[^a-z0-9]+", "-") 0
-    Get-Process pad -ErrorAction SilentlyContinue | Stop-Process
-    Start-Sleep 1
 }
-function Click-Slowly([int]$x, [int]$y) {
-    Move-Mouse $x $y
-    Say-What $x $y
-    Use-Mouse 2
-    Say-What $x $y
-    Use-Mouse 4
+Start-Process "$folder\pad.exe"
+Soon 20 { Get-PadWindow } | Out-Null
+Start-Sleep 2
+Look "pad" (Handle)
+Get-Process pad | Stop-Process
+Start-Process notepad
+Start-Sleep 4
+$notepad = Get-Process notepad | Where-Object MainWindowHandle | Select-Object -First 1
+Look "notepad" $notepad.MainWindowHandle
+$notepad | Stop-Process
+Start-Process explorer "C:\"
+Start-Sleep 4
+$all = [System.Windows.Automation.Condition]::TrueCondition
+$folderWindow = [System.Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $all) | Where-Object { $_.Current.ClassName -eq "CabinetWClass" } | Select-Object -First 1
+Look "explorer" ([IntPtr]$folderWindow.Current.NativeWindowHandle)
+$edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+if (Test-Path $edge) {
+    Start-Process $edge "--no-first-run about:blank"
+    Start-Sleep 6
+    $window = [System.Windows.Automation.AutomationElement]::RootElement.FindAll("Children", $all) | Where-Object { $_.Current.ClassName -eq "Chrome_WidgetWin_1" } | Select-Object -First 1
+    Look "edge" ([IntPtr]$window.Current.NativeWindowHandle)
 }
-function Fill { Click-Button "Split Side by Side" -60 2; Soon 5 { [Pad.Hands]::IsZoomed((Handle)) } | Out-Null; Start-Sleep 1 }
-Try-It "free, close with the mouse" { Click-Button "Close" }
-Try-It "free, close by a screen reader" { Press-Button "Close" }
-Try-It "filled by a double click, close with the mouse" { Fill; Click-Button "Close" }
-Try-It "filled by a double click, the corner" { Fill; Click-Slowly ($right - 1) 0 }
-Try-It "filled by a double click, near the corner" { Fill; Click-Slowly ($right - 4) 4 }
-Try-It "filled by a double click, above the button" { Fill; Click-Slowly ($right - 24) 0 }
-Try-It "filled by a screen reader, close with the mouse" { Press-Button "Maximize"; Start-Sleep 2; Click-Button "Close" }
-Try-It "filled by a screen reader, the corner" { Press-Button "Maximize"; Start-Sleep 2; Click-Slowly ($right - 1) 0 }
-Try-It "filled by a screen reader, with a press in the text" { Press-Button "Maximize"; Start-Sleep 2; Click 800 500; Click-Slowly ($right - 1) 0 }
