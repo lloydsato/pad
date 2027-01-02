@@ -49,11 +49,17 @@ for _ in $(seq 40); do
 done
 sleep 8
 printf 'first line\nsecond one\nthird here\nfourth and last\n' >"$work/notes.txt"
-if [ -d ../../../dist/Pad.app ]; then
+if [ -d /Applications/Pad.app ]; then
 	echo "== Pad"
-	open -a "$PWD/../../../dist/Pad.app" "$work/notes.txt"
-	sleep 5
-	listen cmd+up down right right shift+right right type:x type:y delete up
+	open -a /Applications/Pad.app "$work/notes.txt"
+	sleep 9
+	echo "  at first     $(says)"
+	listen cmd+up down right right shift+right right type:x type:y delete up alt+right cmd+right down down
+	listen cmd+shift+p down down type:sort down escape
+	listen f6 tab shift+f6 shift+f6 up up
+	listen cmd+f type:one return return escape
+	listen f6 f6 f6 f6
+	listen cmd+w
 	step "$(pgrep -x pad)"
 	pkill -x pad
 	sleep 1

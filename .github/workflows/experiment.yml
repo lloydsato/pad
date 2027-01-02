@@ -30,7 +30,7 @@ jobs:
       - if: inputs.run
         run: |
           volume=$(hdiutil attach dist/*.dmg -noautoopen | sed -n 's|.*\(/Volumes/.*\)|\1|p')
-          cp -R "$volume/Pad.app" dist/
+          cp -R "$volume/Pad.app" /Applications/
       - run: packaging/macos/experiment/run.sh $KINDS
         env:
           KINDS: ${{ inputs.kinds }}
