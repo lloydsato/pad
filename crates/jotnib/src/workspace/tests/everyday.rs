@@ -1285,3 +1285,57 @@ fn the_map_keeps_up(cx: &mut TestAppContext) {
     bench.keys("enter");
     assert_ne!(drawn(&mut bench), dark);
 }
+
+#[gpui::test]
+fn a_search_is_kept_when_its_match_is_selected(cx: &mut TestAppContext) {
+    fn bar(bench: &mut Bench) -> String {
+        let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            workspace.find.read(cx).query(cx).find
+        };
+        bench.window.update(&mut bench.cx, look).unwrap()
+    }
+    fn files(bench: &mut Bench) -> String {
+        let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            workspace.sidebar.read(cx).search.read(cx).query(cx).find
+        };
+        bench.window.update(&mut bench.cx, look).unwrap()
+    }
+    let mut bench = Bench::new(cx);
+    let text = "a WARN\nb (x)\nc ERROR\n";
+    bench.edit(Command::Insert(text.into()));
+    bench.run(A::Find);
+    bench.press("Regular Expression");
+    bench.type_in("WARN|ERROR");
+    bench.wait(300);
+    // The bar has selected a match itself by now.
+    for command in [
+        A::FindAll,
+        A::FilterLines,
+        A::FilterLines,
+        A::Find,
+        A::Replace,
+    ] {
+        bench.run(command.clone());
+        bench.wait(300);
+        assert_eq!(bar(&mut bench), "WARN|ERROR", "{command:?}");
+    }
+    // Something else is what someone wants to look for, just as it is.
+    let at = text.find("(x)").unwrap();
+    bench.select(&[at..at + 3]);
+    bench.run(A::Find);
+    bench.wait(300);
+    assert_eq!(bar(&mut bench), r"\(x\)");
+    bench.keys("escape");
+
+    // And so it is in the sidebar.
+    bench.select(&[0..0]);
+    bench.run(A::FindInFiles);
+    bench.press("Regular Expression");
+    bench.type_in("WARN|ERROR");
+    bench.select(&[2..6]);
+    bench.run(A::FindInFiles);
+    assert_eq!(files(&mut bench), "WARN|ERROR");
+    bench.select(&[at..at + 3]);
+    bench.run(A::FindInFiles);
+    assert_eq!(files(&mut bench), r"\(x\)");
+}

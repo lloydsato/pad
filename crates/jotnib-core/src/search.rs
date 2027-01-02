@@ -136,6 +136,17 @@ impl Finder {
         })
     }
 
+    /// Whether a text on its own is a match from its start to its end.
+    pub fn is_all_of(&self, text: &str) -> bool {
+        let all = 0..text.len();
+        match &self.engine {
+            Engine::Plain(regex) => regex.find(text).is_some_and(|hit| hit.range() == all),
+            Engine::Backtracking(regex) => {
+                matches!(regex.find(text), Ok(Some(hit)) if (hit.start()..hit.end()) == all)
+            }
+        }
+    }
+
     pub fn query(&self) -> &Query {
         &self.query
     }
@@ -333,6 +344,18 @@ fn literal(text: &str) -> String {
         rest = &rest[at + skip..];
     }
     pattern.push_str(&regex::escape(rest));
+    pattern
+}
+
+/// A pattern that finds just this text, and can still be read.
+pub fn as_pattern(text: &str) -> String {
+    let mut pattern = String::with_capacity(text.len() + 8);
+    for character in text.chars() {
+        if r"\.+*?()|[]{}^$".contains(character) {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
     pattern
 }
 
@@ -666,6 +689,21 @@ mod tests {
             result.replace_range(edit.range, &edit.text);
         }
         result
+    }
+
+    #[test]
+    fn a_text_as_a_pattern_finds_itself() {
+        for text in [
+            "a-b #1",
+            r"C:\temp\x.log",
+            "f(a[0], {b}) + c* ^$?|",
+            "é\t🙂",
+        ] {
+            let finder = Finder::new(&Query::regex(as_pattern(text))).unwrap();
+            assert!(finder.is_all_of(text), "{text}");
+            assert!(!finder.is_all_of(&format!("{text}x")), "{text}");
+        }
+        assert_eq!(as_pattern("a-b #1"), "a-b #1");
     }
 
     #[test]

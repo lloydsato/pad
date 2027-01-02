@@ -21,7 +21,7 @@ use jotnib_core::{
     command::Command,
     editor::count,
     files::{self, FileMatches, Scope},
-    search::{Finder, Mode, Query, Template},
+    search::{Finder, Mode, Query, Template, as_pattern},
     session::remember,
 };
 
@@ -124,7 +124,14 @@ impl FileSearch {
 
     /// Gets ready for typing what to look for.
     pub fn start(&mut self, text: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        // Whoever went to a result has it selected, and wants to go on with the
+        // same search.
+        let finder = Finder::new(&self.query(cx));
+        let is_result = |text: &String| finder.as_ref().is_ok_and(|finder| finder.is_all_of(text));
+        let text = text.filter(|text| !is_result(text));
+        let is_regex = self.is_regex;
         self.find.update(cx, |find, cx| match text {
+            Some(text) if is_regex => find.set_text(&as_pattern(&text), window, cx),
             Some(text) => find.set_text(&text, window, cx),
             None => {
                 find.run(&Command::SelectAll, window, cx);
@@ -251,12 +258,12 @@ impl FileSearch {
 
     /// Searches for a text right away.
     pub fn look_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.start(Some(text.to_owned()), window, cx);
         self.is_regex = false;
+        self.start(Some(text.to_owned()), window, cx);
         self.run(false, window, cx);
     }
 
-    fn query(&self, cx: &App) -> Query {
+    pub fn query(&self, cx: &App) -> Query {
         Query {
             find: self.find.read(cx).text(cx).to_string(),
             mode: if self.is_regex {

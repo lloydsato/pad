@@ -21,7 +21,7 @@ use jotnib_core::{
     command::{Command, LineAction},
     editor::{count, grouped},
     filter,
-    search::{Finder, Mode, Query, match_from},
+    search::{Finder, Mode, Query, as_pattern, match_from},
     session::remember,
 };
 
@@ -157,6 +157,9 @@ impl FindBar {
     ) {
         let was_open = std::mem::replace(&mut self.is_open, true);
         self.shows_replace |= replace;
+        // What this bar has selected itself is not what someone wants to look for.
+        let is_own = was_open && self.has_selected(cx);
+        let text = text.filter(|_| !is_own);
         if let Some(target) = self.target.clone() {
             let selections = target.read(cx).selections().clone();
             self.origin = Some(selections.clone());
@@ -165,11 +168,13 @@ impl FindBar {
                 .iter()
                 .any(|selection| text.line_of(selection.start()) != text.line_of(selection.end()));
             // Whoever selects several lines first wants to look inside of them.
-            if spans_lines {
+            if spans_lines && !is_own {
                 target.update(cx, |target, cx| target.set_scope(Some(selections), cx));
             }
         }
+        let is_regex = self.is_regex;
         self.find.update(cx, |find, cx| match &text {
+            Some(text) if is_regex => find.set_text(&as_pattern(text), window, cx),
             Some(text) => find.set_text(text, window, cx),
             None => {
                 find.run(&Command::SelectAll, window, cx);
@@ -185,6 +190,19 @@ impl FindBar {
         window.focus(&focus, cx);
         self.search(false, Duration::ZERO, cx);
         cx.notify();
+    }
+
+    /// Whether what is selected in the text is a match that was gone to, or what
+    /// was selected before and came back because there is no match.
+    fn has_selected(&self, cx: &App) -> bool {
+        let Some(target) = &self.target else {
+            return false;
+        };
+        let selections = target.read(cx).selections();
+        if self.matches.is_empty() {
+            return self.origin.as_ref() == Some(selections);
+        }
+        self.matches.contains(&selections.primary().range())
     }
 
     /// Takes everything it has shown in the text away again.

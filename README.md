@@ -152,6 +152,13 @@ Jotnib is not signed by a company that Windows knows, so Windows may say that it
 your PC. Choose **More info**, then **Run anyway**. Where *Smart App Control* is switched on,
 Windows may refuse to run it at all.
 
+### New versions
+
+Jotnib does not look for them, as it never connects to the internet. To hear of
+them, choose *Watch → Custom → Releases* at the top of this page. Then install the
+new version over the old one, the same way as the first time. Your settings and
+notes stay. A Mac may ask you once more whether to open it.
+
 ## More about it
 
 |                                                        |                                                 |

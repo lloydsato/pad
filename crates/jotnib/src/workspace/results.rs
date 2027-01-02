@@ -449,7 +449,11 @@ impl Results {
             .id(("line", group * 1_000_003 + index))
             .role(Role::ListItem)
             .aria_position_in_set(position)
-            .named(format!("Line {}: {text}", line.line + 1))
+            .named(match text.trim_end() {
+                "" if text.is_empty() => format!("Line {}, empty", line.line + 1),
+                "" => format!("Line {}, only blanks", line.line + 1),
+                text => format!("Line {}: {text}", line.line + 1),
+            })
             .when(is_chosen, |this| this.aria_active_descendant())
             .flex()
             .items_center()

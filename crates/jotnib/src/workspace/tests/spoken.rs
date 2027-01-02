@@ -466,3 +466,20 @@ fn odd_characters_have_good_names(cx: &mut TestAppContext) {
     }
     assert_eq!(bench.listen_to(window), BTreeSet::new());
 }
+
+#[gpui::test]
+fn blank_lines_that_were_found_have_good_names(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.edit(Command::Insert("one two \n\t\n".into()));
+    bench.run(A::Find);
+    bench.type_in("[ \\t]");
+    bench.press("Regular Expression");
+    bench.run(A::FindAll);
+    bench.wait(300);
+    let window = bench.window.into();
+    let all = bench.spoken(window);
+    for what in ["Line 1: one two", "Line 2, only blanks"] {
+        assert!(all.iter().any(|node| node.name == what), "{what}");
+    }
+    assert_eq!(bench.listen_to(window), BTreeSet::new());
+}
