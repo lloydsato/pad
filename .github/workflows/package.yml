@@ -13,7 +13,7 @@ env:
 
 jobs:
   macos:
-    name: OpenPad++ for macOS
+    name: Jotnib for macOS
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
@@ -22,12 +22,12 @@ jobs:
       - run: PATH="$PWD/venv/bin:$PATH" packaging/macos/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenPad-macos
+          name: Jotnib-macos
           path: dist/*.dmg
           if-no-files-found: error
 
   linux:
-    name: OpenPad++ for Linux, ${{ matrix.machine }}
+    name: Jotnib for Linux, ${{ matrix.machine }}
     strategy:
       fail-fast: false
       matrix:
@@ -53,14 +53,14 @@ jobs:
       - run: packaging/linux/build.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenPad-linux-${{ matrix.machine }}
+          name: Jotnib-linux-${{ matrix.machine }}
           path: |
             dist/*.tar.gz
             dist/*.deb
           if-no-files-found: error
 
   windows:
-    name: OpenPad++ for Windows, ${{ matrix.machine }}
+    name: Jotnib for Windows, ${{ matrix.machine }}
     strategy:
       fail-fast: false
       matrix:
@@ -75,7 +75,7 @@ jobs:
       - run: packaging\windows\build.ps1 -Machine ${{ matrix.machine }}
       - uses: actions/upload-artifact@v7
         with:
-          name: OpenPad-windows-${{ matrix.machine }}
+          name: Jotnib-windows-${{ matrix.machine }}
           path: |
             dist/*.zip
             dist/*.exe

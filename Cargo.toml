@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/openpad", "crates/openpad-command", "crates/openpad-core"]
+members = ["crates/jotnib", "crates/jotnib-command", "crates/jotnib-core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,10 +8,10 @@ edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/lloydsato/pad"
-authors = ["The OpenPad++ contributors"]
+authors = ["The Jotnib contributors"]
 
 [workspace.dependencies]
-openpad-core = { path = "crates/openpad-core" }
+jotnib-core = { path = "crates/jotnib-core" }
 
 # UI
 # The one that the toolkit uses.

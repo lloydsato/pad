@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>OpenPad++</string>
+	<string>Jotnib</string>
 	<key>CFBundleExecutable</key>
-	<string>openpad</string>
+	<string>jotnib</string>
 	<key>CFBundleIconFile</key>
-	<string>openpad</string>
+	<string>jotnib</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.lloydsato.openpad</string>
+	<string>io.github.lloydsato.jotnib</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>OpenPad++</string>
+	<string>Jotnib</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,25 +33,25 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Free software by the OpenPad++ contributors, under the GNU General Public License 3 or later</string>
+	<string>Free software by the Jotnib contributors, under the GNU General Public License 3 or later</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 
-	<!-- What the system tells when it asks whether OpenPad++ may look into a folder. -->
+	<!-- What the system tells when it asks whether Jotnib may look into a folder. -->
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>OpenPad++ opens and saves the files that you choose.</string>
+	<string>Jotnib opens and saves the files that you choose.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>OpenPad++ opens and saves the files that you choose.</string>
+	<string>Jotnib opens and saves the files that you choose.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>OpenPad++ opens and saves the files that you choose.</string>
+	<string>Jotnib opens and saves the files that you choose.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>OpenPad++ opens and saves the files that you choose.</string>
+	<string>Jotnib opens and saves the files that you choose.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>OpenPad++ opens and saves the files that you choose.</string>
+	<string>Jotnib opens and saves the files that you choose.</string>
 
-	<!-- Any file can be opened with OpenPad++, but it does not push itself forward. -->
+	<!-- Any file can be opened with Jotnib, but it does not push itself forward. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -118,12 +118,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>New OpenPad++ Note with Selection</string>
+				<string>New Jotnib Note with Selection</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>newNote</string>
 			<key>NSPortName</key>
-			<string>OpenPad++</string>
+			<string>Jotnib</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.utf8-plain-text</string>
@@ -133,12 +133,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Open in OpenPad++</string>
+				<string>Open in Jotnib</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>openSelection</string>
 			<key>NSPortName</key>
-			<string>OpenPad++</string>
+			<string>Jotnib</string>
 			<key>NSRequiredContext</key>
 			<dict>
 				<key>NSTextContent</key>

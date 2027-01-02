@@ -71,7 +71,7 @@ static void showScreen(unsigned int width, unsigned int height) {
 	CGVirtualDisplayDescriptor *descriptor = [NSClassFromString(@"CGVirtualDisplayDescriptor") new];
 	if (!descriptor) fail(@"This version of macOS cannot add a screen");
 	[descriptor setDispatchQueue:dispatch_get_main_queue()];
-	descriptor.name = @"OpenPad++";
+	descriptor.name = @"Jotnib";
 	descriptor.maxPixelsWide = width * 2;
 	descriptor.maxPixelsHigh = height * 2;
 	descriptor.sizeInMillimeters = CGSizeMake(width * 0.2, height * 0.2);

@@ -2,7 +2,7 @@
   <img src="packaging/icon/256.png" width="104" height="104" alt="">
 </p>
 
-<h1 align="center">OpenPad++</h1>
+<h1 align="center">Jotnib</h1>
 
 <p align="center">
   A fast, friendly text editor that looks like a real writing pad.<br>
@@ -17,7 +17,7 @@
   <a href="CONTRIBUTING.md">Help with it</a>
 </p>
 
-OpenPad++ is for everything that is only text. It opens at once, keeps what you write without
+Jotnib is for everything that is only text. It opens at once, keeps what you write without
 being told to, and stays out of the way until you need it. Then it can do a lot.
 
 ## What it does for you
@@ -51,12 +51,12 @@ And what you would expect of a good editor, without setting up anything:
   that cannot be seen or only look like others.
 - **Your own** [snippets, macros and scripts](docs/automation.md), [themes](docs/themes.md),
   [languages](docs/languages.md) and [shortcuts](docs/settings.md). All of them are text files.
-- **Git and the terminal**: `openpad --wait` for messages of commits, and `… | openpad -` for what is
-  piped in. OpenPad++ follows [EditorConfig](https://editorconfig.org).
+- **Git and the terminal**: `jotnib --wait` for messages of commits, and `… | jotnib -` for what is
+  piped in. Jotnib follows [EditorConfig](https://editorconfig.org).
 
 ## Six themes
 
-Paper, Legal Pad and Steno are light. Ink, Graphite and Blueprint are dark. OpenPad++ follows the
+Paper, Legal Pad and Steno are light. Ink, Graphite and Blueprint are dark. Jotnib follows the
 system from one to the other, and everything can be read well in all of them.
 
 ## For everyone
@@ -65,12 +65,12 @@ Everything works [without a mouse](docs/keyboard.md#without-a-mouse) and
 [with a screen reader](docs/keyboard.md#with-a-screen-reader): VoiceOver, Narrator, NVDA
 and Orca.
 
-OpenPad++ has no accounts and no advertising, and it sends nothing to anyone. It never connects to
+Jotnib has no accounts and no advertising, and it sends nothing to anyone. It never connects to
 the internet, not even to look for a new version.
 
 ## Get it
 
-OpenPad++ is a young app, and this is its first version. What is ready to use is on the page of
+Jotnib is a young app, and this is its first version. What is ready to use is on the page of
 [releases](https://github.com/lloydsato/pad/releases). If there is nothing there yet, or you
 want the very latest: everyone with an account at GitHub can download what was built last.
 Choose the newest run with a green check mark in
@@ -79,16 +79,16 @@ Choose the newest run with a green check mark in
 
 ### macOS 12 or newer
 
-Open the disk image, and pull OpenPad++ into the folder with your applications. It runs on Macs
+Open the disk image, and pull Jotnib into the folder with your applications. It runs on Macs
 with Apple silicon and with Intel processors.
 
-OpenPad++ is not registered with Apple, which costs money every year, so a Mac stops it the first
+Jotnib is not registered with Apple, which costs money every year, so a Mac stops it the first
 time. In that message choose **Done**, not *Move to Trash*. Then open *System Settings →
 Privacy & Security*, scroll down and choose **Open Anyway**. Once is enough. In a terminal,
 this does the same:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/OpenPad++.app
+xattr -dr com.apple.quarantine /Applications/Jotnib.app
 ```
 
 ### Linux
@@ -96,24 +96,24 @@ xattr -dr com.apple.quarantine /Applications/OpenPad++.app
 For Debian, Ubuntu and what is made of them there is a package:
 
 ```bash
-sudo apt install ./openpad_*.deb
+sudo apt install ./jotnib_*.deb
 ```
 
-For everything else there is an archive. Its script installs OpenPad++ for you alone, and with
+For everything else there is an archive. Its script installs Jotnib for you alone, and with
 `--remove` takes it away again:
 
 ```bash
-tar xf openpad-*-linux-*.tar.gz && ./openpad-*-linux-*/install.sh
+tar xf jotnib-*-linux-*.tar.gz && ./jotnib-*-linux-*/install.sh
 ```
 
-OpenPad++ works with Wayland and with X11, on x86-64 and ARM. It draws with Vulkan, for which
+Jotnib works with Wayland and with X11, on x86-64 and ARM. It draws with Vulkan, for which
 almost every computer has a driver. If yours has none, install `mesa-vulkan-drivers`.
 
 ### Windows 10 or newer
 
 Run the installer, which needs no administrator, or unpack the archive wherever you like.
 
-OpenPad++ is not signed by a company that Windows knows, so Windows may say that it has protected
+Jotnib is not signed by a company that Windows knows, so Windows may say that it has protected
 your PC. Choose **More info**, then **Run anyway**. Where *Smart App Control* is switched on,
 Windows may refuse to run it at all.
 
@@ -121,15 +121,15 @@ Windows may refuse to run it at all.
 
 |                                                        |                                                 |
 | ------------------------------------------------------ | ----------------------------------------------- |
-| [Keyboard and accessibility](docs/keyboard.md)         | Shortcuts to begin with, and OpenPad++ without a mouse |
+| [Keyboard and accessibility](docs/keyboard.md)         | Shortcuts to begin with, and Jotnib without a mouse |
 | [Coming from Notepad++](docs/notepad-plus-plus.md)     | Where everything is, and how to keep your keys  |
-| [Settings](docs/settings.md)                           | What can be set, and where OpenPad++ keeps things    |
+| [Settings](docs/settings.md)                           | What can be set, and where Jotnib keeps things    |
 | [Snippets, macros, scripts](docs/automation.md)        | Less typing, and the command line               |
 | [Themes](docs/themes.md), [languages](docs/languages.md) | How to make your own                          |
-| [Building OpenPad++](docs/building.md), [how it is made](docs/architecture.md) | For those who want to change it |
+| [Building Jotnib](docs/building.md), [how it is made](docs/architecture.md) | For those who want to change it |
 
-OpenPad++ is not a development environment. It has no plugins, no terminal and nothing that
-explains your code to you. There are better apps for that, and OpenPad++ gets along with them.
+Jotnib is not a development environment. It has no plugins, no terminal and nothing that
+explains your code to you. There are better apps for that, and Jotnib gets along with them.
 
 Something is wrong, ugly or missing? Please
 [tell us](https://github.com/lloydsato/pad/issues). [Everyone can help](CONTRIBUTING.md),
@@ -139,9 +139,9 @@ also without writing code.
 
 To [Notepad++](https://notepad-plus-plus.org), which showed how much a small editor can do,
 to [CotEditor](https://coteditor.com), which showed how well one can fit in on a Mac, and to
-[Zed](https://zed.dev), whose [GPUI](https://www.gpui.rs) draws every window of OpenPad++. Texts
-are set in [JetBrains Mono](https://www.jetbrains.com/lp/mono/). OpenPad++ is not connected to any
+[Zed](https://zed.dev), whose [GPUI](https://www.gpui.rs) draws every window of Jotnib. Texts
+are set in [JetBrains Mono](https://www.jetbrains.com/lp/mono/). Jotnib is not connected to any
 of them, and contains no code of the first two.
 
-OpenPad++ is free software under the [GNU General Public License](LICENSE), version 3 or later. The
+Jotnib is free software under the [GNU General Public License](LICENSE), version 3 or later. The
 licenses of everything in it come with the app, in *Settings → About*.

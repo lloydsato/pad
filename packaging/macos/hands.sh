@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# What the scripts that use OpenPad++ on a Mac have in common. To be sourced in the
+# What the scripts that use Jotnib on a Mac have in common. To be sourced in the
 # folder of the project, with the disk image as the first argument.
 # shellcheck disable=SC2034
 if [ -z "${CI:-}" ]; then
@@ -12,7 +12,7 @@ rm -rf "$pictures"
 mkdir -p "$pictures"
 work=$(mktemp -d)
 hands=$work/hands
-home="$HOME/Library/Application Support/OpenPad"
+home="$HOME/Library/Application Support/Jotnib"
 problems=0
 
 clang -fobjc-arc -Wall -framework Cocoa -framework Carbon packaging/macos/hands.m -o "$hands" || exit 1
@@ -45,7 +45,7 @@ soon() {
 	done
 }
 
-openpad_id() { pgrep -x openpad | head -1; }
+jotnib_id() { pgrep -x jotnib | head -1; }
 pic() { # name [seconds to wait before]
 	sleep "${2:-0.6}"
 	screencapture -x "$pictures/$1.png"
@@ -56,18 +56,18 @@ keys() {
 	done
 }
 typed() { "$hands" type "$1"; }
-told() { "$hands" tell "$(openpad_id)" 2>&1; }
+told() { "$hands" tell "$(jotnib_id)" 2>&1; }
 hears() { grep -q -F -- "$1" <<<"$(told)"; }
 keyboard_in() { # the role it has for the system
 	local now
-	now=$("$hands" focus "$(openpad_id)" 2>&1)
+	now=$("$hands" focus "$(jotnib_id)" 2>&1)
 	echo "$now"
 	[[ $now == "$1 "* ]]
 }
-window() { "$hands" windows "$(openpad_id)" | awk '$6 == 0' | head -1; }
+window() { "$hands" windows "$(jotnib_id)" | awk '$6 == 0' | head -1; }
 has_window() { [ -n "$(window)" ]; }
 place() { # x y width height
-	osascript -e "tell application \"System Events\" to tell process \"openpad\"
+	osascript -e "tell application \"System Events\" to tell process \"jotnib\"
 		set position of window 1 to {$1, $2}
 		set size of window 1 to {$3, $4}
 	end tell"

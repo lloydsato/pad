@@ -1,6 +1,6 @@
 # Changes
 
-What is new in each version of OpenPad++, for those who use it.
+What is new in each version of Jotnib, for those who use it.
 
 ## 0.1.0
 

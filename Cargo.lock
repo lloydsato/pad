@@ -3032,6 +3032,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "jotnib"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "anyhow",
+ "dirs 7.0.0",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "interprocess",
+ "jiff 1.2.0",
+ "jotnib-core",
+ "lexopt",
+ "memchr",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "rustc-hash 2.1.5",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "trash",
+ "unicode-segmentation",
+ "winresource",
+]
+
+[[package]]
+name = "jotnib-command"
+version = "0.1.0"
+
+[[package]]
+name = "jotnib-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chardetng",
+ "encoding_rs",
+ "fancy-regex",
+ "ignore",
+ "md-5",
+ "memchr",
+ "regex",
+ "regex-automata",
+ "ropey",
+ "rustc-hash 2.1.5",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "similar",
+ "smallvec",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "js-sys"
 version = "0.3.109"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3912,68 +3974,6 @@ checksum = "8d8c8b8e725ad26404d6896eb2f064294a0a7b4f1d9120210d85544684c4ca95"
 dependencies = [
  "is-wsl",
  "libc",
-]
-
-[[package]]
-name = "openpad"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "anyhow",
- "dirs 7.0.0",
- "futures",
- "gpui",
- "gpui_platform",
- "interprocess",
- "jiff 1.2.0",
- "lexopt",
- "memchr",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "openpad-core",
- "raw-window-handle",
- "rustc-hash 2.1.5",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "trash",
- "unicode-segmentation",
- "winresource",
-]
-
-[[package]]
-name = "openpad-command"
-version = "0.1.0"
-
-[[package]]
-name = "openpad-core"
-version = "0.1.0"
-dependencies = [
- "base64",
- "chardetng",
- "encoding_rs",
- "fancy-regex",
- "ignore",
- "md-5",
- "memchr",
- "regex",
- "regex-automata",
- "ropey",
- "rustc-hash 2.1.5",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "similar",
- "smallvec",
- "tempfile",
- "toml 1.2.3+spec-1.1.0",
- "toml_edit 0.25.22+spec-1.1.0",
- "unicode-normalization",
- "unicode-segmentation",
- "unicode-width",
 ]
 
 [[package]]

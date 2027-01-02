@@ -1,11 +1,11 @@
 #!/bin/bash
-# Installs OpenPad++ from its disk image and uses it like a person would, to find out
+# Installs Jotnib from its disk image and uses it like a person would, to find out
 # what only a real Mac can tell. Leaves pictures of everything, and what
 # VoiceOver is told, in dist/pictures.
 #
-#   CI=1 packaging/macos/try.sh dist/OpenPad-0.1.0.dmg
+#   CI=1 packaging/macos/try.sh dist/Jotnib-0.1.0.dmg
 #
-# It changes the looks of the system and replaces OpenPad++ in the folder
+# It changes the looks of the system and replaces Jotnib in the folder
 # Applications. It is meant for a Mac that nobody uses, as GitHub has them.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -24,13 +24,13 @@ looks false
 ls -la "$volume"
 
 step "Installing it"
-rm -rf /Applications/OpenPad++.app
-cp -R "$volume/OpenPad++.app" /Applications/
+rm -rf /Applications/Jotnib.app
+cp -R "$volume/Jotnib.app" /Applications/
 osascript -e 'tell application "Finder" to close every window'
 hdiutil detach "$volume" -quiet
-app=/Applications/OpenPad++.app
+app=/Applications/Jotnib.app
 check "the signature is whole" codesign --verify --strict --deep "$app"
-check "it is for both kinds of Macs" lipo "$app/Contents/MacOS/openpad" -verify_arch arm64 x86_64
+check "it is for both kinds of Macs" lipo "$app/Contents/MacOS/jotnib" -verify_arch arm64 x86_64
 spctl --assess --verbose "$app" 2>&1 | sed 's/^/        the system says: /'
 /System/Library/CoreServices/pbs -update
 open -R "$app"
@@ -38,7 +38,7 @@ pic 03-in-applications 4
 osascript -e 'tell application "Finder" to close every window'
 
 step "A copy that was downloaded"
-copy="$HOME/Downloads/OpenPad++.app"
+copy="$HOME/Downloads/Jotnib.app"
 cp -R "$app" "$copy"
 xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$copy"
 open "$copy" &
@@ -52,10 +52,10 @@ rm -rf "$copy"
 
 step "The first start"
 mkdir -p "$work/notes"
-cp -R docs crates/openpad-core/src/filter.rs crates/openpad-core/themes "$work/notes/"
+cp -R docs crates/jotnib-core/src/filter.rs crates/jotnib-core/themes "$work/notes/"
 open "$app"
 check "a window opens" soon 20 has_window
-"$hands" windows "$(openpad_id)"
+"$hands" windows "$(jotnib_id)"
 pic 10-first-start 2
 told >"$pictures/10-first-start.txt"
 check "its folder is where it is said to be" test -d "$home"
@@ -80,8 +80,8 @@ are_tabs() {
 }
 drag_to() {
 	local from to
-	read -ra from <<<"$("$hands" where "$(openpad_id)" "$1")"
-	read -ra to <<<"$("$hands" where "$(openpad_id)" "$2")"
+	read -ra from <<<"$("$hands" where "$(jotnib_id)" "$1")"
+	read -ra to <<<"$("$hands" where "$(jotnib_id)" "$2")"
 	"$hands" drag "${from[@]}" "${to[@]}"
 }
 check "they are in the order of asking" soon 5 are_tabs settings.md filter.rs
@@ -89,7 +89,7 @@ drag_to settings.md filter.rs
 check "tabs can be dragged" soon 5 are_tabs filter.rs settings.md
 drag_to settings.md filter.rs
 check "and back again" soon 5 are_tabs settings.md filter.rs
-"$hands" use "$(openpad_id)" filter.rs
+"$hands" use "$(jotnib_id)" filter.rs
 
 step "The title bar"
 size() { window | awk '{ print $4 " " $5 }'; }
@@ -138,16 +138,16 @@ check "a key opens the menu of a right click" soon 5 keyboard_in AXMenuItem
 pic 15-right-click
 keys escape cmd+d ctrl+1
 pic 16-highlighted
-"$hands" use "$(openpad_id)" "Bookmarks and Highlights"
+"$hands" use "$(jotnib_id)" "Bookmarks and Highlights"
 check "a highlighter has marked the selected word" soon 5 hears ", yellow: "
 told >"$pictures/16-highlighted.txt"
 keys ctrl+1
-"$hands" use "$(openpad_id)" "Files"
+"$hands" use "$(jotnib_id)" "Files"
 
 step "Menus"
 n=0
-for menu in OpenPad++ File Edit Selection Find View Go Tools Window Help; do
-	check "the menu $menu" "$hands" menu "$(openpad_id)" "$menu"
+for menu in Jotnib File Edit Selection Find View Go Tools Window Help; do
+	check "the menu $menu" "$hands" menu "$(jotnib_id)" "$menu"
 	pic "2$n-menu-$menu"
 	keys escape
 	n=$((n + 1))
@@ -190,7 +190,7 @@ typed "Slow"
 keys return
 check "one that takes its time says so" soon 5 hears "Stop Slow"
 pic 19-script
-"$hands" use "$(openpad_id)" "Stop Slow"
+"$hands" use "$(jotnib_id)" "Stop Slow"
 check "and can be stopped" soon 5 is_stopped
 keys cmd+w
 
@@ -216,18 +216,18 @@ check "the shortcut for a note" soon 5 hears "from anywhere"
 pic 50-note
 open -a Finder
 sleep 1
-"$hands" service "New OpenPad++ Note with Selection" "from a service"
+"$hands" service "New Jotnib Note with Selection" "from a service"
 check "the service for a note" soon 5 hears "from a service"
 pic 51-service
 
 step "From the terminal"
-openpad="$app/Contents/MacOS/openpad"
-"$openpad" --version
-check "the version" test "$("$openpad" --version)" = "OpenPad++ $(defaults read "$app/Contents/Info" CFBundleShortVersionString)"
-echo "through a pipe" | "$openpad" -
+jotnib="$app/Contents/MacOS/jotnib"
+"$jotnib" --version
+check "the version" test "$("$jotnib" --version)" = "Jotnib $(defaults read "$app/Contents/Info" CFBundleShortVersionString)"
+echo "through a pipe" | "$jotnib" -
 check "what is piped in" soon 5 hears "through a pipe"
 echo "one" >"$work/message.txt"
-"$openpad" --wait "$work/message.txt" &
+"$jotnib" --wait "$work/message.txt" &
 waiting=$!
 soon 5 hears message.txt
 check "it waits" kill -0 "$waiting"
@@ -291,7 +291,7 @@ keys cmd+f5
 
 step "Quitting and coming back"
 keys cmd+q
-is_gone() { [ -z "$(openpad_id)" ]; }
+is_gone() { [ -z "$(jotnib_id)" ]; }
 check "it ends at once, without a question" soon 5 is_gone
 open "$app"
 check "it comes back" soon 20 has_window
@@ -301,9 +301,9 @@ keys cmd+q
 soon 5 is_gone
 
 step "Problems"
-check "nothing crashed" test -z "$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'openpad*' 2>/dev/null)"
-find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'openpad*' -exec cp {} "$pictures/" \; 2>/dev/null
-log show --last 10m --predicate 'process == "openpad" AND messageType == fault' --style compact 2>/dev/null | head -20
+check "nothing crashed" test -z "$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'jotnib*' 2>/dev/null)"
+find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'jotnib*' -exec cp {} "$pictures/" \; 2>/dev/null
+log show --last 10m --predicate 'process == "jotnib" AND messageType == fault' --style compact 2>/dev/null | head -20
 echo
 echo "$problems problems"
 [ "$problems" = 0 ]

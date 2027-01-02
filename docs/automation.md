@@ -4,7 +4,7 @@
 
 A snippet is text that is inserted after a few letters and <kbd>Tab</kbd>. Type `uuid` and
 press <kbd>Tab</kbd> to see one, or choose **Insert Snippet…**. Your own are in files such
-as `snippets/mine.toml` next to your [settings](settings.md#where-openpad-keeps-things), and can
+as `snippets/mine.toml` next to your [settings](settings.md#where-jotnib-keeps-things), and can
 be used as soon as the file is saved:
 
 ```toml
@@ -44,7 +44,7 @@ file in the folder `macros`, where it can be read and changed:
 
 ## Scripts
 
-Any program can be a command of OpenPad++. Put it into the folder `scripts` (**Open Scripts
+Any program can be a command of Jotnib. Put it into the folder `scripts` (**Open Scripts
 Folder** makes it), and it is in the menu *Tools → Scripts* and in the command palette. Its
 first line or the end of its name says what it is for: a shell, Python, Node, Ruby, Perl,
 PowerShell and others that are installed. On Windows that can be the command line too, and
@@ -65,35 +65,35 @@ lines = sys.stdin.read().splitlines()
 print("\n".join(sorted(lines, key=lambda line: line.split()[-1:])))
 ```
 
-The first comment is shown next to the name. `OPENPAD_FILE` is the path of the file, if there is
-one, and `OPENPAD_LINE` the number of the line with the cursor.
+The first comment is shown next to the name. `JOTNIB_FILE` is the path of the file, if there is
+one, and `JOTNIB_LINE` the number of the line with the cursor.
 
 ## The command line
 
 ```
-openpad notes.txt                  opens a file, or starts one
-openpad main.rs:120:8              goes to line 120, column 8
-openpad folder                     opens a folder in the sidebar
-git diff | openpad -               makes a note of what is piped in
-openpad --note                     starts a new note
-openpad --new-window notes.txt     opens it in a window of its own
-openpad --wait message.txt         waits until the file is closed again
-openpad --help                     tells all of this
+jotnib notes.txt                  opens a file, or starts one
+jotnib main.rs:120:8              goes to line 120, column 8
+jotnib folder                     opens a folder in the sidebar
+git diff | jotnib -               makes a note of what is piped in
+jotnib --note                     starts a new note
+jotnib --new-window notes.txt     opens it in a window of its own
+jotnib --wait message.txt         waits until the file is closed again
+jotnib --help                     tells all of this
 ```
 
-On Linux the command is there when OpenPad++ is installed. On Windows the installer offers it, and
-next to an unpacked `openpad.exe` there is an `openpad.com` for terminals. On a Mac, *Settings →
-General* installs it. OpenPad++ is then an editor for Git, and for everything else that uses
+On Linux the command is there when Jotnib is installed. On Windows the installer offers it, and
+next to an unpacked `jotnib.exe` there is a `jotnib.com` for terminals. On a Mac, *Settings →
+General* installs it. Jotnib is then an editor for Git, and for everything else that uses
 `$EDITOR`:
 
 ```
-git config --global core.editor "openpad --wait"
+git config --global core.editor "jotnib --wait"
 ```
 
 ## Notes from any other app
 
 On a Mac, give **New Note from Any App** a shortcut in *Settings → Shortcuts*, and it
 brings up an empty note whatever app is in front. Select text in another app and choose
-*Services → New OpenPad++ Note with Selection* to keep it.
+*Services → New Jotnib Note with Selection* to keep it.
 
-On Linux, let a shortcut of your desktop run `openpad --note`.
+On Linux, let a shortcut of your desktop run `jotnib --note`.

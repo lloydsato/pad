@@ -1,10 +1,10 @@
 # Themes
 
-OpenPad++ comes with six themes: Paper, Legal Pad and Steno are light, Ink, Graphite and
+Jotnib comes with six themes: Paper, Legal Pad and Steno are light, Ink, Graphite and
 Blueprint are dark. A theme of your own is a file in the folder `themes` next to your
-[settings](settings.md#where-openpad-keeps-things). It shows up as soon as it is saved, and
+[settings](settings.md#where-jotnib-keeps-things). It shows up as soon as it is saved, and
 keeps changing with the file while it is in use, so you can see what you do. If there is a
-mistake in it, OpenPad++ says so, and keeps the colors from before.
+mistake in it, Jotnib says so, and keeps the colors from before.
 
 Anything you leave out comes from the theme it is based on:
 
@@ -40,7 +40,7 @@ comment = { color = "#7C8299", italic = true }
 | `unsaved`, `saved`                  | Marks beside lines that changed                   |
 
 At the top of the file, `dark = true` or `false` says which kind of theme it is, so that
-OpenPad++ can follow the system between light and dark. `margin` is the line at the left of the
+Jotnib can follow the system between light and dark. `margin` is the line at the left of the
 page: `"single"`, `"double"` or `"none"`.
 
 ## Kinds of text
@@ -56,6 +56,6 @@ A kind that is not mentioned looks like a more general one: `doc` like `comment`
 
 ## Contrast
 
-The themes that come with OpenPad++ reach a contrast of at least 4.5 to 1 for all text, as the
+The themes that come with Jotnib reach a contrast of at least 4.5 to 1 for all text, as the
 accessibility guidelines ask for, and a test makes sure that it stays like that. If you
-would like to add a theme to OpenPad++, the same test will look at yours.
+would like to add a theme to Jotnib, the same test will look at yours.

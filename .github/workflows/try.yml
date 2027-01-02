@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   macos:
-    name: OpenPad++ on macOS
+    name: Jotnib on macOS
     if: ${{ !inputs.only || inputs.only == 'macos' }}
     runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 20
@@ -30,7 +30,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: OpenPad-macos
+          name: Jotnib-macos
           path: dist
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
@@ -42,7 +42,7 @@ jobs:
           path: dist/pictures
 
   windows:
-    name: OpenPad++ on Windows
+    name: Jotnib on Windows
     if: ${{ !inputs.only || inputs.only == 'windows' }}
     runs-on: windows-latest
     timeout-minutes: 20
@@ -50,7 +50,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: OpenPad-windows-x86_64
+          name: Jotnib-windows-x86_64
           path: dist
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}
@@ -62,7 +62,7 @@ jobs:
           path: dist/pictures
 
   linux:
-    name: OpenPad++ on Linux
+    name: Jotnib on Linux
     if: ${{ !inputs.only || inputs.only == 'linux' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: OpenPad-linux-x86_64
+          name: Jotnib-linux-x86_64
           path: dist
           run-id: ${{ inputs.run || github.run_id }}
           github-token: ${{ github.token }}

@@ -2,7 +2,7 @@
 """Draws what is behind the icons in the disk image: a page of a writing pad.
 
 Needs `rsvg-convert` and the font Inter. The two pictures are kept in the
-repository, so that building OpenPad++ needs neither.
+repository, so that building Jotnib needs neither.
 """
 
 import subprocess
@@ -39,7 +39,7 @@ picture = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIG
 <path d="M0 0h{WIDTH}v22H0z" fill="url(#night)"/>
 <path d="M0 15.5H{WIDTH}" stroke="#FFFFFF" stroke-opacity=".35" stroke-dasharray="6 5"/>
 <text x="{WIDTH / 2}" y="92" text-anchor="middle" font-family="Inter" font-size="19"
-font-weight="600" fill="#1B2433">Drag OpenPad++ into your applications</text>
+font-weight="600" fill="#1B2433">Drag Jotnib into your applications</text>
 <g fill="none" stroke="#1763EA" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
 <path d="M272 200C296 190 332 188 364 198"/><path d="M350 180L368 199L345 212"/>
 </g>

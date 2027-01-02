@@ -5,15 +5,15 @@ writes a plain text file, `settings.toml`, which you can also edit yourself: cho
 **Open Settings File** in the command palette. Changes work as soon as the file is
 saved, and your comments stay where they are.
 
-## Where OpenPad++ keeps things
+## Where Jotnib keeps things
 
 | System  | Folder                                  |
 | ------- | --------------------------------------- |
-| macOS   | `~/Library/Application Support/OpenPad`    |
-| Linux   | `~/.config/openpad`                        |
-| Windows | `%APPDATA%\OpenPad`                        |
+| macOS   | `~/Library/Application Support/Jotnib`    |
+| Linux   | `~/.config/jotnib`                        |
+| Windows | `%APPDATA%\Jotnib`                        |
 
-Set the variable `OPENPAD_HOME` to use another folder, for example one on a USB stick.
+Set the variable `JOTNIB_HOME` to use another folder, for example one on a USB stick.
 
 | In it           | What it is                                                     |
 | --------------- | -------------------------------------------------------------- |
@@ -111,11 +111,11 @@ away. If another command usually has the same one, yours goes first.
 The easiest way to find the name of a command is to change its shortcut in the
 settings window, and to look into the file.
 
-If there is a mistake in the file, OpenPad++ says so, leaves out that line and uses the rest.
+If there is a mistake in the file, Jotnib says so, leaves out that line and uses the rest.
 
 ## EditorConfig
 
 A [`.editorconfig`](https://editorconfig.org) file goes before your own settings, and
-before what OpenPad++ finds out by looking at a file. OpenPad++ follows `indent_style`,
+before what Jotnib finds out by looking at a file. Jotnib follows `indent_style`,
 `indent_size`, `tab_width`, `end_of_line`, `charset`, `trim_trailing_whitespace`,
 `insert_final_newline` and `max_line_length`.
