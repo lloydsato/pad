@@ -11,6 +11,8 @@ struct Json<'a> {
     /// One level of indentation, or `None` for everything on one line.
     indent: Option<&'a str>,
     depth: usize,
+    /// Nothing else fits on this line, as it would be part of the comment.
+    ends_with_comment: bool,
 }
 
 /// Deeper than this is a mistake or an attack.
@@ -31,20 +33,22 @@ fn write_json(text: &str, indent: Option<&str>) -> Result<String, String> {
         out: String::with_capacity(text.len() * 2),
         indent,
         depth: 0,
+        ends_with_comment: false,
     };
-    json.skip_blank(true);
+    json.skip_blank()?;
     if json.at == text.len() {
         return Err("There is no JSON here".to_owned());
     }
     // One value is JSON; several, one per line, is how logs are written.
-    let mut count = 0;
+    let mut is_first = true;
     while json.at < text.len() {
-        if count > 0 {
+        if !is_first {
             json.out.push('\n');
+            json.ends_with_comment = false;
         }
+        is_first = false;
         json.value()?;
-        count += 1;
-        json.skip_blank(true);
+        json.skip_blank()?;
     }
     if text.ends_with('\n') {
         json.out.push('\n');
@@ -65,6 +69,7 @@ impl Json<'_> {
     }
 
     fn break_line(&mut self) {
+        self.ends_with_comment = false;
         if let Some(indent) = self.indent {
             self.out.push('\n');
             for _ in 0..self.depth {
@@ -73,48 +78,47 @@ impl Json<'_> {
         }
     }
 
-    /// Skips spaces and copies comments. `own_line` says whether one found here
-    /// stands on a line of its own.
-    fn skip_blank(&mut self, mut own_line: bool) {
+    fn write(&mut self, part: &str) {
+        if self.ends_with_comment {
+            self.break_line();
+        }
+        self.out.push_str(part);
+    }
+
+    /// Skips spaces and copies comments.
+    fn skip_blank(&mut self) -> Result<(), String> {
+        let text = self.text;
+        // A comment stands on a line of its own if it did before.
+        let mut own_line = false;
         loop {
-            let rest = &self.text[self.at..];
-            let blank = rest.len()
-                - rest
-                    .trim_start_matches([' ', '\t', '\r', '\n', '\u{feff}'])
-                    .len();
-            own_line |= rest[..blank].contains('\n');
-            self.at += blank;
-            let rest = &self.text[self.at..];
-            let (comment, is_line) = if rest.starts_with("//") {
-                let end = rest.find(['\n', '\r']).unwrap_or(rest.len());
-                (rest[..end].trim_end(), true)
-            } else if rest.starts_with("/*") {
-                let end = rest.find("*/").map_or(rest.len(), |end| end + 2);
-                (&rest[..end], false)
+            let rest = &text[self.at..];
+            let after = rest.trim_start_matches([' ', '\t', '\r', '\n', '\u{feff}']);
+            let blank = &rest[..rest.len() - after.len()];
+            own_line |= blank.contains(['\n', '\r']);
+            self.at += blank.len();
+            let (comment, is_line) = if after.starts_with("//") {
+                let end = after.find(['\n', '\r']).unwrap_or(after.len());
+                (after[..end].trim_end(), true)
+            } else if let Some(inside) = after.strip_prefix("/*") {
+                let Some(end) = inside.find("*/") else {
+                    return self.error("this comment is never closed");
+                };
+                (&after[..end + 4], false)
             } else {
-                return;
+                return Ok(());
             };
             self.at += comment.len();
             if self.indent.is_none() {
                 continue;
             }
-            if self.out.is_empty() {
-                self.out.push_str(comment);
-                self.out.push('\n');
-                continue;
-            }
-            if own_line {
-                // The next value starts a new line of its own after this.
-                if !self.out.ends_with(['\n', ' ']) {
-                    self.break_line();
-                }
-            } else if !self.out.ends_with(' ') {
+            let is_first = self.out.is_empty();
+            if !is_first && (own_line || self.ends_with_comment) {
+                self.break_line();
+            } else if !is_first {
                 self.out.push(' ');
             }
             self.out.push_str(comment);
-            if is_line && self.depth == 0 {
-                self.out.push('\n');
-            }
+            self.ends_with_comment = is_line || is_first;
         }
     }
 
@@ -143,7 +147,7 @@ impl Json<'_> {
                         _ => self.error(&format!("“{word}” is not a JSON value")),
                     };
                 }
-                self.out.push_str(word);
+                self.write(word);
                 self.at += end;
                 Ok(())
             }
@@ -161,22 +165,21 @@ impl Json<'_> {
                 Some(_) => end += 1,
             }
         }
-        self.out.push_str(&self.text[self.at..=end]);
+        self.write(&self.text[self.at..=end]);
         self.at = end + 1;
         Ok(())
     }
 
     fn group(&mut self, close: u8, has_keys: bool) -> Result<(), String> {
         let start = self.at;
-        self.out.push(self.text.as_bytes()[start] as char);
+        self.write(&self.text[start..start + 1]);
         self.at += 1;
         self.depth += 1;
         if self.depth > DEPTH_LIMIT {
             return self.error("this is nested too deeply");
         }
         let empty_length = self.out.len();
-        self.skip_blank(false);
-        let mut first = true;
+        self.skip_blank()?;
         loop {
             match self.peek() {
                 Some(byte) if byte == close => break,
@@ -186,44 +189,35 @@ impl Json<'_> {
                 }
                 _ => {}
             }
-            if !first && self.indent.is_some() && self.out.ends_with(',') || first {
-                self.break_line();
-            } else if self.indent.is_some() {
-                // A comment came in between.
-                self.break_line();
-            }
-            first = false;
+            self.break_line();
             if has_keys {
                 if self.peek() != Some(b'"') {
                     return self.error("there should be a name in quotes here");
                 }
                 self.string()?;
-                self.skip_blank(false);
+                self.skip_blank()?;
                 if self.peek() != Some(b':') {
                     return self.error("there should be a colon here");
                 }
                 self.at += 1;
-                self.out
-                    .push_str(if self.indent.is_some() { ": " } else { ":" });
-                self.skip_blank(false);
-                if self.indent.is_some() && !self.out.ends_with(' ') {
+                self.write(":");
+                self.skip_blank()?;
+                if self.indent.is_some() && !self.ends_with_comment {
                     self.out.push(' ');
                 }
             }
             self.value()?;
-            self.skip_blank(false);
+            let end = self.out.len();
+            self.skip_blank()?;
             match self.peek() {
                 Some(b',') => {
                     self.at += 1;
-                    self.out.push(',');
-                    self.skip_blank(false);
+                    self.skip_blank()?;
                     // A comma before the closing bracket is not JSON, but it is
-                    // clear enough what was meant.
-                    if self.peek() == Some(close)
-                        && let Some(comma) = self.out.rfind(',')
-                        && self.out[comma..].trim_end() == ","
-                    {
-                        self.out.truncate(comma);
+                    // clear enough what was meant. Others belong to the value,
+                    // before any comment.
+                    if self.peek() != Some(close) {
+                        self.out.insert(end, ',');
                     }
                 }
                 Some(byte) if byte == close => {}
@@ -404,13 +398,19 @@ pub fn format_xml(text: &str, indent: &str) -> Result<String, String> {
         match part {
             Xml::Text(text) if inline_depth > 0 => out.push_str(text),
             Xml::Text(text) => {
-                // Blank lines between elements are kept, but only one.
-                if text.matches('\n').count() > 1 && !out.is_empty() && index + 1 < parts.len() {
-                    out.push('\n');
-                }
-                if !text.trim().is_empty() {
+                let content = text.trim();
+                let (before, after) = text.split_once(content).unwrap_or_default();
+                // Blank lines are kept, but only one of several.
+                let is_apart = |blank: &str| blank.matches('\n').count() > 1;
+                if !content.is_empty() {
+                    if is_apart(before) && !out.is_empty() {
+                        out.push('\n');
+                    }
                     new_line(&mut out, depth);
-                    out.push_str(text.trim());
+                    out.push_str(content);
+                }
+                if is_apart(after) && !out.is_empty() && index + 1 < parts.len() {
+                    out.push('\n');
                 }
                 continue;
             }
@@ -485,6 +485,7 @@ pub fn minify_xml(text: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::Rng;
 
     #[test]
     fn json_is_laid_out_without_touching_its_values() {
@@ -508,6 +509,18 @@ mod tests {
         );
         assert_eq!(format_json(&pretty, "  ").unwrap(), pretty);
         assert_eq!(minify_json(source).unwrap(), "{\"a\":1,\"b\":[1,2]}\n");
+
+        let source = "/* zero */ 1// one\n// two, \n[2// a\n, /*/ three, */]\n";
+        let pretty = format_json(source, "  ").unwrap();
+        assert_eq!(
+            pretty,
+            "/* zero */\n1 // one\n// two,\n[\n  2 // a\n  /*/ three, */\n]\n"
+        );
+        assert_eq!(format_json(&pretty, "  ").unwrap(), pretty);
+        assert_eq!(
+            format_json("[1]\n/* two", "  ").unwrap_err(),
+            "Line 2, column 1: this comment is never closed"
+        );
         assert_eq!(
             format_json("{\"a\":1}\n{\"a\":2}\n", "")
                 .unwrap()
@@ -515,6 +528,90 @@ mod tests {
                 .count(),
             6
         );
+    }
+
+    /// Writes some JSON with comments and blanks wherever there can be any, and
+    /// the same without them.
+    fn any_json(rng: &mut Rng, depth: usize, odd: &mut String, plain: &mut String) {
+        fn gap(rng: &mut Rng, odd: &mut String) {
+            let gaps = [
+                "",
+                "",
+                "",
+                " ",
+                "\n",
+                "\r\n",
+                "// a, }\n",
+                "/* b: */",
+                "/*/ c ]\n*/",
+                "  // \n",
+            ];
+            odd.push_str(rng.pick(&gaps));
+        }
+        gap(rng, odd);
+        let kind = rng.below(if depth < 4 { 6 } else { 3 });
+        if kind < 3 {
+            let values = [
+                "1.10",
+                "-2e9",
+                "true",
+                "null",
+                "\"\"",
+                "\"// é\\\"\"",
+                "\"/* \"",
+                "{}",
+            ];
+            let value = *rng.pick(&values);
+            odd.push_str(value);
+            plain.push_str(value);
+            gap(rng, odd);
+            return;
+        }
+        let (open, close) = if kind < 5 { ('{', '}') } else { ('[', ']') };
+        for text in [&mut *odd, &mut *plain] {
+            text.push(open);
+        }
+        let count = rng.below(4);
+        for index in 0..count {
+            if open == '{' {
+                gap(rng, odd);
+                odd.push_str("\"k\"");
+                gap(rng, odd);
+                odd.push(':');
+                plain.push_str("\"k\":");
+            }
+            any_json(rng, depth + 1, odd, plain);
+            if index + 1 < count {
+                odd.push(',');
+                plain.push(',');
+            } else if rng.below(4) == 0 {
+                odd.push(',');
+            }
+        }
+        gap(rng, odd);
+        odd.push(close);
+        plain.push(close);
+        gap(rng, odd);
+    }
+
+    #[test]
+    fn json_means_the_same_with_comments_anywhere() {
+        let mut rng = Rng::new(21);
+        for _ in 0..500 {
+            let (mut odd, mut plain) = (String::new(), String::new());
+            any_json(&mut rng, 0, &mut odd, &mut plain);
+            println!("{odd:?}");
+            serde_json::from_str::<serde_json::Value>(&plain).unwrap();
+            assert_eq!(minify_json(&odd).unwrap().trim_end(), plain);
+            let pretty = format_json(&odd, "  ").unwrap();
+            assert_eq!(format_json(&pretty, "  ").unwrap(), pretty);
+            assert_eq!(minify_json(&pretty).unwrap().trim_end(), plain);
+            for comment in ["// a, }", "/* b: */", "/*/ c ]\n*/"] {
+                let count = |text: &str| text.matches(comment).count();
+                assert_eq!(count(&pretty), count(&odd));
+            }
+            assert!(!pretty.contains(" \n"), "{pretty:?}");
+        }
     }
 
     #[test]

@@ -5,56 +5,9 @@ use super::*;
 use crate::{
     command::{LineAction, Motion as M},
     search::Mode,
+    testing::odd_text,
     transform::Digest,
 };
-
-/// What texts are made of here. Much of it is what code tends to forget.
-const PIECES: &[&str] = &[
-    "fn a() {\n",
-    "}\n",
-    "    b\n",
-    "x",
-    "a, b",
-    " ",
-    "\t",
-    "(",
-    "]",
-    "\"",
-    "'",
-    "\r\n",
-    "\r",
-    "\n",
-    "日本",
-    "é",
-    "e\u{301}",
-    "👨‍👩‍👧",
-    "\u{a0}",
-    "\u{3000}",
-    "/*/",
-    "<!-->",
-    "\u{200b}",
-    "\u{2028}",
-    "\u{feff}",
-    "ß",
-    "ﬁ",
-    "İ",
-    "عرب",
-    "// c\n",
-    "/* d",
-    "*/",
-    "# e\n",
-    "- f\n",
-    "1. g\n",
-    "- [ ] h\n",
-    "<p class=\"i\">",
-    "</p>",
-    "{\"k\": [1, 2]}",
-    "if l:\n",
-    "else:\n",
-    "12",
-    "-3.5",
-    "0xff",
-];
 
 const LANGUAGES: &[&str] = &[
     "rust", "python", "markdown", "html", "css", "json", "yaml", "c", "text", "lua", "shell",
@@ -345,7 +298,7 @@ fn check(editor: &Editor, text: &Text) {
 fn any_command_in_any_order() {
     let mut rng = Rng::new(3);
     for round in 0..150 {
-        let source: String = (0..rng.below(40)).map(|_| *rng.pick(PIECES)).collect();
+        let source = odd_text(&mut rng, 40);
         let language = *rng.pick(LANGUAGES);
         // Only to be seen if something goes wrong.
         println!("round {round}, {language}: {source:?}");

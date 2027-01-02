@@ -1,5 +1,55 @@
 //! Helpers shared by the tests.
 
+mod odd_texts;
+
+/// Much of this is what code tends to forget.
+const PIECES: &[&str] = &[
+    "fn a() {\n",
+    "}\n",
+    "    b\n",
+    "x",
+    "a, b",
+    " ",
+    "\t",
+    "(",
+    "]",
+    "\"",
+    "'",
+    "\r\n",
+    "\r",
+    "\n",
+    "日本",
+    "é",
+    "e\u{301}",
+    "👨‍👩‍👧",
+    "\u{a0}",
+    "\u{3000}",
+    "/*/",
+    "<!-->",
+    "\u{200b}",
+    "\u{2028}",
+    "\u{feff}",
+    "ß",
+    "ﬁ",
+    "İ",
+    "عرب",
+    "// c\n",
+    "/* d",
+    "*/",
+    "# e\n",
+    "- f\n",
+    "1. g\n",
+    "- [ ] h\n",
+    "<p class=\"i\">",
+    "</p>",
+    "{\"k\": [1, 2]}",
+    "if l:\n",
+    "else:\n",
+    "12",
+    "-3.5",
+    "0xff",
+];
+
 /// A tiny deterministic generator, so a failing fuzz case is always the same
 /// failing fuzz case.
 pub struct Rng(u64);
@@ -27,4 +77,9 @@ impl Rng {
     pub fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
+}
+
+/// A text of up to so many pieces.
+pub fn odd_text(rng: &mut Rng, most: usize) -> String {
+    (0..rng.below(most)).map(|_| *rng.pick(PIECES)).collect()
 }

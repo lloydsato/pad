@@ -159,7 +159,7 @@ static void press(NSString *keys) {
 		@"space" : @(kVK_Space), @"escape" : @(kVK_Escape), @"left" : @(kVK_LeftArrow),
 		@"right" : @(kVK_RightArrow), @"up" : @(kVK_UpArrow), @"down" : @(kVK_DownArrow),
 		@"home" : @(kVK_Home), @"end" : @(kVK_End), @"f1" : @(kVK_F1), @"f5" : @(kVK_F5),
-		@"f6" : @(kVK_F6),
+		@"f6" : @(kVK_F6), @"delete" : @(kVK_Delete),
 	};
 	NSDictionary *flags = @{
 		@"cmd" : @(kCGEventFlagMaskCommand),
