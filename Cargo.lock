@@ -3966,6 +3966,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "pad-command"
+version = "0.1.0"
+
+[[package]]
 name = "pad-core"
 version = "0.1.0"
 dependencies = [

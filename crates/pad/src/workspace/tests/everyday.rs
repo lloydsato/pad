@@ -30,6 +30,18 @@ impl Bench {
     fn carets(&mut self) -> Vec<Range<usize>> {
         self.with_view(|view, _, _| view.selections().iter().map(Selection::range).collect())
     }
+
+    /// Counted from one.
+    fn line_of_caret(&mut self) -> usize {
+        self.with_view(|view, _, cx| {
+            let caret = view.selections().primary().head;
+            view.text(cx).line_of(caret) + 1
+        })
+    }
+
+    fn path_of(&self, name: &str) -> PathBuf {
+        self.files.path().join(name)
+    }
 }
 
 #[gpui::test]
@@ -575,4 +587,83 @@ fn one_list_for_every_search(cx: &mut TestAppContext) {
     bench.keys("enter");
     bench.wait(300);
     assert_eq!(listed(&mut bench), (16, false));
+}
+
+fn wish(path: PathBuf, line: Option<usize>) -> Wish {
+    Wish {
+        then: line.map(|line| GoTo::Line(line, 1)),
+        ..Wish::from(path)
+    }
+}
+
+/// Reading several files takes as long as it takes, in any order.
+#[gpui::test(iterations = 30)]
+fn files_come_in_the_order_of_asking(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let paths = ["main.rs", "data.json", "prose.md", "table.csv", "empty.txt"];
+    let [main, data, prose, table, empty] = paths.map(|name| bench.path_of(name));
+    // Into a window with an empty note, which makes room for them.
+    let wishes = vec![
+        wish(main, Some(3)),
+        wish(data, None),
+        wish(prose.clone(), Some(2)),
+    ];
+    bench.cx.update(|cx| open_from_outside(wishes, cx));
+    bench.settle();
+    assert_eq!(bench.names(), ["main.rs", "data.json", "prose.md"]);
+    assert_eq!(bench.active_name(), "prose.md");
+    assert_eq!(bench.line_of_caret(), 2);
+    // One that was overtaken knows where to go as well.
+    bench.run(A::Tab(1));
+    assert_eq!(bench.active_name(), "main.rs");
+    assert_eq!(bench.line_of_caret(), 3);
+
+    // Behind the active one, and one that is open already stays where it is.
+    let wishes = [table, prose, empty].map(|path| wish(path, None));
+    bench.cx.update(|cx| open_from_outside(wishes.into(), cx));
+    bench.settle();
+    let order = ["main.rs", "table.csv", "data.json", "prose.md", "empty.txt"];
+    assert_eq!(bench.names(), order);
+    assert_eq!(bench.active_name(), "empty.txt");
+}
+
+/// Files that are only looked at, one after the other, faster than they can be
+/// read.
+#[gpui::test(iterations = 30)]
+fn the_last_one_looked_at_is_shown(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.type_in("something");
+    let look = |bench: &mut Bench, name: &str, line: usize| {
+        let path = bench.path_of(name);
+        let then = Some(GoTo::Line(line, 1));
+        let look = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            workspace.open_path_as(path, then, true, window, cx);
+        };
+        bench.window.update(&mut bench.cx, look).unwrap();
+    };
+    look(&mut bench, "main.rs", 2);
+    look(&mut bench, "data.json", 1);
+    look(&mut bench, "prose.md", 1);
+    look(&mut bench, "prose.md", 3);
+    bench.settle();
+    assert_eq!(bench.names().len(), 2, "{:?}", bench.names());
+    assert_eq!(bench.active_name(), "prose.md");
+    assert_eq!(bench.line_of_caret(), 3);
+}
+
+/// Someone who goes on meanwhile is not pulled back.
+#[gpui::test(iterations = 30)]
+fn a_slow_file_does_not_get_in_the_way(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    bench.open("prose.md");
+    let path = bench.path_of("data.json");
+    let open = |workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+        workspace.open_path(path, None, window, cx);
+        workspace.activate(workspace.tabs[0].id, window, cx);
+    };
+    bench.window.update(&mut bench.cx, open).unwrap();
+    bench.settle();
+    assert_eq!(bench.names(), ["main.rs", "prose.md", "data.json"]);
+    assert_eq!(bench.active_name(), "main.rs");
 }

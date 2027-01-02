@@ -10,8 +10,8 @@ use accesskit::Orientation;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
     IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
-    WindowOptions, div, point, prelude::*, px, size,
+    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowButton, WindowDecorations,
+    WindowOptions, div, point, prelude::*, px,
 };
 use pad_core::command::Command;
 
@@ -163,10 +163,10 @@ pub fn open(section: Section, cx: &mut App) {
         });
         return;
     }
-    let bounds = Bounds::centered(None, size(px(880.0), px(680.0)), cx);
+    let bounds = Bounds::centered(None, frame::around(880.0, 680.0), cx);
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(frame::smallest(740.0, 440.0)),
+        window_min_size: Some(frame::around(740.0, 440.0)),
         titlebar: Some(TitlebarOptions {
             title: Some("Settings".into()),
             appears_transparent: true,
@@ -178,15 +178,14 @@ pub fn open(section: Section, cx: &mut App) {
         app_id: Some(crate::APP_ID.to_owned()),
         ..WindowOptions::default()
     };
-    let opening = cx.open_window(options, |window, cx| {
+    let opening = frame::open(options, cx, |window, cx| {
         let this = cx.new(|cx| Preferences::new(window, cx));
         let focus = this.focus_handle(cx);
         window.focus(&focus, cx);
         this
     });
     cx.spawn(async move |cx| {
-        let window: gpui::Result<WindowHandle<Preferences>> = opening.await;
-        if let Ok(window) = window {
+        if let Ok(window) = opening.await {
             let _ = window.update(cx, |this, window, cx| this.show(section, window, cx));
         }
     })
@@ -238,6 +237,7 @@ impl Preferences {
                     }
                 });
             }),
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
             }),
@@ -674,14 +674,18 @@ impl Render for Preferences {
             self.section.title()
         };
         let contents = self.contents(window, cx);
-        let buttons = frame::has_own_buttons(window).then(|| {
-            let close = ui::icon_button("close-settings", Icon::Close, "Close", 28.0, false, cx);
-            frame::pressable(close).on_press(|_, window, _| window.remove_window())
+        // There is only one, on the side where the desktop has it.
+        let [before, after] = frame::buttons(window, cx).map(|buttons| {
+            buttons.contains(&WindowButton::Close).then(|| {
+                let close =
+                    ui::icon_button("close-settings", Icon::Close, "Close", 28.0, false, cx);
+                frame::pressable(close).on_press(|_, window, _| window.remove_window())
+            })
         });
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
         let side = side(window);
         // The button that closes the window is in the same row.
-        let end = match buttons {
+        let end = match after {
             Some(_) => (side - CLOSE).max(MARGIN),
             None => side,
         };
@@ -768,7 +772,14 @@ impl Render for Preferences {
                     .flex()
                     .flex_col()
                     .flex_none()
-                    .child(self.grip.bar(div().flex_none().h(px(48.0)).w_full()))
+                    .child(
+                        self.grip
+                            .bar(div().flex_none().h(px(48.0)).w_full())
+                            // In line with the icons below it.
+                            .pt(px(12.0))
+                            .pl(px(16.0))
+                            .children(before),
+                    )
                     .child(self.navigation(is_searching, &skin, window, cx)),
             )
             .child(
@@ -788,9 +799,9 @@ impl Render for Preferences {
                                     .flex()
                                     .items_center()
                                     .child(div().flex_1().min_w_0().child(header))
-                                    .children(buttons.map(|buttons| {
+                                    .children(after.map(|close| {
                                         let place = div().flex_none().w(px(CLOSE));
-                                        place.pt(px(6.0)).child(buttons)
+                                        place.pt(px(6.0)).child(close)
                                     })),
                             ),
                         ),

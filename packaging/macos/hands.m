@@ -206,6 +206,15 @@ static NSString *shortened(id value) {
 	return text.length > 90 ? [[text substringToIndex:90] stringByAppendingString:@"…"] : text;
 }
 
+static CGRect placeOf(AXUIElementRef element) {
+	AXValueRef place = (__bridge AXValueRef)valueOf(element, kAXPositionAttribute);
+	AXValueRef size = (__bridge AXValueRef)valueOf(element, kAXSizeAttribute);
+	CGRect found = CGRectZero;
+	if (place) AXValueGetValue(place, kAXValueTypeCGPoint, &found.origin);
+	if (size) AXValueGetValue(size, kAXValueTypeCGSize, &found.size);
+	return found;
+}
+
 static NSString *described(AXUIElementRef element) {
 	NSMutableString *line = [NSMutableString stringWithString:valueOf(element, kAXRoleAttribute) ?: @"?"];
 	NSArray *names = @[
@@ -220,13 +229,9 @@ static NSString *described(AXUIElementRef element) {
 		if (isUsual && ![name isEqual:@"AXValue"]) continue;
 		[line appendFormat:@" %@=“%@”", [name substringFromIndex:2], shortened(value)];
 	}
-	AXValueRef place = (__bridge AXValueRef)valueOf(element, kAXPositionAttribute);
-	AXValueRef size = (__bridge AXValueRef)valueOf(element, kAXSizeAttribute);
-	CGPoint at = CGPointZero;
-	CGSize extent = CGSizeZero;
-	if (place) AXValueGetValue(place, kAXValueTypeCGPoint, &at);
-	if (size) AXValueGetValue(size, kAXValueTypeCGSize, &extent);
-	[line appendFormat:@" (%g, %g, %g x %g)", at.x, at.y, extent.width, extent.height];
+	CGRect place = placeOf(element);
+	[line appendFormat:@" (%g, %g, %g x %g)", place.origin.x, place.origin.y, place.size.width,
+	                   place.size.height];
 	return line;
 }
 
@@ -256,6 +261,20 @@ static AXUIElementRef app(const char *pid) {
 	AXUIElementRef app = AXUIElementCreateApplication(atoi(pid));
 	AXUIElementSetMessagingTimeout(app, 10);
 	return app;
+}
+
+/// Presses the title of a menu with the mouse, as VoiceOver's way of doing it
+/// only ends when the menu does.
+static void openMenu(AXUIElementRef app, NSString *title) {
+	AXUIElementRef bar = (__bridge AXUIElementRef)valueOf(app, kAXMenuBarAttribute);
+	for (id item in bar ? valueOf(bar, kAXChildrenAttribute) : @[]) {
+		AXUIElementRef element = (__bridge AXUIElementRef)item;
+		if (![valueOf(element, kAXTitleAttribute) isEqual:title]) continue;
+		CGRect place = placeOf(element);
+		click(CGPointMake(CGRectGetMidX(place), CGRectGetMidY(place)), @"");
+		return;
+	}
+	fail([NSString stringWithFormat:@"There is no menu %@", title]);
 }
 
 #pragma mark -
@@ -297,13 +316,19 @@ int main(int count, const char *given[]) {
 		else if ([what isEqual:@"type"] && more == 1) type(@(rest[0]));
 		else if ([what isEqual:@"windows"] && more == 1) listWindows(atoi(rest[0]));
 		else if ([what isEqual:@"tell"] && more == 1) tell(app(rest[0]), 0);
+		else if ([what isEqual:@"menu"] && more == 2) openMenu(app(rest[0]), @(rest[1]));
+		else if ([what isEqual:@"focus"] && more == 1) {
+			id focus = valueOf(app(rest[0]), kAXFocusedUIElementAttribute);
+			if (!focus) fail(@"Nothing has the keyboard");
+			say(described((__bridge AXUIElementRef)focus));
+		}
 		else if ([what isEqual:@"use"] && more == 2) {
 			AXUIElementRef found = find(app(rest[0]), @(rest[1]));
 			if (!found) fail([NSString stringWithFormat:@"There is no %s", rest[1]]);
 			AXError error = AXUIElementPerformAction(found, kAXPressAction);
 			if (error) fail([NSString stringWithFormat:@"%s cannot be pressed: %d", rest[1], error]);
 		} else if ([what isEqual:@"service"] && more == 2) service(@(rest[0]), @(rest[1]));
-		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|use|service …");
+		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|menu|use|service …");
 	}
 	return 0;
 }

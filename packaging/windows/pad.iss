@@ -51,6 +51,7 @@ Name: "path"; Description: "The command “pad” in &terminals"
 
 [Files]
 Source: "..\..\dist\Pad\pad.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\Pad\pad.com"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\Pad\LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\Pad\Licenses.txt"; DestDir: "{app}"; Flags: ignoreversion
 

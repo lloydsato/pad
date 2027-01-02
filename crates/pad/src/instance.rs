@@ -190,6 +190,7 @@ pub fn launch() -> io::Result<()> {
         }
     };
     command
+        .env_remove(crate::IN_TERMINAL)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

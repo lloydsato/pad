@@ -2,20 +2,37 @@
 //! the case on most Linux desktops: round corners, a shadow, and borders to get
 //! hold of. And what every window is moved by, its title bar.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, sync::OnceLock};
 
 use gpui::{
-    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, Div,
-    HitboxBehavior, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge, Size,
-    Tiling, Window, WindowBackgroundAppearance, WindowControlArea, canvas, div, point, prelude::*,
-    px,
+    AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, Div, Entity,
+    HitboxBehavior, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge,
+    Size, Task, Tiling, Window, WindowBackgroundAppearance, WindowBounds, WindowButton,
+    WindowControlArea, WindowHandle, WindowOptions, canvas, div, point, prelude::*, px,
 };
 
 use crate::skin::ActiveSkin;
 
-/// Room around the window for its shadow, and to get hold of its border.
-const MARGIN: f32 = 12.0;
+/// How far outside of the window its border can be taken hold of.
+const REACH: f32 = 12.0;
+/// Room for a soft shadow.
+const ROOM: f32 = 28.0;
 const RADIUS: f32 = 12.0;
+
+static MARGIN: OnceLock<f32> = OnceLock::new();
+
+/// Has to come before the first window.
+pub fn init(cx: &App) {
+    // Clicks on a shadow go to what is behind it. X11 has no way for that, so
+    // there is no more room around the window there than for its border.
+    let has_room = cx.compositor_name() == "Wayland";
+    let _ = MARGIN.set(if has_room { ROOM } else { REACH });
+}
+
+/// What there is around a window besides itself, where nothing touches it.
+fn margin() -> f32 {
+    *MARGIN.get().unwrap_or(&REACH)
+}
 
 /// Moves a window that is dragged by its title bar. A press alone does nothing:
 /// the system would take the mouse over, and a click would never end.
@@ -28,6 +45,17 @@ impl Grip {
         let is_held = self.0.clone();
         element
             .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Right, |event, window, _| {
+                // Windows has the menu for its windows there by itself, and a
+                // Mac has none.
+                if cfg!(all(
+                    any(target_os = "linux", target_os = "freebsd"),
+                    not(test)
+                )) && window.window_controls().window_menu
+                {
+                    window.show_window_menu(event.position);
+                }
+            })
             .on_mouse_down(MouseButton::Left, move |event, window, _| {
                 is_held.set(event.click_count == 1);
                 if event.click_count == 2 {
@@ -61,6 +89,26 @@ impl Grip {
     }
 }
 
+/// The size that a window filling the screen has, and the one it had before.
+#[derive(Default)]
+pub struct FullScreen(Option<[Size<Pixels>; 2]>);
+
+impl FullScreen {
+    /// To be called when the size of the window or the way it is shown changes.
+    /// On Wayland it may be left to the app what size the window gets back.
+    pub fn changed(&mut self, window: &mut Window, cx: &App) {
+        let size = window.viewport_size();
+        if let WindowBounds::Fullscreen(usual) = window.window_bounds() {
+            self.0 = Some([size, usual.size]);
+        } else if let Some([full, usual]) = self.0.take()
+            && size == full
+            && cx.compositor_name() == "Wayland"
+        {
+            window.resize(usual);
+        }
+    }
+}
+
 /// For what can be pressed in a title bar, which is no place to move the window
 /// by. Some systems decide that before the app hears of the press.
 pub fn pressable<E: InteractiveElement>(element: E) -> E {
@@ -83,25 +131,92 @@ fn tiling(window: &Window) -> Option<Tiling> {
     }
 }
 
-/// Whether the app has to draw buttons for closing the window and so on.
-pub fn has_own_buttons(window: &Window) -> bool {
-    cfg!(windows) || tiling(window).is_some()
+/// The buttons for the window itself that the app has to draw, at the left and
+/// at the right. Which ones and where is up to the desktop on Linux.
+pub fn buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
+    use WindowButton::{Close, Maximize, Minimize};
+    if cfg!(not(windows)) && tiling(window).is_none() {
+        return [Vec::new(), Vec::new()];
+    }
+    let can = window.window_controls();
+    let is_of_use = |button: &WindowButton| match button {
+        Minimize => can.minimize,
+        Maximize => can.maximize,
+        Close => true,
+    };
+    let [left, right] = match layout(cx) {
+        Some(layout) => [layout.left, layout.right],
+        None => [[None; 3], [Minimize, Maximize, Close].map(Some)],
+    };
+    let [mut left, mut right]: [Vec<WindowButton>; 2] =
+        [left, right].map(|side| side.into_iter().flatten().filter(is_of_use).collect());
+    // It is the way out of full screen.
+    if window.is_fullscreen() && !left.contains(&Maximize) && !right.contains(&Maximize) {
+        match left.iter().position(|button| *button == Close) {
+            Some(index) => left.insert(index + 1, Maximize),
+            None => right.insert(right.len().saturating_sub(1), Maximize),
+        }
+    }
+    [left, right]
+}
+
+#[cfg(not(test))]
+fn layout(cx: &App) -> Option<gpui::WindowButtonLayout> {
+    cx.button_layout()
+}
+
+#[cfg(test)]
+fn layout(_: &App) -> Option<gpui::WindowButtonLayout> {
+    tests::LAYOUT.get()
 }
 
 /// How far the contents are from the edge of what the system calls the window.
 pub fn inset(window: &Window) -> Point<Pixels> {
-    let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(MARGIN) };
     match free_edges(window) {
-        Some(tiling) => point(margin(tiling.left), margin(tiling.top)),
+        Some(tiling) => inside(window.viewport_size(), tiling, margin()).origin,
         None => point(px(0.0), px(0.0)),
     }
 }
 
-/// The least size a window can have, for contents of that size. Whether there
-/// will be a frame around them is not known before the window is open.
-pub fn smallest(width: f32, height: f32) -> Size<Pixels> {
+/// Where the window is in what the system calls the window, with so much around
+/// it at the edges that touch nothing.
+fn inside(size: Size<Pixels>, tiling: Tiling, margin: f32) -> Bounds<Pixels> {
+    let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(margin) };
+    let (left, top) = (margin(tiling.left), margin(tiling.top));
+    let size = gpui::size(
+        size.width - left - margin(tiling.right),
+        size.height - top - margin(tiling.bottom),
+    );
+    Bounds::new(point(left, top), size)
+}
+
+/// Opens a window for what is made in it.
+pub fn open<V: Render + 'static>(
+    mut options: WindowOptions,
+    cx: &mut App,
+    make: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> Task<gpui::Result<WindowHandle<V>>> {
+    // On a Mac, a window that is in front before it is complete never tells
+    // VoiceOver that the keyboard is in it. Tests are the same everywhere.
+    let is_hidden = cfg!(all(target_os = "macos", not(test)));
+    if is_hidden {
+        options.focus = false;
+        options.show = false;
+    }
+    cx.open_window(options, move |window, cx| {
+        let view = make(window, cx);
+        if is_hidden {
+            window.activate_window();
+        }
+        view
+    })
+}
+
+/// The size that a window needs for contents of that size. Whether there will
+/// be a frame around them is not known before the window is open.
+pub fn around(width: f32, height: f32) -> Size<Pixels> {
     let margins = match cfg!(any(target_os = "linux", target_os = "freebsd")) {
-        true => 2.0 * MARGIN,
+        true => 2.0 * margin(),
         false => 0.0,
     };
     gpui::size(px(width + margins), px(height + margins))
@@ -110,17 +225,10 @@ pub fn smallest(width: f32, height: f32) -> Size<Pixels> {
 /// The size of what is inside of the frame.
 pub fn size(window: &Window) -> Size<Pixels> {
     let size = window.viewport_size();
-    let margins = match free_edges(window) {
-        Some(tiling) => {
-            let margin = |is_tiled: bool| if is_tiled { px(0.0) } else { px(MARGIN) };
-            gpui::size(
-                margin(tiling.left) + margin(tiling.right),
-                margin(tiling.top) + margin(tiling.bottom),
-            )
-        }
-        None => gpui::size(px(0.0), px(0.0)),
-    };
-    gpui::size(size.width - margins.width, size.height - margins.height)
+    match free_edges(window) {
+        Some(tiling) => inside(size, tiling, margin()).size,
+        None => size,
+    }
 }
 
 /// Where what is inside of the frame ends, at the right and at the bottom.
@@ -164,57 +272,86 @@ fn rounded<E: Styled>(element: E, tiling: Tiling) -> E {
         .rounded_br(radius(tiling.bottom || tiling.right))
 }
 
+/// The shadow of a window that has so much room around it. It has to fade out
+/// within that, or it would end at an edge that can be seen.
+fn shadow(margin: f32) -> Vec<BoxShadow> {
+    let layer = |down: f32, blur: f32, opacity: f32| BoxShadow {
+        color: gpui::black().opacity(opacity),
+        offset: point(px(0.0), px(down)),
+        blur_radius: px(blur),
+        spread_radius: px(0.0),
+        inset: false,
+    };
+    if margin < ROOM {
+        vec![layer(2.0, 3.2, 0.28)]
+    } else {
+        vec![layer(4.0, 7.8, 0.24), layer(1.0, 2.0, 0.1)]
+    }
+}
+
+/// A line around the window.
+fn border(color: Hsla) -> BoxShadow {
+    BoxShadow {
+        color,
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(0.0),
+        spread_radius: px(1.0),
+        inset: false,
+    }
+}
+
+/// Lets clicks on the shadow go to what is behind it. Only Wayland can do that.
+fn let_clicks_through(tiling: Option<Tiling>, window: &mut Window, cx: &mut App) {
+    let area = tiling.map(|tiling| {
+        let size = window.viewport_size();
+        let reached = inside(size, tiling, margin() - REACH);
+        reached.intersect(&Bounds::new(Point::default(), size))
+    });
+    // Telling the system again and again would keep it busy.
+    let told = window.use_keyed_state("input-area", cx, |_, _| None);
+    if *told.read(cx) != Some(area) {
+        window.set_input_region(area.as_ref().map(std::slice::from_ref));
+        told.update(cx, |told, _| *told = Some(area));
+    }
+}
+
 /// Puts the contents of a window into its frame. They have to paint their own
 /// background.
 pub fn framed(
     contents: impl Styled + InteractiveElement + IntoElement,
     window: &mut Window,
-    cx: &App,
+    cx: &mut App,
 ) -> AnyElement {
     window.set_client_inset(px(if tiling(window).is_some() {
-        MARGIN
+        margin()
     } else {
         0.0
     }));
+    let_clicks_through(free_edges(window), window, cx);
     let Some(tiling) = free_edges(window) else {
         return contents.size_full().into_any_element();
     };
-    let skin = cx.skin();
-    let border = if skin.is_dark {
+    let line = if cx.skin().is_dark {
         gpui::white().opacity(0.14)
     } else {
         gpui::black().opacity(0.16)
     };
+    let shadows = shadow(margin()).into_iter().chain([border(line)]);
     let contents = rounded(contents.size_full(), tiling)
-        .shadow(vec![
-            BoxShadow {
-                color: gpui::black().opacity(0.28),
-                offset: point(px(0.0), px(2.0)),
-                blur_radius: px(10.0),
-                spread_radius: px(0.0),
-                inset: false,
-            },
-            BoxShadow {
-                color: border,
-                offset: point(px(0.0), px(0.0)),
-                blur_radius: px(0.0),
-                spread_radius: px(1.0),
-                inset: false,
-            },
-        ])
+        .shadow(shadows.collect())
         // What happens inside is none of the border's business.
         .on_mouse_move(|_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     div()
         .size_full()
-        .when(!tiling.top, |this| this.pt(px(MARGIN)))
-        .when(!tiling.bottom, |this| this.pb(px(MARGIN)))
-        .when(!tiling.left, |this| this.pl(px(MARGIN)))
-        .when(!tiling.right, |this| this.pr(px(MARGIN)))
+        .when(!tiling.top, |this| this.pt(px(margin())))
+        .when(!tiling.bottom, |this| this.pb(px(margin())))
+        .when(!tiling.left, |this| this.pl(px(margin())))
+        .when(!tiling.right, |this| this.pr(px(margin())))
         .on_mouse_move(|_, window, _| window.refresh())
         .on_mouse_down(MouseButton::Left, move |event, window, _| {
-            let size = window.viewport_size();
-            if let Some(edge) = edge_at(event.position, size, tiling) {
+            let place = inside(window.viewport_size(), tiling, margin());
+            if let Some(edge) = edge_at(event.position, place, tiling) {
                 window.start_window_resize(edge);
             }
         })
@@ -224,8 +361,8 @@ pub fn framed(
                     window.insert_hitbox(bounds, HitboxBehavior::Normal)
                 },
                 move |_, hitbox, window, _| {
-                    let size = window.viewport_size();
-                    if let Some(edge) = edge_at(window.mouse_position(), size, tiling) {
+                    let place = inside(window.viewport_size(), tiling, margin());
+                    if let Some(edge) = edge_at(window.mouse_position(), place, tiling) {
                         window.set_cursor_style(cursor_for(edge), &hitbox);
                     }
                 },
@@ -239,22 +376,23 @@ pub fn framed(
 }
 
 /// Which border is at a place, if any.
-fn edge_at(position: Point<Pixels>, size: Size<Pixels>, tiling: Tiling) -> Option<ResizeEdge> {
+fn edge_at(position: Point<Pixels>, window: Bounds<Pixels>, tiling: Tiling) -> Option<ResizeEdge> {
     // Corners reach further than the borders between them.
-    const CORNER: f32 = MARGIN + 10.0;
-    let (x, y) = (f32::from(position.x), f32::from(position.y));
-    let (width, height) = (f32::from(size.width), f32::from(size.height));
-    let on_left = x < MARGIN && !tiling.left;
-    let on_right = x > width - MARGIN && !tiling.right;
-    let on_top = y < MARGIN && !tiling.top;
-    let on_bottom = y > height - MARGIN && !tiling.bottom;
+    const CORNER: Pixels = px(10.0);
+    // How far it is from each edge into the window.
+    let edges = [
+        (position.x - window.left(), tiling.left),
+        (window.right() - position.x, tiling.right),
+        (position.y - window.top(), tiling.top),
+        (window.bottom() - position.y, tiling.bottom),
+    ];
+    let [on_left, on_right, on_top, on_bottom] =
+        edges.map(|(distance, is_tiled)| distance < px(0.0) && !is_tiled);
     if !(on_left || on_right || on_top || on_bottom) {
         return None;
     }
-    let near_left = x < CORNER && !tiling.left;
-    let near_right = x > width - CORNER && !tiling.right;
-    let near_top = y < CORNER && !tiling.top;
-    let near_bottom = y > height - CORNER && !tiling.bottom;
+    let [near_left, near_right, near_top, near_bottom] =
+        edges.map(|(distance, is_tiled)| distance < CORNER && !is_tiled);
     Some(match () {
         () if near_top && near_left => ResizeEdge::TopLeft,
         () if near_top && near_right => ResizeEdge::TopRight,
@@ -277,26 +415,49 @@ fn cursor_for(edge: ResizeEdge) -> CursorStyle {
 }
 
 #[cfg(test)]
-mod tests {
-    use gpui::size;
+pub mod tests {
+    use gpui::{WindowButtonLayout, size};
 
     use super::*;
 
+    thread_local! {
+        /// Where the desktop has the buttons of windows.
+        pub static LAYOUT: Cell<Option<WindowButtonLayout>> = const { Cell::new(None) };
+    }
+
     #[test]
     fn borders_to_get_hold_of() {
-        let window = size(px(400.0), px(300.0));
+        let size = size(px(400.0), px(300.0));
+        let at = |x: f32, y: f32, tiling: Tiling| {
+            let window = inside(size, tiling, REACH);
+            edge_at(point(px(x), px(y)), window, tiling)
+        };
         let free = Tiling::default();
-        let at = |x: f32, y: f32| edge_at(point(px(x), px(y)), window, free);
-        assert_eq!(at(200.0, 150.0), None);
-        assert_eq!(at(200.0, 3.0), Some(ResizeEdge::Top));
-        assert_eq!(at(3.0, 150.0), Some(ResizeEdge::Left));
-        assert_eq!(at(3.0, 18.0), Some(ResizeEdge::TopLeft));
-        assert_eq!(at(390.0, 285.0), Some(ResizeEdge::BottomRight));
+        assert_eq!(at(200.0, 150.0, free), None);
+        assert_eq!(at(200.0, 3.0, free), Some(ResizeEdge::Top));
+        assert_eq!(at(3.0, 150.0, free), Some(ResizeEdge::Left));
+        assert_eq!(at(3.0, 18.0, free), Some(ResizeEdge::TopLeft));
+        assert_eq!(at(390.0, 285.0, free), Some(ResizeEdge::BottomRight));
         // Next to another window there is nothing to pull at.
         let tiled = Tiling {
             left: true,
             ..Tiling::default()
         };
-        assert_eq!(edge_at(point(px(3.0), px(150.0)), window, tiled), None);
+        assert_eq!(at(3.0, 150.0, tiled), None);
+        assert_eq!(at(3.0, 3.0, tiled), Some(ResizeEdge::Top));
+    }
+
+    /// Where the room for it ends, nothing of a shadow may be left to see.
+    #[test]
+    fn shadows_fade_out() {
+        for margin in [REACH, ROOM] {
+            for layer in shadow(margin) {
+                let room = margin - f32::from(layer.offset.y.abs() + layer.spread_radius);
+                // The toolkit takes the radius for the standard deviation. What
+                // is left that far out is less than any screen can show.
+                let deviations = room / f32::from(layer.blur_radius);
+                assert!(deviations > 3.0, "{deviations} with {margin} around");
+            }
+        }
     }
 }

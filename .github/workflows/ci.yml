@@ -51,3 +51,10 @@ jobs:
   package:
     uses: ./.github/workflows/package.yml
     if: github.event_name != 'pull_request'
+
+  try:
+    needs: package
+    uses: ./.github/workflows/try.yml
+    permissions:
+      actions: read
+      contents: read

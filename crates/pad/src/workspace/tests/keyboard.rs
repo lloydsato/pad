@@ -243,7 +243,7 @@ fn shortcuts_without_a_mouse(cx: &mut TestAppContext) {
     assert_ne!(way[4], way[3]);
     assert_eq!(way[5], way[3]);
     // The first line of the menu: another shortcut for it.
-    bench.keys_in(window, "enter down enter");
+    bench.keys_in(window, "enter enter");
     bench.keys_in(window, "ctrl-alt-shift-j");
     let keys = |bench: &Bench| {
         let settings = bench.cx.read(|cx| cx.settings());
@@ -300,7 +300,7 @@ fn what_had_the_keyboard_is_gone(cx: &mut TestAppContext) {
         if is_open {
             bench.open("main.rs");
         }
-        bench.press("Menu");
+        bench.press("Open Menu");
         bench.open("table.csv");
         bench.click(point(px(600.0), px(300.0)), MouseButton::Left, 1);
         assert_eq!(bench.here(window), "table.csv");
@@ -310,6 +310,27 @@ fn what_had_the_keyboard_is_gone(cx: &mut TestAppContext) {
     }
 }
 
+/// The key that it has in most apps goes straight into it, and out again.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn the_menu_has_a_key(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let window: AnyWindowHandle = bench.window.into();
+    bench.open("main.rs");
+    bench.keys("f10");
+    assert!(bench.here(window).starts_with("File"));
+    bench.keys("right");
+    assert!(bench.here(window).starts_with("New Note"));
+    bench.keys("f10");
+    assert_eq!(bench.menu_lines(), [""; 0]);
+    assert_eq!(bench.here(window), "main.rs");
+    // It is for the window, whatever is in it.
+    bench.keys("ctrl-f f10");
+    assert!(bench.here(window).starts_with("File"));
+    bench.keys("escape");
+    assert!(bench.here(window).starts_with("Find"));
+}
+
 /// Keyboard and mouse can be used in turn in an open menu.
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]
@@ -317,7 +338,7 @@ fn a_menu_keeps_the_keyboard(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     let window: AnyWindowHandle = bench.window.into();
     bench.open("main.rs");
-    bench.press("Menu");
+    bench.press("Open Menu");
     bench.keys("down right");
     assert!(bench.here(window).starts_with("New Note"));
     // Another line takes the submenu away that had it.
@@ -353,7 +374,7 @@ fn a_menu_in_a_low_window(cx: &mut TestAppContext) {
     bench
         .cx
         .simulate_window_resize(window, size(px(420.0), px(300.0)));
-    bench.press("Menu");
+    bench.press("Open Menu");
     let (first, _) = bench.look_at(window);
     assert!(first.is_empty(), "{first:#?}");
     let menu = bench.place_of("File", window).unwrap().center();

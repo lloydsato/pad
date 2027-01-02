@@ -71,6 +71,7 @@ pub enum AppCommand {
     NextPart,
     PreviousPart,
     OpenMenu,
+    MainMenu,
 
     ToggleSidebar,
     ShowFiles,
@@ -454,6 +455,9 @@ fn build() -> Vec<Entry> {
     app!("next-part", "Next Part of Window", A::NextPart, "f6", "f6");
     app!("previous-part", "Previous Part of Window", A::PreviousPart, "shift-f6", "shift-f6");
     app!("open-menu", "Open Context Menu", A::OpenMenu, "ctrl-enter", "menu, shift-f10");
+    if !cfg!(target_os = "macos") {
+        app!("main-menu", "Open Menu", A::MainMenu, "", "f10");
+    }
     app!("tab-1", "Tab 1", A::Tab(1), "cmd-1", "alt-1");
     app!("tab-2", "Tab 2", A::Tab(2), "cmd-2", "alt-2");
     app!("tab-3", "Tab 3", A::Tab(3), "cmd-3", "alt-3");

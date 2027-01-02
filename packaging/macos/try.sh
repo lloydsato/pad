@@ -58,6 +58,7 @@ keys() { for key in "$@"; do "$hands" press "$key"; done; }
 typed() { "$hands" type "$1"; }
 told() { "$hands" tell "$(pad_id)" 2>&1; }
 hears() { told | grep -q -F -- "$1"; }
+keyboard_in() { "$hands" focus "$(pad_id)" | grep -q "^$1 "; }
 window() { "$hands" windows "$(pad_id)" | awk '$6 == 0' | head -1; }
 has_window() { [ -n "$(window)" ]; }
 place() { # x y width height
@@ -126,11 +127,16 @@ check "a window opens" soon 20 has_window
 pic 10-first-start 2
 told >"$pictures/10-first-start.txt"
 check "its folder is where it is said to be" test -d "$home"
+check "VoiceOver knows that the keyboard is in the text" soon 5 keyboard_in AXTextArea
+defaults write com.apple.dock autohide -bool true
+killall Dock
 
 step "Files from other apps"
-open -a "$app" "$work/notes" "$work/notes/docs/settings.md" "$work/notes/filter.rs"
-check "they are open" soon 10 hears filter.rs
-place 120 70 1200 760
+open -a "$app" "$work/notes" "$work/notes/docs/settings.md"
+check "one is open" soon 10 hears settings.md
+open -a "$app" "$work/notes/filter.rs"
+check "and the other" soon 10 hears "Close filter.rs"
+place 120 60 1200 780
 pic 11-files 2
 told >"$pictures/11-files.txt"
 
@@ -149,24 +155,24 @@ pic 13-find 1
 keys escape cmd+shift+p
 typed "sort"
 pic 14-palette 1
+check "VoiceOver knows that the keyboard is in its field" soon 5 keyboard_in AXTextField
 told >"$pictures/14-palette.txt"
 keys escape escape
 
 step "Menus"
-count=$(osascript -e 'tell application "System Events" to tell process "pad" to count menu bar items of menu bar 1')
-for ((i = 1; i <= ${count:-0}; i++)); do
-	osascript -e "ignoring application responses
-		tell application \"System Events\" to tell process \"pad\" to click menu bar item $i of menu bar 1
-	end ignoring" &
-	pic "2$i-menu" 1
-	keys escape escape
-	wait $!
+n=0
+for menu in Pad File Edit Selection Find View Go Tools Window Help; do
+	check "the menu $menu" "$hands" menu "$(pad_id)" "$menu"
+	pic "2$n-menu-$menu"
+	keys escape
+	n=$((n + 1))
 done
 
 step "Settings"
 keys cmd+,
 check "they open" soon 5 hears "General"
 pic 30-settings 1
+check "VoiceOver knows that the keyboard is in the sections" soon 5 keyboard_in AXRadioButton
 told >"$pictures/30-settings.txt"
 keys cmd+w
 
@@ -212,6 +218,38 @@ is_over() { ! kill -0 "$waiting"; }
 check "and ends with the tab" soon 5 is_over
 pic 52-terminal
 
+step "What VoiceOver says"
+# Scripts may only ask it after this, where the system lets itself be changed.
+defaults write com.apple.VoiceOver4/default SCREnableAppleScript -bool true
+defaults write com.apple.VoiceOverTraining doNotShowSplashScreen -bool true
+sudo sh -c 'printf a >/private/var/db/Accessibility/.VoiceOverAppleScriptEnabled'
+for library in "$HOME/Library" /Library; do
+	sudo sqlite3 "$library/Application Support/com.apple.TCC/TCC.db" "
+		CREATE TEMP TABLE more AS SELECT * FROM access
+		WHERE service = 'kTCCServiceAppleEvents' AND indirect_object_identifier = 'com.apple.systemevents';
+		UPDATE more SET indirect_object_identifier = 'com.apple.VoiceOver', indirect_object_code_identity = NULL;
+		INSERT OR REPLACE INTO access SELECT * FROM more;"
+done
+says() { osascript -e 'tell application "VoiceOver" to return content of last phrase'; }
+listen() { # presses keys one after the other, and writes down what is said
+	for key in "$@"; do
+		keys "$key"
+		sleep 1.5
+		printf '%-16s %s\n' "$key" "$(says 2>&1)" | tee -a "$pictures/70-voiceover.txt"
+	done
+}
+open -a "$app" "$work/notes/filter.rs"
+sleep 1
+keys cmd+f5
+check "it runs" soon 40 says
+pic 70-voiceover 3
+listen cmd+up down down right right shift+right shift+end
+listen cmd+shift+p down down escape
+listen f6 right right shift+f6 down down shift+f6 left left
+listen ctrl+alt+right ctrl+alt+right ctrl+alt+right
+listen cmd+, down down tab tab tab space space cmd+w
+keys cmd+f5
+
 step "Quitting and coming back"
 keys cmd+q
 is_gone() { [ -z "$(pad_id)" ]; }
@@ -226,7 +264,7 @@ soon 5 is_gone
 step "Problems"
 check "nothing crashed" test -z "$(find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'pad*' 2>/dev/null)"
 find ~/Library/Logs/DiagnosticReports /Library/Logs/DiagnosticReports -name 'pad*' -exec cp {} "$pictures/" \; 2>/dev/null
-log show --last 10m --predicate 'process == "pad" AND messageType >= 16' --style compact 2>/dev/null | head -40
+log show --last 10m --predicate 'process == "pad" AND messageType == fault' --style compact 2>/dev/null | head -20
 echo
 echo "$problems problems"
 [ "$problems" = 0 ]

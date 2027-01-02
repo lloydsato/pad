@@ -14,6 +14,23 @@ pub enum Asked {
     Open(String),
 }
 
+/// Connects Pad to the terminal that it was started from. Only on Windows is
+/// that something an app has to ask for.
+pub fn join_terminal() {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn AttachConsole(process: u32) -> i32;
+        }
+        // Stands for whoever started this.
+        const PARENT: u32 = u32::MAX;
+        // SAFETY: It takes a number and nothing else, and does nothing where
+        // there is no terminal.
+        unsafe { AttachConsole(PARENT) };
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::{

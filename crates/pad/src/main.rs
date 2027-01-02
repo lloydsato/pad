@@ -49,7 +49,13 @@ const WEBSITE: &str = "https://github.com/lloydsato/pad";
 /// The name that systems know the app by.
 const APP_ID: &str = "io.github.lloydsato.pad";
 
+/// Set by the command for the terminals of Windows.
+const IN_TERMINAL: &str = "PAD_IN_TERMINAL";
+
 fn main() -> ExitCode {
+    if std::env::var_os(IN_TERMINAL).is_some() {
+        system::join_terminal();
+    }
     let here = std::env::current_dir().unwrap_or_default();
     let arguments = std::env::args_os().skip(1);
     // Some versions of macOS add a number of their own.
@@ -141,7 +147,10 @@ fn came_with_pad(path: &Path) -> bool {
 }
 
 fn is_in_terminal() -> bool {
-    io::stdin().is_terminal() || io::stdout().is_terminal() || io::stderr().is_terminal()
+    std::env::var_os(IN_TERMINAL).is_some()
+        || io::stdin().is_terminal()
+        || io::stdout().is_terminal()
+        || io::stderr().is_terminal()
 }
 
 fn run(folder: PathBuf, claim: Claim, request: Request) {
@@ -180,6 +189,7 @@ fn start(folder: PathBuf, cx: &mut App) {
     if let Err(error) = assets::load_fonts(cx) {
         eprintln!("The fonts that come with Pad could not be loaded: {error}");
     }
+    frame::init(cx);
     cx.set_global(State::new(folder));
     state::apply_theme(cx.window_appearance(), cx);
     state::bind_keys(cx);

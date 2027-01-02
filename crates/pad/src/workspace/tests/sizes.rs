@@ -657,7 +657,7 @@ fn menus(cx: &mut TestAppContext) {
     gallery.bench.keys("escape");
     if !cfg!(target_os = "macos") {
         gallery.resize((900.0, 600.0));
-        gallery.bench.press("Menu");
+        gallery.bench.press("Open Menu");
         gallery.walk("the menu of the window");
         for _ in 0..8 {
             gallery.bench.keys("down right");
@@ -725,6 +725,59 @@ fn with_borders_of_its_own(cx: &mut TestAppContext) {
     gallery.bench.keys("escape");
     gallery.bench.run(A::CloseTab);
     gallery.walk("a question");
+}
+
+/// The desktop also says which buttons a window has, and on which side.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn buttons_where_the_desktop_has_them(cx: &mut TestAppContext) {
+    use gpui::{WindowButton::*, WindowButtonLayout};
+
+    let mut bench = Bench::with_long_names(cx);
+    bench.open("main.rs");
+    bench.open(LONG);
+    let borders = Decorations::Client {
+        tiling: Tiling::default(),
+    };
+    let window = bench.window.into();
+    bench.cx.simulate_window_decorations_change(window, borders);
+    bench.run(A::Settings);
+    let settings: AnyWindowHandle = bench.settings_window().unwrap().into();
+    bench
+        .cx
+        .simulate_window_decorations_change(settings, borders);
+    let mut gallery = Gallery::new(bench);
+    let all = [Close, Minimize, Maximize].map(Some);
+    let none = [None; 3];
+    let layouts = [
+        (all, none),
+        (none, [Some(Close), None, None]),
+        ([Some(Close), None, None], [Some(Maximize), None, None]),
+    ];
+    for (left, right) in layouts {
+        crate::frame::tests::LAYOUT.set(Some(WindowButtonLayout { left, right }));
+        for (window, least) in [(window, (420, 300)), (settings, (740, 440))] {
+            (gallery.window, gallery.least) = (window, least);
+            gallery.walk(&format!("buttons at {left:?} and {right:?}"));
+            let bench = &mut gallery.bench;
+            let middle = bench
+                .cx
+                .update_window(window, |_, window, _| window.viewport_size().width / 2.0);
+            let close = bench.place_of("Close", window).expect("it can be closed");
+            assert_eq!(close.right() < middle.unwrap(), left[0] == Some(Close));
+        }
+        // The menu is right below its button, wherever that is.
+        (gallery.window, gallery.least) = (window, (420, 300));
+        gallery.resize((900.0, 700.0));
+        let bench = &mut gallery.bench;
+        bench.press("Open Menu");
+        let button = bench.place_of("Open Menu", window).unwrap();
+        let menu = bench.place_of("File", window).unwrap();
+        assert!((button.left() - menu.left()).abs() < px(20.0));
+        assert!(menu.top() >= button.bottom());
+        bench.keys("escape");
+    }
+    crate::frame::tests::LAYOUT.set(None);
 }
 
 /// Lists that open at the bottom of a window with borders of its own. The

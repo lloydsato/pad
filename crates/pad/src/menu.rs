@@ -153,7 +153,13 @@ impl Menu {
         cx: &mut App,
     ) -> Entity<Self> {
         let previous = window.focused(cx);
-        let menu = cx.new(|cx| Self::build(lines, position, anchor, previous, false, window, cx));
+        let menu = cx.new(|cx| {
+            let mut menu = Self::build(lines, position, anchor, previous, false, window, cx);
+            if window.last_input_was_keyboard() {
+                menu.step(true, cx);
+            }
+            menu
+        });
         let focus = menu.read(cx).focus.clone();
         window.focus(&focus, cx);
         menu
@@ -220,7 +226,7 @@ impl Menu {
         cx.notify();
     }
 
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous) = self.previous.take() {
             window.focus(&previous, cx);
         }

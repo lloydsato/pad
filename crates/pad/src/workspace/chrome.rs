@@ -1,10 +1,11 @@
 //! Drawing a window.
 
+use accesskit::HasPopup;
 use gpui::{
     AccessibleAction, Anchor, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
     CursorStyle, Div, Entity, ExternalPaths, FontWeight, Hsla, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window,
-    WindowControlArea, canvas, div, linear_gradient, point, prelude::*, px, relative,
+    WindowButton, WindowControlArea, canvas, div, linear_gradient, point, prelude::*, px, relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -47,7 +48,8 @@ const ICON: f32 = 28.0;
 const PLUS: f32 = 26.0;
 /// What is always left of the title bar to move the window by.
 const SPACE: f32 = 24.0;
-const WINDOW_BUTTONS: f32 = 8.0 + 3.0 * ICON + 2.0 * 2.0;
+/// Between the buttons for the window and the others.
+const APART: f32 = 8.0;
 /// How far a tab curves out at its foot.
 const FOOT: f32 = 9.0;
 /// Where the strip of tabs fades out if there are more.
@@ -186,11 +188,45 @@ impl Workspace {
             && self.tab_scroll.offset().x >= px(-0.5)
     }
 
+    /// Everything that there is in menus, where the system has no bar for them.
+    /// Closes it if it is open.
+    pub(super) fn open_main_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((menu, _)) = &self.menu {
+            let menu = menu.clone();
+            menu.update(cx, |menu, cx| menu.close(window, cx));
+            return;
+        }
+        if self.palette.is_some() {
+            return;
+        }
+        let lines = commands::menus(cx)
+            .into_iter()
+            .map(|(title, lines)| Line::Submenu {
+                title: title.into(),
+                lines: lines.into_iter().map(Line::from_menu).collect(),
+            })
+            .chain([
+                Line::Separator,
+                Line::command("settings", cx),
+                Line::command("shortcuts", cx),
+                Line::command("about", cx),
+                Line::Separator,
+                Line::command("quit", cx),
+            ])
+            .collect();
+        let [before, _] = frame::buttons(window, cx);
+        let below = point(px(12.0 + room_for(&before)), px(TITLE_BAR));
+        let position = frame::inset(window) + below;
+        self.open_menu(lines, position, Anchor::TopLeft, window, cx);
+    }
+
     fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let skin = cx.skin();
         let has_lights = IS_MAC && !window.is_fullscreen();
-        let start = if has_lights { 78.0 } else { 14.0 };
-        let menu = if IS_MAC { 0.0 } else { ICON + 4.0 };
+        let [before, after] = frame::buttons(window, cx);
+        // In line with the icons below it.
+        let start = if has_lights { 78.0 } else { 16.0 };
+        let menu = room_for(&before) + if IS_MAC { 0.0 } else { ICON + 4.0 };
         let left = self.sidebar_shown.unwrap_or(start + menu + ICON + 4.0);
         let side = div()
             .flex()
@@ -207,26 +243,14 @@ impl Workspace {
                 this.justify_end()
             })
             .children((!IS_MAC).then(|| {
-                let menu = ui::icon_button("main-menu", Icon::Menu, "Menu", ICON, false, cx);
-                frame::pressable(menu).on_press(cx.listener(|this, _, window, cx| {
-                    let lines = commands::menus(cx)
-                        .into_iter()
-                        .map(|(title, lines)| Line::Submenu {
-                            title: title.into(),
-                            lines: lines.into_iter().map(Line::from_menu).collect(),
-                        })
-                        .chain([
-                            Line::Separator,
-                            Line::command("settings", cx),
-                            Line::command("shortcuts", cx),
-                            Line::command("about", cx),
-                            Line::Separator,
-                            Line::command("quit", cx),
-                        ])
-                        .collect();
-                    let position = frame::inset(window) + point(px(12.0), px(TITLE_BAR));
-                    this.open_menu(lines, position, Anchor::TopLeft, window, cx);
-                }))
+                let menu = ui::command_button("main-menu", Icon::Menu, ICON, false, cx);
+                let menu = menu.fact(|node| node.set_has_popup(HasPopup::Menu));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(APART))
+                    .children(window_buttons(&before, window, cx))
+                    .child(frame::pressable(menu))
             }))
             .child(frame::pressable(
                 ui::command_button("toggle-sidebar", Icon::PanelLeft, ICON, false, cx)
@@ -240,11 +264,7 @@ impl Workspace {
         } else {
             "split-right"
         };
-        let has_buttons = frame::has_own_buttons(window);
-        let right = |icons: usize| {
-            let buttons = if has_buttons { WINDOW_BUTTONS } else { 0.0 };
-            6.0 + icons as f32 * (ICON + 2.0) + buttons + 10.0
-        };
+        let right = |icons: usize| 6.0 + icons as f32 * (ICON + 2.0) + room_for(&after) + 10.0;
         let width = f32::from(frame::size(window).width);
         let room = |icons: usize| width - left - right(icons) - PLUS - SPACE;
         let has_map = self.room_for_map(window);
@@ -280,7 +300,7 @@ impl Workspace {
                     .pr(px(10.0))
                     .children(split)
                     .children(map)
-                    .when(has_buttons, |this| this.child(window_buttons(window, cx))),
+                    .children(window_buttons(&after, window, cx).map(|it| it.pl(px(APART)))),
             )
     }
 
@@ -1829,46 +1849,49 @@ fn paint_tab(bounds: Bounds<Pixels>, left_foot: bool, color: Hsla, window: &mut 
     }
 }
 
+/// How much the buttons for the window and the room beside them take.
+fn room_for(buttons: &[WindowButton]) -> f32 {
+    match buttons.len() {
+        0 => 0.0,
+        count => APART + count as f32 * (ICON + 2.0) - 2.0,
+    }
+}
+
 /// Minimise, maximise and close, where the system does not draw them.
-fn window_buttons(window: &Window, cx: &App) -> Div {
-    let button = |id, icon, label: &'static str, area| {
+fn window_buttons(buttons: &[WindowButton], window: &Window, cx: &App) -> Option<Div> {
+    let is_full = window.is_fullscreen();
+    let button = |id, icon, label: &'static str| {
         frame::pressable(ui::icon_button(id, icon, label, ICON, false, cx))
-            .window_control_area(area)
     };
-    let (icon, label) = match window.is_maximized() {
-        true => (Icon::Copy, "Restore"),
-        false => (Icon::Square, "Maximize"),
-    };
-    let close = |_: &ClickEvent, window: &mut Window, cx: &mut App| {
-        window.dispatch_action(Box::new(Do(AppCommand::CloseWindow)), cx);
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap(px(2.0))
-        .pl(px(8.0))
-        .child(
-            button(
-                "window-minimize",
-                Icon::Minus,
-                "Minimize",
-                WindowControlArea::Min,
-            )
+    let buttons = buttons.iter().map(|kind| match kind {
+        WindowButton::Minimize => button("window-minimize", Icon::Minus, "Minimize")
+            .window_control_area(WindowControlArea::Min)
             .on_press(|_, window, _| window.minimize_window()),
-        )
-        .child(
-            button("window-maximize", icon, label, WindowControlArea::Max)
-                .on_press(|_, window, _| window.zoom_window()),
-        )
-        .child(
-            button(
-                "window-close",
-                Icon::Close,
-                "Close",
-                WindowControlArea::Close,
-            )
-            .on_press(close),
-        )
+        WindowButton::Maximize if is_full => {
+            button("window-maximize", Icon::Copy, "Exit Full Screen").on_press(|_, window, cx| {
+                window.dispatch_action(Box::new(Do(AppCommand::FullScreen)), cx);
+            })
+        }
+        WindowButton::Maximize => {
+            let (icon, label) = match window.is_maximized() {
+                true => (Icon::Copy, "Restore"),
+                false => (Icon::Square, "Maximize"),
+            };
+            button("window-maximize", icon, label)
+                .window_control_area(WindowControlArea::Max)
+                .on_press(|_, window, _| window.zoom_window())
+        }
+        WindowButton::Close => button("window-close", Icon::Close, "Close")
+            .window_control_area(WindowControlArea::Close)
+            .on_press(|_, window, cx| {
+                window.dispatch_action(Box::new(Do(AppCommand::CloseWindow)), cx);
+            }),
+    });
+    let buttons: Vec<_> = buttons.collect();
+    (!buttons.is_empty()).then(|| {
+        let row = div().flex().flex_none().items_center();
+        row.gap(px(2.0)).children(buttons)
+    })
 }
 
 impl Render for Workspace {

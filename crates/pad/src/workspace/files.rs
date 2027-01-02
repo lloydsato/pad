@@ -114,6 +114,46 @@ enum How {
     Create,
 }
 
+/// What someone wanted to see, in this order. Files take a moment to be read,
+/// and one that was asked for later may well be quicker. The tabs are in the
+/// order of asking all the same, and what was asked for last is in front.
+#[derive(Default)]
+pub(super) struct Asked {
+    /// The tabs, as far as they are there. The first is where it all began.
+    tabs: Vec<Option<usize>>,
+    /// How many files are being read.
+    reading: usize,
+}
+
+impl Asked {
+    /// Gives a number to a file that is about to be read, while there is this
+    /// tab in front.
+    fn for_file(&mut self, front: Option<usize>) -> usize {
+        if self.reading == 0 {
+            self.tabs = vec![front];
+        }
+        self.reading += 1;
+        self.tabs.push(None);
+        self.tabs.len() - 1
+    }
+
+    /// Someone went to a tab, which needs no reading.
+    pub(super) fn for_tab(&mut self, id: usize) {
+        if self.reading > 0 {
+            self.tabs.push(Some(id));
+        }
+    }
+
+    pub(super) fn is_done(&self) -> bool {
+        self.reading == 0
+    }
+
+    /// Whether something that was asked for after a file is there already.
+    fn is_late(&self, number: usize) -> bool {
+        self.tabs[number + 1..].iter().any(Option::is_some)
+    }
+}
+
 /// Enough to bring back a tab that was closed.
 pub enum ClosedTab {
     File(PathBuf),
@@ -223,10 +263,12 @@ impl Workspace {
             then,
             waiting,
         } = wish;
+        let number = self.asked.for_file(self.active_tab().map(|tab| tab.id));
         if let Some(buffer) = open_buffer(&path, cx) {
+            self.asked.reading -= 1;
             note_recent(&path, false, cx);
             until_closed(&buffer, waiting, cx);
-            self.show_opened(buffer, then, how, window, cx);
+            self.show_opened(number, buffer, then, how, window, cx);
             return;
         }
         let follows = cx.settings().editor_config;
@@ -237,11 +279,13 @@ impl Workspace {
             let loaded = storage::open(&path, None, follows);
             (path, loaded)
         });
-        self.opening += 1;
         cx.spawn_in(window, async move |this, cx| {
             let (path, result) = work.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                this.opening -= 1;
+                this.asked.reading -= 1;
+                if how == How::Look && this.asked.is_late(number) {
+                    return;
+                }
                 let buffer = match result {
                     // Someone may have been quicker.
                     Ok(loaded) => open_buffer(&path, cx)
@@ -258,7 +302,7 @@ impl Workspace {
                 };
                 note_recent(&path, false, cx);
                 until_closed(&buffer, waiting, cx);
-                this.show_opened(buffer, then, how, window, cx);
+                this.show_opened(number, buffer, then, how, window, cx);
             });
         })
         .detach();
@@ -288,21 +332,55 @@ impl Workspace {
 
     fn show_opened(
         &mut self,
+        number: usize,
         buffer: Entity<Buffer>,
         then: Option<GoTo>,
         how: How,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if how == How::Look {
-            self.show_preview(buffer, window, cx);
-        } else {
-            self.show_buffer(buffer, window, cx);
-            if let Some(id) = self.active_tab().map(|tab| tab.id) {
-                self.keep_tab(id, cx);
-            }
+        let is_late = self.asked.is_late(number);
+        let id = match how {
+            How::Look => self.show_preview(buffer, window, cx),
+            _ if is_late => self
+                .tab_of(&buffer)
+                .unwrap_or_else(|| self.add_late_tab(number, buffer, window, cx)),
+            _ => self.put_in_front(buffer, window, cx),
+        };
+        self.asked.tabs[number] = Some(id);
+        if how != How::Look {
+            self.keep_tab(id, cx);
         }
-        self.go_there(then, window, cx);
+        if !is_late {
+            self.go_there(then, window, cx);
+        } else if let Some(then) = then
+            && let Some(view) = self.view_for(self.active_pane, id, window, cx)
+        {
+            view.update(cx, |view, cx| {
+                let range = then.range(&view.text(cx));
+                view.go_to(range, window, cx);
+            });
+        }
+    }
+
+    /// Adds a tab where it would be if nothing had overtaken it, and leaves in
+    /// front what is there.
+    fn add_late_tab(
+        &mut self,
+        number: usize,
+        buffer: Entity<Buffer>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        let place = |id: &Option<usize>| self.tabs.iter().position(|tab| Some(tab.id) == *id);
+        let (before, after) = self.asked.tabs.split_at(number);
+        let index = before.iter().rev().find_map(place).map(|index| index + 1);
+        let index = index.or_else(|| after.iter().find_map(place));
+        let index = index.unwrap_or(self.tabs.len());
+        let id = self.insert_tab(index, Content::Page(buffer), window, cx);
+        schedule_session_save(cx);
+        cx.notify();
+        id
     }
 
     pub fn go_there(&mut self, then: Option<GoTo>, window: &mut Window, cx: &mut Context<Self>) {

@@ -14,13 +14,15 @@ $target = "$Machine-pc-windows-msvc"
 # Nothing else has to be installed for Pad.
 $env:RUSTFLAGS = "-C target-feature=+crt-static"
 rustup target add $target
-cargo build --release --locked -p pad --target $target
+cargo build --release --locked -p pad -p pad-command --target $target
 
 $output = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "target" }
 $folder = "dist\Pad"
 if (Test-Path $folder) { Remove-Item -Recurse $folder }
 New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item "$output\$target\release\pad.exe" $folder
+# Terminals look for this one first.
+Copy-Item "$output\$target\release\pad-command.exe" "$folder\pad.com"
 Copy-Item LICENSE "$folder\LICENSE.txt"
 python packaging\licenses.py "$folder\Licenses.txt" $target
 Compress-Archive -Force -Path $folder -DestinationPath "dist\Pad-$version-windows-$Machine.zip"

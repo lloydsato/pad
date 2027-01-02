@@ -426,7 +426,7 @@ pub fn front_window(cx: &App) -> Option<WindowHandle<Workspace>> {
 /// Where a window goes: where it was, if that is still on a screen.
 fn place(state: Option<&WindowState>, cx: &App) -> WindowBounds {
     let usual = || {
-        let bounds = Bounds::centered(None, size(px(USUAL_SIZE.0), px(USUAL_SIZE.1)), cx);
+        let bounds = Bounds::centered(None, frame::around(USUAL_SIZE.0, USUAL_SIZE.1), cx);
         // A little to the side of the window in front, not exactly on it.
         let has_others = !files::open_windows(cx).is_empty();
         match cx.state().place.filter(|_| has_others) {
@@ -442,13 +442,14 @@ fn place(state: Option<&WindowState>, cx: &App) -> WindowBounds {
                 size(px(width.max(420.0)), px(height.max(300.0))),
             )
         })
-        .filter(|bounds| {
-            // Enough of its title bar has to be within reach.
-            let bar = Bounds::new(bounds.origin, size(bounds.size.width, px(40.0)));
-            cx.displays().iter().any(|display| {
-                let seen = display.bounds().intersect(&bar);
-                seen.size.width > px(120.0) && seen.size.height > px(20.0)
-            })
+        .and_then(|bounds| {
+            let screens = cx.displays();
+            let screens = screens.iter().map(|it| (it.bounds(), it.visible_bounds()));
+            // Wayland tells no app where its windows are.
+            match cx.compositor_name() {
+                "Wayland" => Some(no_larger_than_all(bounds, screens)),
+                _ => still_on_a_screen(bounds, &screens.collect::<Vec<_>>()),
+            }
         })
         .unwrap_or_else(usual);
     match state {
@@ -458,6 +459,42 @@ fn place(state: Option<&WindowState>, cx: &App) -> WindowBounds {
     }
 }
 
+/// A screen, and what of it is not covered by the system's bars.
+type Screen = (Bounds<Pixels>, Bounds<Pixels>);
+
+/// Where a window was, if it can still be reached there. One that came from a
+/// larger screen is made to fit.
+fn still_on_a_screen(window: Bounds<Pixels>, screens: &[Screen]) -> Option<Bounds<Pixels>> {
+    let bar = Bounds::new(window.origin, size(window.size.width, px(40.0)));
+    let (_, free) = screens.iter().find(|(screen, _)| {
+        let seen = screen.intersect(&bar);
+        seen.size.width > px(120.0) && seen.size.height > px(20.0)
+    })?;
+    // It may reach over to another screen.
+    let ends_on = |(screen, _): &Screen| screen.contains(&window.bottom_right());
+    let fitting = window.size.min(&free.size);
+    if fitting == window.size || screens.iter().any(ends_on) {
+        // If it hangs out at the side, someone put it there.
+        return Some(window);
+    }
+    let last = free.bottom_right() - point(fitting.width, fitting.height);
+    Some(Bounds::new(
+        window.origin.max(&free.origin).min(&last),
+        fitting,
+    ))
+}
+
+/// Makes a window fit on the largest screen, for where it cannot be known on
+/// which one it will be.
+fn no_larger_than_all(
+    window: Bounds<Pixels>,
+    screens: impl Iterator<Item = Screen>,
+) -> Bounds<Pixels> {
+    let largest = screens.map(|(_, free)| free.size).reduce(|a, b| a.max(&b));
+    let size = largest.map_or(window.size, |largest| window.size.min(&largest));
+    Bounds::new(window.origin, size)
+}
+
 pub fn open_window(
     state: Option<&WindowState>,
     cx: &mut App,
@@ -465,7 +502,7 @@ pub fn open_window(
     let bounds = place(state, cx);
     let options = WindowOptions {
         window_bounds: Some(bounds),
-        window_min_size: Some(frame::smallest(420.0, 300.0)),
+        window_min_size: Some(frame::around(420.0, 300.0)),
         titlebar: Some(TitlebarOptions {
             title: Some("Pad".into()),
             appears_transparent: true,
@@ -478,7 +515,7 @@ pub fn open_window(
         app_id: Some(crate::APP_ID.to_owned()),
         ..WindowOptions::default()
     };
-    cx.open_window(options, |window, cx| {
+    frame::open(options, cx, |window, cx| {
         window.on_window_should_close(cx, |window, cx| {
             match window.root::<Workspace>().flatten() {
                 Some(workspace) => {
@@ -671,7 +708,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.is_loading = false;
-        if self.tabs.is_empty() && self.opening == 0 {
+        if self.tabs.is_empty() && self.asked.is_done() {
             let note = Buffer::note(cx);
             self.show_buffer(note, window, cx);
         }
@@ -709,4 +746,62 @@ fn restore_view(
     view.wrap = state.wrap;
     view.select(state.restored_selections(&text), window, cx);
     view.set_top_line(state.scroll, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    #[test]
+    fn windows_come_back_where_they_can_be_reached() {
+        let laptop = (
+            area(0.0, 0.0, 1440.0, 900.0),
+            area(0.0, 25.0, 1440.0, 790.0),
+        );
+        let second = (
+            area(1440.0, 0.0, 2560.0, 1440.0),
+            area(1440.0, 0.0, 2560.0, 1400.0),
+        );
+        let usual = area(130.0, 60.0, 1180.0, 740.0);
+        assert_eq!(still_on_a_screen(usual, &[laptop]), Some(usual));
+        // Pushed aside on purpose.
+        let aside = area(1200.0, 300.0, 600.0, 400.0);
+        assert_eq!(still_on_a_screen(aside, &[laptop]), Some(aside));
+        // The other screen is gone, and the window with it.
+        let away = area(1900.0, 100.0, 2000.0, 1200.0);
+        assert_eq!(still_on_a_screen(away, &[laptop, second]), Some(away));
+        assert_eq!(still_on_a_screen(away, &[laptop]), None);
+        // It was on a larger screen.
+        let large = area(300.0, 200.0, 2000.0, 700.0);
+        assert_eq!(
+            still_on_a_screen(large, &[laptop]),
+            Some(area(0.0, 115.0, 1440.0, 700.0))
+        );
+        let high = area(100.0, 0.0, 800.0, 1400.0);
+        assert_eq!(
+            still_on_a_screen(high, &[laptop]),
+            Some(area(100.0, 25.0, 800.0, 790.0))
+        );
+        // Over both screens is fine as long as both are there.
+        assert_eq!(still_on_a_screen(large, &[laptop, second]), Some(large));
+    }
+
+    #[test]
+    fn windows_are_no_larger_than_every_screen() {
+        let screens = [
+            area(0.0, 0.0, 1440.0, 900.0),
+            area(0.0, 0.0, 1080.0, 1920.0),
+        ];
+        let screens = screens.map(|screen| (screen, screen));
+        let window = area(0.0, 0.0, 2000.0, 1300.0);
+        assert_eq!(
+            no_larger_than_all(window, screens.into_iter()),
+            area(0.0, 0.0, 1440.0, 1300.0)
+        );
+        assert_eq!(no_larger_than_all(window, std::iter::empty()), window);
+    }
 }

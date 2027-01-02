@@ -45,7 +45,7 @@ use crate::{
     commands::{AppCommand, Do, MenuLine, refresh_menus},
     compare::CompareView,
     editor::{EditorView, Kind, Position, Run, ViewEvent},
-    frame::Grip,
+    frame::{FullScreen, Grip},
     macros,
     menu::{Closed, Line, Menu},
     palette::{Mode, Palette},
@@ -165,6 +165,7 @@ pub struct Workspace {
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<(Entity<Menu>, Subscription)>,
     grip: Grip,
+    full_screen: FullScreen,
     message: Option<Message>,
     message_task: Option<Task<()>>,
     /// The scripts that work on a text in this window.
@@ -185,8 +186,7 @@ pub struct Workspace {
     sides_bounds: Option<gpui::Bounds<Pixels>>,
     /// Nothing is in it yet because what was open last time is being read.
     is_loading: bool,
-    /// How many files are being read right now.
-    opening: usize,
+    asked: files::Asked,
     /// What happens is only to show something for a moment.
     is_looking: bool,
     _watching: Task<()>,
@@ -255,7 +255,9 @@ impl Workspace {
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
             }),
-            cx.observe_window_bounds(window, |_, window, cx| {
+            cx.observe_button_layout_changed(window, |_, _, cx| cx.notify()),
+            cx.observe_window_bounds(window, |this, window, cx| {
+                this.full_screen.changed(window, cx);
                 remember_position(window, cx);
                 schedule_session_save(cx);
             }),
@@ -287,6 +289,7 @@ impl Workspace {
             palette: None,
             menu: None,
             grip: Grip::default(),
+            full_screen: FullScreen::default(),
             message: None,
             message_task: None,
             scripts: Vec::new(),
@@ -300,7 +303,7 @@ impl Workspace {
             below_find: None,
             sides_bounds: None,
             is_loading: true,
-            opening: 0,
+            asked: files::Asked::default(),
             is_looking: false,
             _watching: watching,
             _subscriptions: subscriptions,
@@ -346,6 +349,20 @@ impl Workspace {
 
     /// Adds a tab after the active one, without showing it.
     fn add_tab(&mut self, content: Content, window: &Window, cx: &mut Context<Self>) -> usize {
+        let index = self
+            .active_tab()
+            .and_then(|active| self.tabs.iter().position(|tab| tab.id == active.id))
+            .map_or(self.tabs.len(), |index| index + 1);
+        self.insert_tab(index, content, window, cx)
+    }
+
+    fn insert_tab(
+        &mut self,
+        index: usize,
+        content: Content,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
         let id = self.next_tab;
         self.next_tab += 1;
         let subscriptions = match &content {
@@ -386,18 +403,14 @@ impl Workspace {
                 subscriptions
             }
         };
-        let index = self
-            .active_tab()
-            .and_then(|active| self.tabs.iter().position(|tab| tab.id == active.id))
-            .map_or(self.tabs.len(), |index| index + 1)
-            // Pinned tabs stay together at the start.
-            .max(self.tabs.iter().filter(|tab| tab.is_pinned).count());
+        // Pinned tabs stay together at the start.
+        let pinned = self.tabs.iter().filter(|tab| tab.is_pinned).count();
         let share = match &content {
             Content::Page(buffer) => Some(buffer.read(cx).share()),
             Content::Compare(_) => None,
         };
         self.tabs.insert(
-            index,
+            index.max(pinned),
             Tab {
                 id,
                 content,
@@ -428,28 +441,27 @@ impl Workspace {
         buffer: Entity<Buffer>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        let is_open = self.tabs.iter().any(|tab| tab.buffer() == Some(&buffer));
+    ) -> usize {
+        let is_open = self.tab_of(&buffer).is_some();
         let old = self.tabs.iter().find(|tab| tab.is_preview);
         let old = old.map(|tab| tab.id).filter(|_| !is_open);
-        self.show_buffer(buffer.clone(), window, cx);
+        let id = self.put_in_front(buffer, window, cx);
         if is_open {
-            return;
+            return id;
         }
-        let new = self
-            .tabs
-            .iter_mut()
-            .find(|tab| tab.buffer() == Some(&buffer));
-        let Some(new) = new.map(|tab| {
+        if let Some(tab) = self.tab_mut(id) {
             tab.is_preview = true;
-            tab.id
-        }) else {
-            return;
-        };
+        }
         if let Some(old) = old {
-            self.move_tab(new, Some(old), cx);
+            self.move_tab(id, Some(old), cx);
             self.remove_tab(old, window, cx);
         }
+        id
+    }
+
+    fn tab_of(&self, buffer: &Entity<Buffer>) -> Option<usize> {
+        let tab = self.tabs.iter().find(|tab| tab.buffer() == Some(buffer))?;
+        Some(tab.id)
     }
 
     /// Opens a document in a tab of its own and shows it. An empty note that
@@ -460,24 +472,32 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let existing = self
-            .tabs
-            .iter()
-            .find(|tab| tab.buffer() == Some(&buffer))
-            .map(|tab| tab.id);
-        if let Some(id) = existing {
-            self.activate(id, window, cx);
-            return;
+        let id = self.put_in_front(buffer, window, cx);
+        self.asked.for_tab(id);
+    }
+
+    fn put_in_front(
+        &mut self,
+        buffer: Entity<Buffer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> usize {
+        if let Some(id) = self.tab_of(&buffer) {
+            self.bring_to_front(id, window, cx);
+            self.focus_text(window, cx);
+            return id;
         }
         let is_empty_note = |buffer: &Buffer| buffer.is_note() && buffer.document.text().is_empty();
         let blank = self
             .blank_tab(cx)
             .filter(|_| !is_empty_note(buffer.read(cx)));
         let id = self.add_tab(Content::Page(buffer), window, cx);
-        self.activate(id, window, cx);
+        self.bring_to_front(id, window, cx);
+        self.focus_text(window, cx);
         if let Some(blank) = blank {
             self.remove_tab(blank, window, cx);
         }
+        id
     }
 
     /// The tab in front, if there is nothing but a note in it that was never
@@ -540,6 +560,11 @@ impl Workspace {
     }
 
     fn show_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.asked.for_tab(id);
+        self.bring_to_front(id, window, cx);
+    }
+
+    fn bring_to_front(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(pane) = self.place_of_comparison(id) {
             self.active_pane = pane;
         }
@@ -588,40 +613,52 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(tab) = self.tab(id) else {
+        if self.tab(id).is_none() {
             return;
-        };
-        let content = tab.content.clone();
-        self.panes[pane].tab = Some(id);
-        if let Content::Page(buffer) = content {
-            let known = self.panes[pane].views.iter().any(|(tab, ..)| *tab == id);
-            if !known {
-                let view = cx.new(|cx| EditorView::new(buffer, Kind::Page, window, cx));
-                let subscription = self.watch_view(&view, window, cx);
-                // A second view starts where the first one is.
-                let other = self
-                    .panes
-                    .iter()
-                    .flat_map(|pane| &pane.views)
-                    .find(|(tab, ..)| *tab == id)
-                    .map(|(_, view, _)| view.clone());
-                if let Some(other) = other {
-                    let (selections, top, wrap) = {
-                        let other = other.read(cx);
-                        (other.selections().clone(), other.top_line(cx), other.wrap)
-                    };
-                    view.update(cx, |view, cx| {
-                        view.select(selections, window, cx);
-                        view.set_top_line(top, cx);
-                        view.wrap = wrap;
-                    });
-                }
-                self.panes[pane].views.push((id, view, subscription));
-            }
         }
+        self.panes[pane].tab = Some(id);
+        self.view_for(pane, id, window, cx);
         // Other texts go together from where they are now.
         self.apart = self.apart.and_then(|_| self.measure_apart(cx));
         cx.notify();
+    }
+
+    /// The view that a side has of a text, whether it shows that now or not.
+    fn view_for(
+        &mut self,
+        pane: usize,
+        id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<EditorView>> {
+        let buffer = self.tab(id)?.buffer()?.clone();
+        let mut views = self.panes[pane].views.iter();
+        if let Some((_, view, _)) = views.find(|(tab, ..)| *tab == id) {
+            return Some(view.clone());
+        }
+        let view = cx.new(|cx| EditorView::new(buffer, Kind::Page, window, cx));
+        let subscription = self.watch_view(&view, window, cx);
+        // A second view starts where the first one is.
+        let other = self
+            .panes
+            .iter()
+            .flat_map(|pane| &pane.views)
+            .find(|(tab, ..)| *tab == id)
+            .map(|(_, view, _)| view.clone());
+        if let Some(other) = other {
+            let (selections, top, wrap) = {
+                let other = other.read(cx);
+                (other.selections().clone(), other.top_line(cx), other.wrap)
+            };
+            view.update(cx, |view, cx| {
+                view.select(selections, window, cx);
+                view.set_top_line(top, cx);
+                view.wrap = wrap;
+            });
+        }
+        let kept = (id, view.clone(), subscription);
+        self.panes[pane].views.push(kept);
+        Some(view)
     }
 
     /// The texts on both sides, while the page is split.
@@ -1190,6 +1227,7 @@ impl Workspace {
             A::NextPart => self.go_to_part(false, window, cx),
             A::PreviousPart => self.go_to_part(true, window, cx),
             A::OpenMenu => self.open_menu_here(window, cx),
+            A::MainMenu => self.open_main_menu(window, cx),
             A::MoveTabLeft => self.shift_tab(true, cx),
             A::MoveTabRight => self.shift_tab(false, cx),
 

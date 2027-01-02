@@ -33,3 +33,22 @@ jobs:
         with:
           name: Pictures-macos
           path: dist/pictures
+
+  windows:
+    name: Pad on Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Pad-windows-x86_64
+          path: dist
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: packaging\windows\try.ps1 (Get-Item dist\*-setup.exe)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures-windows
+          path: dist/pictures

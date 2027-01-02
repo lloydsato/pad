@@ -302,7 +302,7 @@ fn everything_is_told_and_in_reach(cx: &mut TestAppContext) {
     bench.examine(window, "text encodings");
     bench.keys("escape");
     if !cfg!(target_os = "macos") {
-        bench.press("Menu");
+        bench.press("Open Menu");
         bench.examine(window, "the menu");
         bench.keys("down right down");
         bench.examine(window, "a menu in the menu");
