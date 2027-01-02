@@ -1123,13 +1123,10 @@ impl Preferences {
                 .items_center()
                 .gap(px(10.0))
                 .py(px(12.0))
-                .child(div().w(px(180.0)).child(ui::field_box(
-                    &self.pattern,
-                    None,
-                    None,
-                    window,
-                    cx,
-                )))
+                .child(div().w(px(180.0)).child(
+                    // As high as what is beside it.
+                    ui::field_box(&self.pattern, None, None, window, cx).h(px(32.0)),
+                ))
                 .child(choose)
                 .child(
                     ui::button("add-type", "Add", false, cx)

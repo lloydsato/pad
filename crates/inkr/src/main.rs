@@ -174,6 +174,9 @@ fn run(folder: PathBuf, claim: Claim, request: Request) {
         }
     });
     application.run(move |cx| {
+        // So that all windows are one app in the taskbar of Windows, and the same
+        // one as its shortcut.
+        cx.set_app_identity(APP_ID, "Inkr");
         start(folder, cx);
         match incoming {
             Ok(incoming) => answer(incoming, cx),
