@@ -186,6 +186,16 @@ fn tiling(window: &Window) -> Option<Tiling> {
     }
 }
 
+/// The edges of the window that are at the edge of the screen, or of another
+/// window beside it.
+pub fn ends(window: &Window) -> Tiling {
+    match tiling(window) {
+        _ if window.is_maximized() || window.is_fullscreen() => Tiling::tiled(),
+        Some(tiling) => tiling,
+        None => Tiling::default(),
+    }
+}
+
 /// The buttons for the window itself that the app has to draw, at the left and
 /// at the right. Which ones and where is up to the desktop on Linux.
 pub fn buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
@@ -270,11 +280,7 @@ pub fn button(
         .group_hover(id, move |style| style.bg(hover).text_color(ink))
         .when_some(area, |this, area| this.window_control_area(area))
         .on_press(move |_, window, cx| press(window, cx));
-    let ends = match tiling(window) {
-        _ if window.is_maximized() || window.is_fullscreen() => Tiling::tiled(),
-        Some(tiling) => tiling,
-        None => Tiling::default(),
-    };
+    let ends = ends(window);
     // What is around the button takes no room.
     pressable(div().id((id, 1_usize)))
         .group(id)

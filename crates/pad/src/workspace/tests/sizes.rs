@@ -809,6 +809,38 @@ fn buttons_where_the_desktop_has_them(cx: &mut TestAppContext) {
     crate::frame::tests::LAYOUT.set(None);
 }
 
+/// The same is true for tabs at the upper edge, but only there: otherwise it is
+/// where windows are moved.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn tabs_reach_the_upper_edge(cx: &mut TestAppContext) {
+    for tiling in [Tiling::default(), Tiling::tiled()] {
+        let mut bench = Bench::new(cx);
+        bench.open("main.rs");
+        bench.open("prose.md");
+        let window: AnyWindowHandle = bench.window.into();
+        let borders = Decorations::Client { tiling };
+        bench.cx.simulate_window_decorations_change(window, borders);
+        bench.settle();
+        let top = bench
+            .cx
+            .update_window(window, |_, window, _| crate::frame::inset(window).y)
+            .unwrap();
+        // The file is in the sidebar as well.
+        let is_tab = |place: &Place| {
+            place.name == "main.rs" && place.bounds.top() < top + px(crate::ui::TARGET)
+        };
+        let tab = bench.places(window).into_iter().find(is_tab);
+        let tab = tab.expect("there is a tab").bounds;
+        let above = point(tab.center().x, top + px(1.0));
+        bench.click_in(window, above, MouseButton::Left, 1);
+        bench.settle();
+        let name = bench.with_view(|view, _, cx| view.buffer.read(cx).name().to_string());
+        let expected = if tiling.top { "main.rs" } else { "prose.md" };
+        assert_eq!(name, expected, "{tiling:?}");
+    }
+}
+
 /// Where a window ends at the corner of the screen, the mouse stops there.
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]

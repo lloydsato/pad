@@ -28,7 +28,6 @@ use pad_core::{
 use super::{
     Workspace,
     files::open_buffer,
-    readable_path,
     results::{Search, Source},
 };
 use crate::{
@@ -36,6 +35,7 @@ use crate::{
     buffer::Buffer,
     editor::{EditorView, Run},
     menu::Line,
+    paths::{path_text, readable_path},
     question, scroll,
     skin::ActiveSkin,
     state::{self, AppState, State},
@@ -724,12 +724,21 @@ impl Render for FileSearch {
         };
         let choose = cx.listener(|this, at, window, cx| this.choose_place(*at, window, cx));
         let title = self.title(&folders);
-        let place = ui::drop_down("place", "Search in", title.clone(), Some(icon), cx, choose)
-            // Like the fields above it.
-            .h(px(34.0))
-            .px(px(10.0))
-            .gap(px(9.0))
-            .rounded(px(9.0));
+        let shown = path_text(title.clone());
+        let place = ui::drop_down(
+            "place",
+            "Search in",
+            title.clone(),
+            shown,
+            Some(icon),
+            cx,
+            choose,
+        )
+        // Like the fields above it.
+        .h(px(34.0))
+        .px(px(10.0))
+        .gap(px(9.0))
+        .rounded(px(9.0));
         let place = match &self.place {
             Place::Folder(folder) => place.tooltip(ui::tooltip(readable_path(folder), None)),
             _ => place,

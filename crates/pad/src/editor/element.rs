@@ -784,8 +784,10 @@ impl EditorView {
             ));
         }
         if skin.is_ruled {
-            // Like real paper, the lines go on below the text.
-            let mut y = frame.y_of(frame.top.floor() - 1.0) + frame.line_height;
+            // Like those on real paper they go on below the text. Above its first
+            // line there is none, as the page has an edge there already.
+            let first = (frame.top.floor() - 1.0).max(0.0);
+            let mut y = frame.y_of(first) + frame.line_height;
             while y < page.bottom() {
                 window.paint_quad(fill(across(y - pixel, pixel), skin.rule));
                 y += frame.line_height;

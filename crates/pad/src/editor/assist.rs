@@ -727,7 +727,7 @@ impl EditorView {
             .text_color(skin.ink)
             .font(font)
             .text_size(px(13.0))
-            .shadow(ui::floating(&skin))
+            .shadow(ui::floating_low(&skin))
             // The keyboard stays in the text, so this has to be said.
             .children(chosen.map(|chosen| {
                 div()

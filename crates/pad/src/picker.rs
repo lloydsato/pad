@@ -321,7 +321,7 @@ impl Render for Picker {
             .bg(skin.sheet)
             .text_color(skin.ink)
             .text_size(px(13.0))
-            .shadow(ui::floating(&skin))
+            .shadow(ui::floating_low(&skin))
             .on_key_down(cx.listener(Self::on_key))
             .on_action(cx.listener(|this, Run(command): &Run, window, cx| {
                 if *command == Command::Cancel {

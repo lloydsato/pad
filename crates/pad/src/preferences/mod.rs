@@ -670,7 +670,8 @@ impl Preferences {
         open: impl Fn(&mut Self, Bounds<Pixels>, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let open = cx.listener(move |this, bounds, window, cx| open(this, *bounds, window, cx));
-        ui::drop_down(id, label, value, None, cx, open).w(px(200.0))
+        let value = value.into();
+        ui::drop_down(id, label, value.clone(), value, None, cx, open).w(px(200.0))
     }
 }
 

@@ -1,14 +1,18 @@
 //! The parts every window is made of.
 
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use accesskit::{HasPopup, Live};
 use gpui::{
     AccessibleAction, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, BoxShadow,
     ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Font, FontWeight, Hsla, IntoElement,
-    KeyContext, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point, Render,
-    Role, ScrollHandle, SharedString, Size, Stateful, TextRun, UniformListScrollHandle, Window,
-    anchored, canvas, deferred, div, font, point, prelude::*, px, size,
+    KeyContext, KeyDownEvent, Keystroke, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point,
+    Render, Role, ScrollHandle, SharedString, Size, Stateful, TextRun, UniformListScrollHandle,
+    Window, anchored, canvas, deferred, div, font, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -497,6 +501,89 @@ pub fn arrow_key(event: &KeyDownEvent, from: Option<usize>, count: usize) -> Opt
     }
 }
 
+/// What a key types, if that is one letter or sign. It is not always what is
+/// printed on the key.
+pub fn letter_of(key: &Keystroke) -> Option<String> {
+    let held = key.modifiers;
+    if held.control || held.alt || held.platform {
+        return None;
+    }
+    let typed = match key.key.as_str() {
+        "space" => " ",
+        name => key.key_char.as_deref().unwrap_or(name),
+    };
+    let mut letters = typed.chars();
+    let is_letter = letters.next().is_some_and(|c| !c.is_control()) && letters.next().is_none();
+    is_letter.then(|| typed.to_lowercase())
+}
+
+/// The beginning of a name, typed in a list to go there.
+#[derive(Default)]
+pub struct Typed {
+    name: String,
+    last: Option<Instant>,
+}
+
+impl Typed {
+    /// How long a letter waits for the next one.
+    const PATIENCE: Duration = Duration::from_millis(1000);
+
+    /// Where a key leads from the line `at`. A letter goes to the next one that
+    /// starts with it or, soon after others, to one that starts with all of them.
+    /// Pressed again and again it goes through everything that starts with it.
+    /// What cannot be chosen has no name.
+    pub fn find(
+        &mut self,
+        key: &Keystroke,
+        at: Option<usize>,
+        names: &[Option<String>],
+        now: Instant,
+    ) -> Option<usize> {
+        let found = letter_of(key).and_then(|letter| self.follow(&letter, at, names, now));
+        // Any other key is the end of it, and so is a blank that leads nowhere.
+        if found.is_none() && letter_of(key).is_none_or(|letter| letter == " ") {
+            self.last = None;
+        }
+        found
+    }
+
+    fn follow(
+        &mut self,
+        letter: &str,
+        at: Option<usize>,
+        names: &[Option<String>],
+        now: Instant,
+    ) -> Option<usize> {
+        let goes_on = |last| now.saturating_duration_since(last) < Self::PATIENCE;
+        if !self.last.is_some_and(goes_on) {
+            self.name.clear();
+        }
+        // No name starts with a blank, which does something else then.
+        if self.name.is_empty() && letter == " " {
+            return None;
+        }
+        self.last = Some(now);
+        let find = |beginning: &str, from: usize| {
+            let starts = |name: &String| name.to_lowercase().starts_with(beginning);
+            let all = (0..names.len()).map(|step| (from + step) % names.len());
+            all.into_iter()
+                .find(|index| names[*index].as_ref().is_some_and(starts))
+        };
+        let (here, next) = (at.unwrap_or(0), at.map_or(0, |at| at + 1));
+        let longer = format!("{}{letter}", self.name);
+        let from = if self.name.is_empty() { next } else { here };
+        if let Some(found) = find(&longer, from) {
+            self.name = longer;
+            return Some(found);
+        }
+        if self.name != letter && self.name != letter.repeat(2) {
+            return None;
+        }
+        self.name = letter.to_owned();
+        find(letter, next)
+    }
+}
+
 /// Which of several parts is the next one, or the one before. After the last
 /// one comes the first.
 pub fn next_part(here: Option<usize>, back: bool, count: usize) -> usize {
@@ -602,10 +689,13 @@ impl Render for Tooltip {
         #[cfg(test)]
         tests::TOOLTIPS.set(tests::TOOLTIPS.get() + 1);
         let skin = cx.skin();
+        // A path can be longer than the window is wide.
+        let room = frame::size(window).width - px(2.0 * 8.0);
         // Away from the pointer, on whatever side of it there is room.
         div().px(px(8.0)).py(px(12.0)).child(
             div()
                 .flex()
+                .max_w(px(480.0).min(room))
                 .gap(px(8.0))
                 .px(px(9.0))
                 .py(px(5.0))
@@ -613,8 +703,11 @@ impl Render for Tooltip {
                 .bg(skin.ink)
                 .text_color(skin.sheet)
                 .text_size(px(12.0))
-                .child(self.text.clone())
-                .children(self.keys.clone().map(|keys| div().opacity(0.7).child(keys))),
+                .child(div().min_w_0().child(self.text.clone()))
+                .children((self.keys.clone()).map(|keys| {
+                    // The name gets another line before they do.
+                    div().flex_none().opacity(0.7).child(keys)
+                })),
         )
     }
 }
@@ -979,25 +1072,25 @@ pub fn choices<T: Clone + PartialEq + 'static>(
         }))
 }
 
-/// Shows what is chosen, and opens a list to choose something else from. `open`
-/// is told where it is.
+/// Shows what is chosen, and opens a list to choose something else from. `value`
+/// is what is told, and `shown` how that is written. `open` is told where it is.
 pub fn drop_down(
     id: &'static str,
     label: impl Into<SharedString>,
     value: impl Into<SharedString>,
+    shown: impl IntoElement,
     icon: Option<Icon>,
     cx: &App,
     open: impl Fn(&Bounds<Pixels>, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
     let skin = cx.skin();
-    let value = value.into();
     let ring = outer_focus_ring(&skin, false);
     let hover = skin.hover;
     div()
         .id(id)
         .role(Role::ComboBox)
         .named(label)
-        .aria_value(value.clone())
+        .aria_value(value)
         .tab_index(0)
         .relative()
         .flex()
@@ -1023,7 +1116,7 @@ pub fn drop_down(
                 .text_color(skin.ink_soft)
                 .child(icon.sized(14.0))
         }))
-        .child(div().flex_1().min_w_0().truncate().child(value))
+        .child(div().flex_1().min_w_0().truncate().child(shown))
         .child(
             div()
                 .flex_none()
@@ -1319,14 +1412,25 @@ fn beside(line: Bounds<Pixels>, needed: Size<Pixels>, room: Bounds<Pixels>) -> P
     point(x, y.min(lowest).max(highest))
 }
 
-/// The shadow under things that float: menus, the palette, dialogs.
+/// The shadow under what floats high above everything else: the palette, dialogs.
 pub fn floating(skin: &Skin) -> Vec<BoxShadow> {
+    lifted(skin, 14.0, 40.0, -4.0)
+}
+
+/// The shadow under what is close to the thing it belongs to: menus and lists. It
+/// hardly reaches the line that a submenu is beside of.
+pub fn floating_low(skin: &Skin) -> Vec<BoxShadow> {
+    lifted(skin, 6.0, 10.0, -2.0)
+}
+
+/// The blur is the distance within which most of it fades, in both directions.
+fn lifted(skin: &Skin, down: f32, blur: f32, spread: f32) -> Vec<BoxShadow> {
     vec![
         BoxShadow {
             color: skin.shadow,
-            offset: point(px(0.0), px(14.0)),
-            blur_radius: px(40.0),
-            spread_radius: px(-4.0),
+            offset: point(px(0.0), px(down)),
+            blur_radius: px(blur),
+            spread_radius: px(spread),
             inset: false,
         },
         BoxShadow {
@@ -1447,6 +1551,81 @@ pub(crate) mod tests {
             assert_eq!(readable_keys("f2"), ["F2"]);
             assert_eq!(readable_keys("alt-left"), ["Alt+←"]);
         }
+    }
+
+    #[test]
+    fn typing_leads_to_names() {
+        let names = [
+            "New",
+            "Open…",
+            "Open Folder…",
+            "",
+            "Open Recent",
+            "Print…",
+            "Oops",
+        ];
+        let names = names.map(|name| (!name.is_empty()).then(|| name.to_owned()));
+        let start = Instant::now();
+        // What is typed, each after so many milliseconds, and where that leads.
+        let walk = |mut at: Option<usize>, steps: &[(&str, u64)]| {
+            let (mut typed, mut now) = (Typed::default(), start);
+            let mut way = Vec::new();
+            for (letter, pause) in steps {
+                now += Duration::from_millis(*pause);
+                let found = typed.follow(letter, at, &names, now);
+                at = found.or(at);
+                way.push(found);
+            }
+            way
+        };
+        // One name, letter by letter, with a blank in it.
+        let steps = "open r".split("").filter(|letter| !letter.is_empty());
+        let steps: Vec<(&str, u64)> = steps.map(|letter| (letter, 150)).collect();
+        let way = [Some(1), Some(1), Some(1), Some(1), Some(2), Some(4)];
+        assert_eq!(walk(Some(0), &steps), way);
+        // The same letter goes through all that start with it, slowly or not.
+        let slowly = [("o", 0), ("o", 1500), ("o", 1500), ("o", 1500), ("o", 1500)];
+        let way = [Some(1), Some(2), Some(4), Some(6), Some(1)];
+        assert_eq!(walk(Some(0), &slowly), way);
+        // A name that starts with the same two letters goes before.
+        let quickly = [("o", 0), ("o", 150), ("o", 150), ("p", 150), ("e", 150)];
+        let way = [Some(1), Some(6), Some(1), Some(1), Some(1)];
+        assert_eq!(walk(None, &quickly), way);
+        // After a while another name begins, and a slip does no harm.
+        assert_eq!(walk(Some(0), &[("o", 0), ("p", 1500)]), [Some(1), Some(5)]);
+        let slip = [("o", 0), ("x", 150), ("p", 150)];
+        assert_eq!(walk(Some(0), &slip), [Some(1), None, Some(1)]);
+        // No name starts with a blank.
+        assert_eq!(walk(Some(0), &[(" ", 0), ("x", 0)]), [None, None]);
+        assert_eq!(Typed::default().follow("a", None, &[], start), None);
+        // After any other key a name begins anew.
+        let mut typed = Typed::default();
+        let mut press = |key: &'static str, at: usize| {
+            let key = Keystroke::parse(key).unwrap();
+            typed.find(&key, Some(at), &names, start)
+        };
+        assert_eq!((press("o", 0), press("p", 1)), (Some(1), Some(1)));
+        assert_eq!((press("down", 1), press("p", 2)), (None, Some(5)));
+        assert_eq!((press("r", 5), press("space", 5)), (Some(5), None));
+        assert_eq!(press("o", 5), Some(6));
+    }
+
+    #[test]
+    fn letters_are_what_is_typed() {
+        let typed = |keys: &'static str, typed: Option<&str>| {
+            let mut key = Keystroke::parse(keys).unwrap();
+            key.key_char = typed.map(str::to_owned);
+            letter_of(&key)
+        };
+        assert_eq!(typed("a", Some("a")).as_deref(), Some("a"));
+        assert_eq!(typed("shift-a", Some("A")).as_deref(), Some("a"));
+        // On a keyboard with other letters on it.
+        assert_eq!(typed("g", Some("п")).as_deref(), Some("п"));
+        assert_eq!(typed("space", Some(" ")).as_deref(), Some(" "));
+        for key in ["enter", "tab", "escape", "f5", "ctrl-a", "alt-a", "cmd-a"] {
+            assert_eq!(typed(key, None), None, "{key}");
+        }
+        assert_eq!(typed("enter", Some("\n")), None);
     }
 
     #[test]

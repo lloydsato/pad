@@ -12,10 +12,11 @@ use pad_core::{
     files::{FileMatches, MatchingLine, Summary},
 };
 
-use super::{GoTo, Workspace, readable_path};
+use super::{GoTo, Workspace};
 use crate::{
     assets::Icon,
     buffer::Buffer,
+    paths::{path_text, readable_path},
     scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
@@ -406,9 +407,9 @@ impl Results {
                 div()
                     .min_w_0()
                     .flex_shrink(1000.0)
-                    .truncate()
+                    .overflow_hidden()
                     .text_color(skin.ink_soft)
-                    .child(group.folder.clone()),
+                    .child(path_text(group.folder.clone())),
             )
             .child(
                 div()

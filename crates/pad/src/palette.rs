@@ -35,11 +35,12 @@ use crate::{
     editor::{Chosen, EditorView, Run, ViewEvent, put_on_clipboard},
     frame, macros,
     menu::Closed,
+    paths::{path_text, readable_path},
     scripts, scroll,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
     ui::{self, Named, Spoken, Watched},
-    workspace::{Workspace, file_icon, readable_path},
+    workspace::{Workspace, file_icon},
 };
 
 /// What can be seen at the bottom, in words.
@@ -161,6 +162,8 @@ struct Item {
     ranges: Vec<Range<usize>>,
     fit: Fit,
     detail: SharedString,
+    /// Whether the detail is where a file is.
+    is_path: bool,
     keys: Option<String>,
     icon: Option<Icon>,
     is_current: bool,
@@ -177,6 +180,7 @@ impl Item {
             ranges: Vec::new(),
             fit: Fit::default(),
             detail: SharedString::default(),
+            is_path: false,
             keys: None,
             icon: None,
             is_current: false,
@@ -187,6 +191,11 @@ impl Item {
     fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = detail.into();
         self
+    }
+
+    fn folder(mut self, folder: String) -> Self {
+        self.is_path = true;
+        self.detail(folder)
     }
 
     fn current(mut self, is_current: bool) -> Self {
@@ -498,7 +507,7 @@ impl Palette {
             Item::new(name, move |workspace, window, cx| {
                 workspace.open_path(path.clone(), None, window, cx);
             })
-            .detail(folder)
+            .folder(folder)
             .icon(icon)
         };
         let recent = &cx.state().session.recent_files;
@@ -1139,9 +1148,13 @@ impl Palette {
                             .min_w_0()
                             .max_w(px(300.0))
                             .truncate()
+                            .text_right()
                             .text_size(px(12.0))
                             .text_color(soft)
-                            .child(item.detail.clone()),
+                            .child(match item.is_path {
+                                true => path_text(item.detail.clone()).into_any_element(),
+                                false => item.detail.clone().into_any_element(),
+                            }),
                     ),
             )
             .children(item.keys.as_ref().map(|keys| {

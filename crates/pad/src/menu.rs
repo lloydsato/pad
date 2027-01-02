@@ -10,8 +10,10 @@ use gpui::{
 
 use crate::{
     assets::Icon,
-    commands::{self, MenuLine, What},
-    frame, scroll,
+    commands::{self, AppCommand, MenuLine, What},
+    frame,
+    paths::path_text,
+    scroll,
     skin::ActiveSkin,
     state::AppState,
     ui::{self, Named, Spoken, Watched},
@@ -36,6 +38,8 @@ pub enum Line {
 #[derive(Clone)]
 pub struct Item {
     pub title: SharedString,
+    /// Whether the title is where a file is.
+    pub is_path: bool,
     pub keys: Option<String>,
     pub is_checked: bool,
     pub is_disabled: bool,
@@ -57,6 +61,7 @@ impl Line {
     ) -> Self {
         Self::Item(Item {
             title: title.into(),
+            is_path: false,
             keys: None,
             is_checked: false,
             is_disabled: false,
@@ -89,9 +94,19 @@ impl Line {
         Self::of(entry.title.to_owned(), entry.what.clone(), keys).checked(is_on)
     }
 
+    /// What to choose it by, if it can be chosen.
+    fn name(&self) -> Option<&SharedString> {
+        match self {
+            Self::Separator => None,
+            Self::Item(item) => (!item.is_disabled).then_some(&item.title),
+            Self::Submenu { title, lines } => (!lines.is_empty()).then_some(title),
+        }
+    }
+
     fn of(title: String, what: What, keys: Option<String>) -> Self {
         Self::Item(Item {
             title: title.into(),
+            is_path: matches!(what, What::App(AppCommand::OpenPath(_))),
             keys,
             is_checked: false,
             is_disabled: false,
@@ -120,6 +135,7 @@ pub struct Closed;
 
 pub struct Menu {
     lines: Vec<Line>,
+    typed: ui::Typed,
     position: Point<Pixels>,
     anchor: Anchor,
     focus: FocusHandle,
@@ -186,6 +202,7 @@ impl Menu {
         });
         Self {
             lines,
+            typed: ui::Typed::default(),
             position,
             anchor,
             focus,
@@ -201,11 +218,7 @@ impl Menu {
     }
 
     fn is_choosable(&self, index: usize) -> bool {
-        match &self.lines[index] {
-            Line::Separator => false,
-            Line::Item(item) => !item.is_disabled,
-            Line::Submenu { lines, .. } => !lines.is_empty(),
-        }
+        self.lines[index].name().is_some()
     }
 
     fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
@@ -374,10 +387,18 @@ impl Menu {
 
     fn on_key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = event.keystroke.key.as_str();
-        let modifiers = event.keystroke.modifiers;
-        let is_plain = !(modifiers.control || modifiers.alt || modifiers.platform);
         self.turning = None;
+        let names = (self.lines.iter()).map(|line| line.name().map(SharedString::to_string));
+        let names: Vec<Option<String>> = names.collect();
+        let now = cx.background_executor().now();
+        let found = (self.typed).find(&event.keystroke, self.chosen, &names, now);
         match key {
+            _ if found.is_some() => {
+                self.chosen = found;
+                self.show_chosen();
+                self.submenu = None;
+                cx.notify();
+            }
             "down" => self.step(true, cx),
             "up" => self.step(false, cx),
             "home" => {
@@ -390,48 +411,28 @@ impl Menu {
             }
             "escape" => self.close(window, cx),
             "tab" => {}
-            "left" if self.is_submenu => cx.propagate(),
             "right" => {
                 if let Some(index) = self.chosen {
                     self.open_submenu(index, true, window, cx);
                 }
             }
-            "left" => {
-                // Reaches the outer menu when a submenu lets it through.
-                if self.submenu.take().is_some() {
-                    window.focus(&self.focus, cx);
-                    cx.notify();
-                }
+            "left" if self.submenu.is_some() => {
+                self.submenu = None;
+                window.focus(&self.focus, cx);
+                cx.notify();
             }
+            // For the menu around this one.
+            "left" if self.is_submenu => return cx.propagate(),
+            "left" => {}
             "enter" | "space" => {
                 if let Some(index) = self.chosen {
                     self.choose(index, window, cx);
                 }
             }
-            letter if letter.chars().count() == 1 && is_plain => {
-                // Goes to the next entry that starts with the letter.
-                let from = self.chosen.map_or(0, |index| index + 1);
-                let count = self.lines.len();
-                let found = (0..count).map(|step| (from + step) % count).find(|&index| {
-                    let title = match &self.lines[index] {
-                        Line::Item(item) => &item.title,
-                        Line::Submenu { title, .. } => title,
-                        Line::Separator => return false,
-                    };
-                    self.is_choosable(index) && title.to_lowercase().starts_with(letter)
-                });
-                if found.is_some() {
-                    self.chosen = found;
-                    self.show_chosen();
-                    self.submenu = None;
-                    cx.notify();
-                }
-            }
+            _ if ui::letter_of(&event.keystroke).is_some() => {}
             _ => return cx.propagate(),
         }
-        if key != "left" || !self.is_submenu {
-            cx.stop_propagation();
-        }
+        cx.stop_propagation();
     }
 
     fn panel(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -483,7 +484,7 @@ impl Menu {
             .bg(skin.sheet)
             .text_color(skin.ink)
             .text_size(px(13.0))
-            .shadow(ui::floating(&skin))
+            .shadow(ui::floating_low(&skin))
             .child(
                 div()
                     .relative()
@@ -541,7 +542,14 @@ impl Menu {
                                                 }),
                                             )
                                         })
-                                        .child(div().flex_1().truncate().child(item.title.clone()))
+                                        .child(div().flex_1().truncate().child(
+                                            match item.is_path {
+                                                true => {
+                                                    path_text(item.title.clone()).into_any_element()
+                                                }
+                                                false => item.title.clone().into_any_element(),
+                                            },
+                                        ))
                                         .children(item.keys.as_ref().map(|keys| {
                                             div()
                                                 .pl(px(20.0))

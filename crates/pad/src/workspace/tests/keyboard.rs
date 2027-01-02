@@ -360,6 +360,67 @@ fn the_menu_has_a_key(cx: &mut TestAppContext) {
     assert!(bench.here(window).starts_with("Find"));
 }
 
+/// Several letters, one right after the other, are the beginning of a name.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn names_are_typed_in_menus(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let window: AnyWindowHandle = bench.window.into();
+    bench.open("main.rs");
+    bench.keys("f10 right o p e n");
+    assert!(bench.here(window).starts_with("Open…"));
+    bench.keys("space");
+    assert!(bench.here(window).starts_with("Open Folder…"));
+    bench.keys("r");
+    assert!(bench.here(window).starts_with("Open Recent"));
+    bench.keys("right");
+    let first = bench.here(window);
+    assert!(first.contains("main.rs"), "{first}");
+    // A blank on its own chooses.
+    bench.wait(1500);
+    bench.keys("left");
+    assert!(bench.here(window).starts_with("Open Recent"));
+    bench.keys("s");
+    assert!(bench.here(window).starts_with("Save"));
+    bench.wait(1500);
+    bench.keys("escape f10 right n");
+    assert!(bench.here(window).starts_with("New"));
+    bench.keys("home space");
+    assert_eq!(bench.names(), ["main.rs", "Note 2"]);
+}
+
+#[gpui::test]
+fn names_are_typed_in_the_sidebar(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let window: AnyWindowHandle = bench.window.into();
+    let folder = bench.files.path().to_owned();
+    std::fs::write(folder.join("Two words.txt"), "").unwrap();
+    std::fs::write(folder.join("Две воды.txt"), "").unwrap();
+    bench.run(A::OpenPath(folder));
+    bench.wait(500);
+    bench.run(A::ShowFiles);
+    for (keys, name) in [
+        ("t", "table.csv"),
+        ("shift-w o space", "Two words.txt"),
+        ("w", "Two words.txt"),
+    ] {
+        bench.keys(keys);
+        let here = bench.here(window);
+        assert!(here.starts_with(name), "{keys}: {here}");
+    }
+    // What is typed counts, and not what is printed on the key.
+    bench.wait(1500);
+    let mut key = gpui::Keystroke::parse("l").unwrap();
+    key.key_char = Some("д".to_owned());
+    let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
+    cx.simulate_event(gpui::KeyDownEvent {
+        keystroke: key,
+        is_held: false,
+        prefer_character_input: false,
+    });
+    assert!(bench.here(window).starts_with("Две воды.txt"));
+}
+
 /// Keyboard and mouse can be used in turn in an open menu.
 #[cfg(not(target_os = "macos"))]
 #[gpui::test]

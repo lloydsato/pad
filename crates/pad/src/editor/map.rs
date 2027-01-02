@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use gpui::{Bounds, Context, Hsla, Pixels, Point, SharedString, Window, fill, point, px, size};
-use pad_core::document::LineStatus;
+use pad_core::{document::LineStatus, marks::Mark};
 
 use super::{
     EditorView, ViewEvent,
@@ -24,12 +24,19 @@ const LONGEST: usize = 64;
 /// There is no room to tell more places of one kind apart.
 const MOST_MARKS: usize = 2000;
 
-/// The strokes that words are drawn as.
-type Strokes = Rc<[(Bounds<Pixels>, Hsla)]>;
+/// What a stroke is drawn in, and where it starts and how long it is.
+type Stroke = (Hsla, Point<Pixels>, Pixels);
+
+/// Words, and behind them what is highlighted.
+#[derive(Default)]
+struct Drawing {
+    words: Vec<Stroke>,
+    highlights: Vec<Stroke>,
+}
 
 #[derive(Default)]
 pub struct Map {
-    drawn: Option<(Key, Strokes)>,
+    drawn: Option<(Key, Rc<Drawing>)>,
 }
 
 /// What a drawing of the map depends on.
@@ -39,6 +46,7 @@ struct Key {
     frontier: usize,
     rows: std::ops::Range<usize>,
     row_count: usize,
+    marks: Vec<Mark>,
     skin: SharedString,
     language: String,
 }
@@ -106,18 +114,24 @@ impl EditorView {
         let rows = first..(first + fitting).min(frame.row_count);
         let drawing = self.draw_map(rows, frame.row_count, skin, cx);
         let offset = point(origin.x, y_of(first as f64));
-        let thickness = if window.scale_factor() >= 2.0 {
-            1.5
-        } else {
-            2.0
-        };
-        for (bar, color) in drawing.iter() {
-            let bar = Bounds::new(bar.origin + offset, size(bar.size.width, px(thickness)));
-            window.paint_quad(fill(bar, *color));
+        let scale = window.scale_factor();
+        let thickness = if scale >= 2.0 { 1.5 } else { 2.0 };
+        // Highlights fill a row, with the words in the middle of it as far as
+        // that goes in whole pixels.
+        let above = ((ROW - thickness) / 2.0 * scale).floor() / scale;
+        for (strokes, above, thickness) in [
+            (&drawing.highlights, above, ROW),
+            (&drawing.words, 0.0, thickness),
+        ] {
+            for (color, start, length) in strokes {
+                let start = *start + offset - point(px(0.0), px(above));
+                let stroke = Bounds::new(start, size(*length, px(thickness)));
+                window.paint_quad(fill(stroke, *color));
+            }
         }
 
-        // Changes, bookmarks, matches and the selected text, for the whole
-        // document.
+        // Changes, highlights, bookmarks, matches and the selected text, for the
+        // whole document.
         let same_text = self.same_text_lines(cx);
         let buffer = self.buffer.read(cx);
         let document = &buffer.document;
@@ -148,6 +162,13 @@ impl EditorView {
             let row = display.row_of_line(lines.start);
             mark(row, lines.len(), 9.0, 5.0, skin.accent.opacity(0.55));
         }
+        let marks = document.marks();
+        for highlight in marks.iter().step_by((marks.len() / MOST_MARKS).max(1)) {
+            // As the ground for text they are too faint for something so small.
+            let pen = skin.pens[usize::from(highlight.pen)].blend(skin.ink.opacity(0.35));
+            let row = display.row_of_line(text.line_of(highlight.range.start));
+            mark(row, 1, 9.0, 5.0, pen);
+        }
         let step = (self.matches.len() / MOST_MARKS).max(1);
         for found in self.matches.iter().step_by(step) {
             let row = display.row_of_line(text.line_of(found.start.min(text.len())));
@@ -158,22 +179,32 @@ impl EditorView {
         }
     }
 
-    /// The bars that stand for words, from the top of the first row.
+    /// What stands for words and highlights, from the top of the first row.
     fn draw_map(
         &mut self,
         rows: std::ops::Range<usize>,
         row_count: usize,
         skin: &Skin,
         cx: &mut Context<Self>,
-    ) -> Rc<[(Bounds<Pixels>, Hsla)]> {
+    ) -> Rc<Drawing> {
         let buffer = self.buffer.clone();
         let key = {
             let document = &buffer.read(cx).document;
+            let (text, display) = (document.text(), self.editor.display());
+            let marks = if document.marks().is_empty() || rows.is_empty() {
+                Vec::new()
+            } else {
+                let start = display.row(text, rows.start).range.start;
+                let end = display.row(text, rows.end - 1).range.end;
+                let marks = document.marks().in_range(start..end);
+                marks.take(5 * MOST_MARKS).cloned().collect()
+            };
             Key {
                 revision: document.revision(),
                 frontier: document.highlighter().frontier().min(1 << 20),
                 rows: rows.clone(),
                 row_count,
+                marks,
                 skin: skin.name.clone(),
                 language: document.language().id.clone(),
             }
@@ -183,7 +214,7 @@ impl EditorView {
         {
             return drawing.clone();
         }
-        let mut bars = Vec::new();
+        let mut drawing = Drawing::default();
         buffer.update(cx, |buffer, _| {
             let (highlighter, text) = buffer.document.syntax();
             let display = self.editor.display();
@@ -202,23 +233,34 @@ impl EditorView {
                 let content = text.slice(row.range.start..shown);
                 let mut token = 0;
                 let mut column = 0;
-                // A bar that is still growing: where it started and its colour.
-                let mut bar: Option<(usize, Hsla)> = None;
-                let mut finish = |bar: &mut Option<(usize, Hsla)>, column: usize| {
-                    if let Some((from, color)) = bar.take() {
-                        let bounds = Bounds::new(
-                            point(px(LEFT + from as f32 * CHARACTER), top),
-                            size(px((column - from) as f32 * CHARACTER), px(0.0)),
-                        );
-                        bars.push((bounds, color));
+                let first = (key.marks).partition_point(|mark| mark.range.end <= row.range.start);
+                let mut marks = &key.marks[first..];
+                // A stroke that is still growing: where it started and its
+                // colour.
+                type Growing = Option<(usize, Hsla)>;
+                let (mut word, mut highlight): (Growing, Growing) = (None, None);
+                let finish = |strokes: &mut Vec<Stroke>, stroke: &mut Growing, column: usize| {
+                    if let Some((from, color)) = stroke.take() {
+                        let start = point(px(LEFT + from as f32 * CHARACTER), top);
+                        strokes.push((color, start, px((column - from) as f32 * CHARACTER)));
                     }
                 };
                 for (at, c) in content.char_indices() {
                     if column >= LONGEST {
                         break;
                     }
+                    let here = row.range.start + at;
+                    while marks.first().is_some_and(|mark| mark.range.end <= here) {
+                        marks = &marks[1..];
+                    }
+                    let mark = marks.first().filter(|mark| mark.range.start <= here);
+                    let pen = mark.map(|mark| skin.pens[usize::from(mark.pen)]);
+                    if highlight.map(|(_, color)| color) != pen {
+                        finish(&mut drawing.highlights, &mut highlight, column);
+                        highlight = pen.map(|color| (column, color));
+                    }
                     if c.is_whitespace() {
-                        finish(&mut bar, column);
+                        finish(&mut drawing.words, &mut word, column);
                         column += if c == '\t' {
                             tab_size - column % tab_size
                         } else {
@@ -235,18 +277,19 @@ impl EditorView {
                         .filter(|token| token.start <= offset)
                         .map_or(pad_core::syntax::Style::Text, |token| token.style);
                     let color = skin.look(style).color.opacity(0.55);
-                    if bar.is_some_and(|(_, other)| other != color) {
-                        finish(&mut bar, column);
+                    if word.is_some_and(|(_, other)| other != color) {
+                        finish(&mut drawing.words, &mut word, column);
                     }
-                    if bar.is_none() {
-                        bar = Some((column, color));
+                    if word.is_none() {
+                        word = Some((column, color));
                     }
                     column += 1;
                 }
-                finish(&mut bar, column);
+                finish(&mut drawing.words, &mut word, column);
+                finish(&mut drawing.highlights, &mut highlight, column);
             }
         });
-        let drawing: Rc<[(Bounds<Pixels>, Hsla)]> = bars.into();
+        let drawing = Rc::new(drawing);
         self.map.drawn = Some((key, drawing.clone()));
         drawing
     }

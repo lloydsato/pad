@@ -1,7 +1,10 @@
 //! The sidebar: open documents and folders, searching in files, symbols, and
 //! bookmarks with everything that was highlighted.
 
-use std::path::{Path, PathBuf};
+use std::{
+    ops::Range,
+    path::{Path, PathBuf},
+};
 
 use gpui::{
     Anchor, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
@@ -9,6 +12,7 @@ use gpui::{
     SharedString, Stateful, WeakEntity, Window, div, point, prelude::*, px,
 };
 use pad_core::{
+    Text,
     fuzzy::{self, Fit},
     syntax::{Style, Symbol, SymbolKind},
 };
@@ -17,7 +21,7 @@ use super::{
     Content, Workspace,
     file_search::FileSearch,
     find_bar::PEN_NAMES,
-    readable_path, reveal, schedule_session_save,
+    reveal, schedule_session_save,
     tree::{Tree, TreeRow},
 };
 use crate::{
@@ -27,6 +31,7 @@ use crate::{
     editor::{EditorView, ViewEvent},
     menu::Line,
     palette::Mode,
+    paths::readable_path,
     scroll,
     skin::{ActiveSkin, Skin},
     ui::{self, EDGE, Named, Spoken, Watched},
@@ -119,6 +124,7 @@ pub struct Sidebar {
     sections: FocusHandle,
     /// The row the keyboard is at.
     chosen: Option<Row>,
+    typed: ui::Typed,
     _subscriptions: Vec<gpui::Subscription>,
 }
 
@@ -167,6 +173,7 @@ impl Sidebar {
             focus,
             sections: cx.focus_handle().tab_stop(true),
             chosen: None,
+            typed: ui::Typed::default(),
             _subscriptions: subscriptions,
         }
     }
@@ -485,12 +492,13 @@ impl Sidebar {
             return;
         }
         let keystroke = &event.keystroke;
+        let is_letter = ui::letter_of(keystroke).is_some();
         let has_modifiers = keystroke.modifiers.modified();
         let for_trash = match cfg!(target_os = "macos") {
             true => keystroke.modifiers.platform && keystroke.key == "backspace",
             false => !has_modifiers && keystroke.key == "delete",
         };
-        if has_modifiers && !for_trash {
+        if has_modifiers && !for_trash && !is_letter {
             return;
         }
         let rows = self.rows(cx);
@@ -527,7 +535,11 @@ impl Sidebar {
                 (Some(at), false) => (0..at).rev().find(choosable).or(Some(at)),
             }
         };
+        let names: Vec<_> = rows.iter().map(|row| self.name_of(row, cx)).collect();
+        let now = cx.background_executor().now();
+        let found = self.typed.find(keystroke, at, &names, now);
         let next = match event.keystroke.key.as_str() {
+            _ if found.is_some() => found,
             "down" => step(at, true),
             "up" => step(at, false),
             "home" => step(None, true),
@@ -573,18 +585,7 @@ impl Sidebar {
                 self.leave(window, cx);
                 at
             }
-            letter if letter.chars().count() == 1 => {
-                // To the next one that starts with it.
-                let from = at.map_or(0, |at| at + 1);
-                let starts = |row: &Row| {
-                    let name = self.name_of(row, cx);
-                    name.is_some_and(|name| name.to_lowercase().starts_with(letter))
-                };
-                (0..rows.len())
-                    .map(|step| (from + step) % rows.len())
-                    .find(|&index| starts(&rows[index]))
-                    .or(at)
-            }
+            _ if is_letter => at,
             _ => return,
         };
         cx.stop_propagation();
@@ -1134,18 +1135,8 @@ impl Sidebar {
             return base.into_any_element();
         }
         let content = match &mark {
-            Some(mark) => {
-                let end = text.line_end(line).min(mark.range.end);
-                text.slice(mark.range.start..end.max(mark.range.start))
-                    .into_owned()
-            }
-            None => text.line(line).into_owned(),
-        };
-        let content: String = content.trim().chars().take(120).collect();
-        let content = if content.is_empty() {
-            "Empty line".to_owned()
-        } else {
-            content
+            Some(mark) => beginning(&text, &mark.range).unwrap_or("Blank space".to_owned()),
+            None => beginning(&text, &text.line_range(line)).unwrap_or("Empty line".to_owned()),
         };
         // Which highlighter it is must not be told by its color alone.
         let pen = mark.map(|mark| mark.pen as usize % PEN_NAMES.len());
@@ -1157,10 +1148,12 @@ impl Sidebar {
             .gap(px(8.0))
             .named(format!("{place}: {content}"))
             .child(match pen {
+                // It takes as much room as the sign of a bookmark.
                 Some(pen) => div()
                     .id("pen")
                     .flex_none()
-                    .p(px(7.0))
+                    .px(px(8.0))
+                    .py(px(7.0))
                     .m(px(-7.0))
                     .tooltip(ui::tooltip(PEN_NAMES[pen], None))
                     .child(
@@ -1339,5 +1332,37 @@ impl Render for Sidebar {
                 ),
             )
         })
+    }
+}
+
+/// How a part of a text begins, as soon as there is something to read.
+fn beginning(text: &Text, range: &Range<usize>) -> Option<String> {
+    let lines = text.line_of(range.start)..=text.line_of(range.end);
+    lines.take(100).find_map(|line| {
+        let own = text.line_range(line);
+        let (start, end) = (range.start.max(own.start), range.end.min(own.end));
+        let content = text.slice(start..end.max(start));
+        let content: String = content.trim().chars().take(120).collect();
+        (!content.is_empty()).then_some(content)
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_marked_is_told_by_how_it_begins() {
+        let text = Text::from("one two\n\n   \n\tthree\nfour");
+        let of = |range: Range<usize>| beginning(&text, &range);
+        assert_eq!(of(4..7).as_deref(), Some("two"));
+        assert_eq!(of(0..27).as_deref(), Some("one two"));
+        // From the end of a line on, it is what comes next.
+        assert_eq!(of(7..27).as_deref(), Some("three"));
+        assert_eq!(of(3..4), None);
+        assert_eq!(of(7..12), None);
+        assert_eq!(of(27..27), None);
+        let long = Text::from("é".repeat(200));
+        assert_eq!(beginning(&long, &(0..400)), Some("é".repeat(120)));
     }
 }

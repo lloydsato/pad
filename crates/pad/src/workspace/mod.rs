@@ -50,6 +50,7 @@ use crate::{
     macros,
     menu::{Closed, Line, Menu},
     palette::{Mode, Palette},
+    paths::readable_path,
     state::{AppState, State, update_settings},
 };
 use find_bar::{FindBar, FindEvent};
@@ -1694,14 +1695,6 @@ pub fn recent_lines(cx: &App) -> Vec<MenuLine> {
         lines.extend(session.recent_folders.iter().take(RECENT_FOLDERS).map(item));
     }
     lines
-}
-
-/// A path with the home folder written as `~`.
-pub fn readable_path(path: &std::path::Path) -> String {
-    match dirs::home_dir().and_then(|home| path.strip_prefix(home).ok().map(PathBuf::from)) {
-        Some(rest) if cfg!(unix) => format!("~/{}", rest.display()),
-        _ => path.display().to_string(),
-    }
 }
 
 pub fn note_recent(path: &std::path::Path, is_folder: bool, cx: &mut App) {

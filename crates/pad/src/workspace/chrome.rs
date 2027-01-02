@@ -10,7 +10,7 @@ use gpui::{
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
-use super::{Content, Workspace, readable_path, schedule_session_save};
+use super::{Content, Workspace, schedule_session_save};
 use crate::{
     assets::Icon,
     buffer::{Buffer, Conflict},
@@ -19,6 +19,7 @@ use crate::{
     editor::{EditorView, MAP_FROM},
     frame, macros,
     menu::Line,
+    paths::{path_text, readable_path},
     problems, question, scroll,
     skin::{ActiveSkin, Skin},
     state::AppState,
@@ -87,7 +88,7 @@ impl Render for DraggedTab {
             .bg(skin.sheet)
             .text_color(skin.ink)
             .text_size(px(13.0))
-            .shadow(ui::floating(&skin))
+            .shadow(ui::floating_low(&skin))
             .child(self.name.clone())
     }
 }
@@ -104,6 +105,15 @@ impl Render for Edge {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
     }
+}
+
+/// How a tab is drawn.
+struct TabLook {
+    is_active: bool,
+    /// Whether it begins where the page does, without a foot.
+    is_flush: bool,
+    /// How far above what can be seen of it the mouse finds it.
+    above: f32,
 }
 
 impl Workspace {
@@ -270,8 +280,10 @@ impl Workspace {
         let right = |icons: usize| 6.0 + icons as f32 * (ICON + 2.0) + room_for(&after) + 10.0;
         let width = f32::from(frame::size(window).width);
         let room = |icons: usize| width - left - right(icons) - PLUS - SPACE;
-        let has_map = self.room_for_map(window);
-        let has_split = is_split || room(1 + usize::from(has_map)) >= 200.0;
+        // Without a text there is nothing to split, and no map of anything.
+        let is_empty = self.tabs.is_empty();
+        let has_map = !is_empty && self.room_for_map(window);
+        let has_split = !is_empty && (is_split || room(1 + usize::from(has_map)) >= 200.0);
         let icons = usize::from(has_map) + usize::from(has_split);
         let room = room(icons);
         self.keep_tab_in_view(room, cx);
@@ -279,8 +291,13 @@ impl Workspace {
             .then(|| frame::pressable(ui::command_button(split, Icon::Split, ICON, is_split, cx)));
         let map = has_map.then(|| {
             let is_on = cx.settings().document_map;
-            let map = ui::command_button("toggle-map", Icon::Map, ICON, is_on, cx);
-            frame::pressable(map.aria_toggled(is_on.into()))
+            if self.shows_a_page() {
+                let map = ui::command_button("toggle-map", Icon::Map, ICON, is_on, cx);
+                return frame::pressable(map.aria_toggled(is_on.into()));
+            }
+            // It keeps its place, so that the others do not move.
+            let map = ui::icon_button("no-map", Icon::Map, "Document Map", ICON, false, cx);
+            frame::pressable(map.in_use(false))
         });
         let bar = div().id("title-bar").flex().flex_none().items_end();
         let bar = ui::watches(bar, &self.places.title_bar)
@@ -307,6 +324,18 @@ impl Workspace {
             )
     }
 
+    /// Whether there is a text on the page. A comparison has no map.
+    fn shows_a_page(&self) -> bool {
+        let is_page = |pane: &super::Pane| {
+            let tab = pane.tab.and_then(|id| self.tab(id));
+            tab.is_some_and(|tab| matches!(tab.content, Content::Page(_)))
+        };
+        match self.shows_both() {
+            true => self.panes.iter().any(is_page),
+            false => self.panes.get(self.active_pane).is_some_and(is_page),
+        }
+    }
+
     /// Whether a text is wide enough for a map beside it.
     fn room_for_map(&self, window: &Window) -> bool {
         let left = self.sidebar_shown.unwrap_or(GAP);
@@ -323,6 +352,12 @@ impl Workspace {
 
     /// `room` is for the tabs alone.
     fn tab_strip(&self, room: f32, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> Div {
+        // Whoever throws the mouse against the edge of the screen is at a tab as
+        // well. On a Mac the menus are there.
+        let above = match frame::ends(window).top && !IS_MAC {
+            true => TITLE_BAR - TAB,
+            false => 0.0,
+        };
         let active = self.active_tab().map(|tab| tab.id);
         let has_keyboard = ui::shows_focus(&self.places.tabs, window);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
@@ -345,8 +380,13 @@ impl Workspace {
             };
             // All of the active one is in view, with the button that closes it.
             let most = (room - 2.0 * END).clamp(64.0, 240.0);
+            let look = TabLook {
+                is_active,
+                is_flush,
+                above,
+            };
             let tab = self
-                .tab_button(index, tab, is_active, is_flush, skin, cx)
+                .tab_button(index, tab, look, skin, cx)
                 .aria_position_in_set(index)
                 .when(is_active, |this| this.aria_active_descendant())
                 .when(is_active && has_keyboard, |this| {
@@ -354,6 +394,7 @@ impl Workspace {
                         div()
                             .absolute()
                             .inset(px(4.0))
+                            .top(px(above + 4.0))
                             .rounded(px(7.0))
                             .border_2()
                             .border_color(skin.accent),
@@ -547,11 +588,15 @@ impl Workspace {
         &self,
         index: usize,
         tab: &super::Tab,
-        is_active: bool,
-        is_flush: bool,
+        look: TabLook,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let TabLook {
+            is_active,
+            is_flush,
+            above,
+        } = look;
         let id = tab.id;
         let (name, is_dirty) = (tab.name(cx), tab.is_dirty(cx));
         let hint = match &tab.content {
@@ -630,7 +675,8 @@ impl Workspace {
             .flex_none()
             .items_center()
             .gap(px(9.0))
-            .h(px(TAB))
+            .h(px(above + TAB))
+            .pt(px(above))
             .pl(px(14.0))
             .pr(px(14.0))
             .text_size(px(13.0))
@@ -644,15 +690,17 @@ impl Workspace {
                         },
                     )
                     .absolute()
-                    .inset_0()
-                    .size_full(),
+                    .top(px(above))
+                    .left_0()
+                    .w_full()
+                    .h(px(TAB)),
                 )
             })
             .when(!is_active, |this| {
                 this.child(
                     div()
                         .absolute()
-                        .top(px(3.0))
+                        .top(px(above + 3.0))
                         .bottom(px(5.0))
                         .left(px(2.0))
                         .right(px(2.0))
@@ -1365,9 +1413,9 @@ impl Workspace {
                 .child(
                     div()
                         .flex_1()
-                        .truncate()
+                        .overflow_hidden()
                         .text_color(skin.ink_faint)
-                        .child(folder),
+                        .child(path_text(folder)),
                 )
         });
         let recent: Vec<_> = recent.collect();

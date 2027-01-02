@@ -14,6 +14,7 @@ mod macros;
 mod menu;
 mod metrics;
 mod palette;
+mod paths;
 mod picker;
 mod preferences;
 mod problems;
