@@ -537,7 +537,10 @@ impl Preferences {
             return;
         }
         update_settings(cx, |settings| {
-            if let Some(Clash::Same(other)) = &capture.clash {
+            // A usual one is not there any more as long as it is used here.
+            if let Some(Clash::Same(other)) = &capture.clash
+                && settings.shortcuts.contains_key(other)
+            {
                 let wanted = commands::canonical(&keys);
                 let mut left = commands::keys_of(other, settings);
                 left.retain(|keys| commands::canonical(keys) != wanted);
@@ -584,8 +587,9 @@ impl Preferences {
                     false,
                 )
             }
+            Some(Clash::Usual(what)) => (format!("{keys} {what}"), true),
             Some(Clash::Fixed | Clash::StartOf(_)) => {
-                (format!("{keys} moves the cursor and always does"), false)
+                (format!("{keys} is needed for writing"), false)
             }
             None if capture.keys.is_empty() => (
                 format!("Press the shortcut for “{title}”. Esc leaves it as it is."),

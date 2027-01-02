@@ -5,7 +5,7 @@ use gpui::{
     AccessibleAction, Anchor, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
     CursorStyle, Div, Entity, ExternalPaths, FontWeight, Hsla, IntoElement, KeyDownEvent,
     MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window,
-    WindowButton, WindowControlArea, canvas, div, linear_gradient, point, prelude::*, px, relative,
+    WindowButton, canvas, div, linear_gradient, point, prelude::*, px, relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -249,7 +249,7 @@ impl Workspace {
                     .flex()
                     .items_center()
                     .gap(px(APART))
-                    .children(window_buttons(&before, window, cx))
+                    .children(window_buttons(&before, false, window, cx))
                     .child(frame::pressable(menu))
             }))
             .child(frame::pressable(
@@ -300,7 +300,7 @@ impl Workspace {
                     .pr(px(10.0))
                     .children(split)
                     .children(map)
-                    .children(window_buttons(&after, window, cx).map(|it| it.pl(px(APART)))),
+                    .children(window_buttons(&after, true, window, cx).map(|it| it.pl(px(APART)))),
             )
     }
 
@@ -1857,41 +1857,24 @@ fn room_for(buttons: &[WindowButton]) -> f32 {
     }
 }
 
-/// Minimise, maximise and close, where the system does not draw them.
-fn window_buttons(buttons: &[WindowButton], window: &Window, cx: &App) -> Option<Div> {
-    let is_full = window.is_fullscreen();
-    let button = |id, icon, label: &'static str| {
-        frame::pressable(ui::icon_button(id, icon, label, ICON, false, cx))
-    };
-    let buttons = buttons.iter().map(|kind| match kind {
-        WindowButton::Minimize => button("window-minimize", Icon::Minus, "Minimize")
-            .window_control_area(WindowControlArea::Min)
-            .on_press(|_, window, _| frame::on_screen(window, |window| window.minimize_window())),
-        WindowButton::Maximize if is_full => {
-            button("window-maximize", Icon::Copy, "Exit Full Screen").on_press(|_, window, cx| {
-                window.dispatch_action(Box::new(Do(AppCommand::FullScreen)), cx);
-            })
-        }
-        WindowButton::Maximize => {
-            let (icon, label) = match window.is_maximized() {
-                true => (Icon::Copy, "Restore"),
-                false => (Icon::Square, "Maximize"),
-            };
-            button("window-maximize", icon, label)
-                .window_control_area(WindowControlArea::Max)
-                .on_press(|_, window, _| frame::on_screen(window, |window| window.zoom_window()))
-        }
-        WindowButton::Close => button("window-close", Icon::Close, "Close")
-            .window_control_area(WindowControlArea::Close)
-            .on_press(|_, window, cx| {
-                window.dispatch_action(Box::new(Do(AppCommand::CloseWindow)), cx);
-            }),
+/// Minimise, maximise and close, where the system does not draw them. They are at
+/// the left or at the right end of the title bar.
+fn window_buttons(
+    buttons: &[WindowButton],
+    at_right: bool,
+    window: &Window,
+    cx: &App,
+) -> Option<Div> {
+    let last = buttons.len().checked_sub(1)?;
+    let buttons = buttons.iter().enumerate().map(|(index, kind)| {
+        let at_end = match at_right {
+            true => index == last,
+            false => index == 0,
+        };
+        frame::button(*kind, at_end.then_some(at_right), window, cx)
     });
-    let buttons: Vec<_> = buttons.collect();
-    (!buttons.is_empty()).then(|| {
-        let row = div().flex().flex_none().items_center();
-        row.gap(px(2.0)).children(buttons)
-    })
+    let row = div().flex().flex_none().items_center();
+    Some(row.gap(px(2.0)).children(buttons))
 }
 
 impl Render for Workspace {

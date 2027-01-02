@@ -122,6 +122,23 @@ check "they are open, in the order of asking" soon 5 are_tabs settings.md filter
 xdotool windowsize "$(window)" 2448 1608 windowmove "$(window)" 200 90
 pic 11-files 2
 told >"$pictures/11-files.txt"
+
+step "The title bar"
+is_maximized() { xprop -id "$(window)" _NET_WM_STATE | grep -q MAXIMIZED; }
+is_free() { ! is_maximized; }
+# Presses the mouse where there is nothing else, so far from the right.
+in_bar() { # from the right, from the top, how often
+	local X Y WIDTH
+	eval "$(xdotool getwindowgeometry --shell "$(window)" | grep -E '^(X|Y|WIDTH)=')"
+	xdotool mousemove $((X + WIDTH - $1)) $((Y + $2)) sleep 0.3 click --repeat "${3:-1}" --delay 60 1
+}
+in_bar 480 68 2
+check "a double click makes the window fill the screen" soon 5 is_maximized
+pic 11-maximized 1
+in_bar 480 44 2
+check "and another one gives it its size back" soon 5 is_free
+
+step "Writing and saving"
 keys ctrl+Home
 typed "// written by hand"
 keys Return
@@ -177,8 +194,12 @@ script -qec pad /dev/null
 check "it comes back" soon 20 has_window
 check "with the note that is in no file" soon 5 hears "through a pipe"
 pic 30-back 2
-keys ctrl+q
-soon 5 is_gone
+in_bar 480 68 2
+soon 5 is_maximized
+xdotool mousemove 2879 0
+pic 31-in-the-corner 1
+xdotool click 1
+check "the corner of the screen closes it" soon 5 is_gone
 
 # Most desktops of today. Here it is a window on the screen from before, so
 # that the same hands can be used.

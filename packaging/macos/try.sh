@@ -148,6 +148,31 @@ place 120 60 1200 780
 pic 11-files 2
 told >"$pictures/11-files.txt"
 
+step "The title bar"
+size() { window | awk '{ print $4 " " $5 }'; }
+at() { window | awk '{ print $2 " " $3 }'; }
+is_now() { # what it should be, and how to find out
+	echo "It is $("$2")"
+	[ "$("$2")" = "$1" ]
+}
+is_not() { ! is_now "$@"; }
+in_bar() { # does something at a place where there is nothing else
+	local x y
+	read -r x y <<<"$(window | awk '{ print $2 + $4 - 160, $3 + 22 }')"
+	"$hands" "$1" "$x" "$y" "${@:2}"
+}
+usual=$(size)
+in_bar click double
+check "a double click makes the window larger" soon 5 is_not "$usual" size
+pic 11-zoomed 1.5
+in_bar click double
+check "and another one gives it its size back" soon 5 is_now "$usual" size
+sleep 1
+place 120 60 1200 780
+in_bar drag 1220 142
+check "it moves the window" soon 5 is_now "180 120" at
+place 120 60 1200 780
+
 step "Writing and saving"
 keys cmd+up
 typed "// written by hand"
@@ -165,7 +190,10 @@ typed "sort"
 pic 14-palette 1
 check "VoiceOver knows that the keyboard is in the list of commands" soon 5 keyboard_in AXStaticText
 told >"$pictures/14-palette.txt"
-keys escape escape
+keys escape escape ctrl+return
+check "a key opens the menu of a right click" soon 5 keyboard_in AXMenuItem
+pic 15-right-click
+keys escape
 
 step "Menus"
 n=0
@@ -238,41 +266,48 @@ for library in "$HOME/Library" /Library; do
 		UPDATE more SET indirect_object_identifier = 'com.apple.VoiceOver', indirect_object_code_identity = NULL;
 		INSERT OR REPLACE INTO access SELECT * FROM more;"
 done
-open -a "$app" "$work/notes/filter.rs"
-sleep 1
-"$hands" watch "$(pad_id)" 6 >"$pictures/71-while-moving.txt" 2>&1 &
-watching=$!
-sleep 1
-keys cmd+up down down right shift+right down
-wait "$watching"
-check "it is told when the caret moves" test "$(grep -c AXSelectedTextChanged "$pictures/71-while-moving.txt")" -ge 5
 says() { osascript -e 'tell application "VoiceOver" to return content of last phrase'; }
 listen() { # presses keys one after the other, and writes down what is said
 	for key in "$@"; do
-		keys "$key"
-		sleep 1.5
-		printf '%-16s %s\n' "$key" "$(says 2>&1)" | tee -a "$pictures/70-voiceover.txt"
+		case $key in
+		type:*) typed "${key#type:}" ;;
+		*) keys "$key" ;;
+		esac
+		sleep 1.2
+		heard=$(says 2>&1 | tr '\n' ' ')
+		printf '%-16s %s\n' "$key" "$heard" | tee -a "$pictures/70-voiceover.txt"
 	done
 }
+said() { # whether the last thing that was heard has something in it
+	echo "$heard"
+	[[ $heard == *"$1"* ]]
+}
+printf 'first line\nsecond one\nthird\n' >"$work/notes/letters.txt"
+open -a "$app" "$work/notes/letters.txt"
+sleep 1
 keys cmd+f5
 check "it runs" soon 40 says
 pic 70-voiceover 3
-listen cmd+up down down right right shift+right shift+end
-listen cmd+shift+p down down escape
-listen f6 right right shift+f6 down down shift+f6 left left
-listen ctrl+alt+right ctrl+alt+right ctrl+alt+right
+# It welcomes people before it listens to anything else.
+sleep 8
+listen cmd+up down right
+check "it reads letters" said s
+listen shift+right
+check "it says what is selected" said "e selected"
+listen right type:x
+check "it says what is typed" said sexcond
+listen alt+right down
+listen cmd+shift+p type:sort
+check "it reads the first command found" said "Sort Lines, Lines"
+listen down
+check "and the next one" said "Sort Selected"
+listen escape f6 tab shift+f6 shift+f6 up
+listen cmd+f type:third return escape
+listen f6 f6 f6
 listen cmd+, down down tab tab tab space space cmd+w
-# The same in an app of the system, to compare.
-open -a TextEdit "$work/notes/filter.rs"
-sleep 2
-listen cmd+up down down right right shift+right
-"$hands" tell "$(pgrep -x TextEdit)" >"$pictures/72-textedit.txt" 2>&1
-keys cmd+w cmd+f5
-osascript -e 'tell application "TextEdit" to quit saving no'
+keys cmd+f5
 
 step "Quitting and coming back"
-open "$app"
-sleep 1
 keys cmd+q
 is_gone() { [ -z "$(pad_id)" ]; }
 check "it ends at once, without a question" soon 5 is_gone

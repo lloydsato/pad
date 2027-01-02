@@ -31,6 +31,30 @@ pub fn join_terminal() {
     }
 }
 
+/// Makes a window as large as the screen, or as large as it was before.
+pub fn zoom(window: &mut gpui::Window) {
+    // The toolkit knows only the first half of it there.
+    #[cfg(windows)]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        #[link(name = "user32")]
+        unsafe extern "system" {
+            fn ShowWindowAsync(window: isize, how: i32) -> i32;
+        }
+        const RESTORE: i32 = 9;
+        if window.is_maximized()
+            && let Ok(handle) = HasWindowHandle::window_handle(window)
+            && let RawWindowHandle::Win32(handle) = handle.as_raw()
+        {
+            // SAFETY: The handle is that of a window that is there, and the
+            // system does nothing before this has returned.
+            unsafe { ShowWindowAsync(handle.hwnd.get(), RESTORE) };
+            return;
+        }
+    }
+    window.zoom_window();
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::{

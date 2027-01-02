@@ -1345,7 +1345,7 @@ impl Workspace {
                 self.open_path(path, None, window, cx);
             }
             A::Minimize => crate::frame::on_screen(window, |window| window.minimize_window()),
-            A::Zoom => crate::frame::on_screen(window, |window| window.zoom_window()),
+            A::Zoom => crate::frame::on_screen(window, crate::system::zoom),
             // The rest is for the app, not for a window.
             _ => cx.propagate(),
         }

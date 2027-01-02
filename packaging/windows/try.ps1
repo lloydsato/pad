@@ -16,6 +16,9 @@ $script:problems = 0
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Pad -Name Hands -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
+[DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+[DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
 "@
 
 function Step([string]$what) { Write-Host "`n== $what" }
@@ -63,6 +66,22 @@ function Press([string[]]$keys) {
     }
 }
 
+function Move-Mouse([int]$x, [int]$y) {
+    # Nothing notices a mouse that is suddenly somewhere else.
+    [Pad.Hands]::SetCursorPos($x - 3, $y + 2) | Out-Null
+    Start-Sleep -Milliseconds 100
+    [Pad.Hands]::SetCursorPos($x, $y) | Out-Null
+    Start-Sleep -Milliseconds 200
+}
+function Use-Mouse([uint32]$what) {
+    [Pad.Hands]::mouse_event($what, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 40
+}
+function Click([int]$x, [int]$y, [int]$times = 1) {
+    Move-Mouse $x $y
+    for ($n = 0; $n -lt $times; $n++) { Use-Mouse 2; Use-Mouse 4 }
+}
+
 # The windows of the app, the one in front first.
 function Get-PadWindow {
     $ids = @((Get-Process pad -ErrorAction SilentlyContinue).Id)
@@ -71,12 +90,22 @@ function Get-PadWindow {
     $root.FindAll("Children", $all) | Where-Object { $_.Current.ProcessId -in $ids -and $_.Current.NativeWindowHandle }
 }
 
-# Presses a button like a screen reader does.
-function Press-Button([string]$name) {
+function Get-Button([string]$name) {
     $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
     $button = (Get-PadWindow | Select-Object -First 1).FindFirst("Descendants", $named)
     if (-not $button) { throw "There is no button $name" }
-    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $button
+}
+
+# Presses a button like a screen reader does.
+function Press-Button([string]$name) {
+    (Get-Button $name).GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+
+# The same with the mouse, or beside it.
+function Click-Button([string]$name, [int]$beside = 0, [int]$times = 1) {
+    $place = (Get-Button $name).Current.BoundingRectangle
+    Click ($place.Left + $place.Width / 2 + $beside) ($place.Top + $place.Height / 2) $times
 }
 
 # Writes down what screen readers are told about something and all that is in it.
@@ -186,6 +215,36 @@ $terminal = Start-Process cmd "/k title A terminal & cd /d $work & pad --version
 Take-Picture "13-terminal" 3
 Stop-Process $terminal
 
+Step "The title bar"
+function Test-Filled { [Pad.Hands]::IsZoomed([IntPtr](Get-PadWindow | Select-Object -First 1).Current.NativeWindowHandle) }
+Click-Button "Split Side by Side" -60 2
+Check "a double click makes the window fill the screen" { Soon 5 { Test-Filled } }
+Take-Picture "13-maximized" 1
+Click-Button "Split Side by Side" -60 2
+Check "and another one gives it its size back" { Soon 5 { -not (Test-Filled) } }
+Start-Sleep 1
+Click-Button "Maximize"
+Check "so does the button" { Soon 5 { Test-Filled } }
+Start-Sleep 1
+Click-Button "Restore"
+Check "with the mouse" { Soon 5 { -not (Test-Filled) } }
+Press-Button "Maximize"
+Check "and for a screen reader" { Soon 5 { Test-Filled } }
+Press-Button "Restore"
+Check "in both directions" { Soon 5 { -not (Test-Filled) } }
+$before = (Get-PadWindow | Select-Object -First 1).Current.BoundingRectangle
+$place = (Get-Button "Split Side by Side").Current.BoundingRectangle
+Move-Mouse ($place.Left - 60) ($place.Top + 10)
+Use-Mouse 2
+foreach ($step in 1..10) { [Pad.Hands]::SetCursorPos($place.Left - 60 + 6 * $step, $place.Top + 10 + 4 * $step) | Out-Null; Start-Sleep -Milliseconds 30 }
+Use-Mouse 4
+Check "it moves the window" {
+    Soon 5 {
+        $now = (Get-PadWindow | Select-Object -First 1).Current.BoundingRectangle
+        [Math]::Abs($now.Left - $before.Left - 60) -lt 8 -and [Math]::Abs($now.Top - $before.Top - 40) -lt 8
+    }
+}
+
 Step "Writing and saving"
 pad "$notes\filter.rs"
 Start-Sleep 1
@@ -227,8 +286,11 @@ Start-Process "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Pad.lnk"
 Check "it comes back" { Soon 20 { Get-PadWindow } }
 Check "with the note that is in no file" { Soon 5 { Hears "from nowhere" } }
 Take-Picture "30-back" 2
-Press "^q"
-Soon 5 { -not (Get-Process pad -ErrorAction SilentlyContinue) } | Out-Null
+Press-Button "Maximize"
+Soon 5 { Test-Filled } | Out-Null
+Take-Picture "31-maximized" 1
+Click ([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Right - 1) 0
+Check "the corner of the screen closes it" { Soon 5 { -not (Get-Process pad -ErrorAction SilentlyContinue) } }
 
 Step "Removing it"
 Start-Process "$folder\unins000.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait

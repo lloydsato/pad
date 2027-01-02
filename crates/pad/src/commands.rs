@@ -2,7 +2,13 @@
 //! shortcuts and the shortcut settings are all made from it, so they cannot
 //! disagree with each other.
 
-use std::{collections::HashMap, rc::Rc, sync::OnceLock, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, HashMap},
+    rc::Rc,
+    sync::OnceLock,
+    time::Duration,
+};
 
 use gpui::{
     Action, App, BorrowAppContext, KeyBinding, KeyBindingContextPredicate, Keystroke, Menu,
@@ -222,9 +228,40 @@ impl Entry {
     pub fn keys(&self, settings: &Settings) -> Vec<String> {
         match settings.shortcuts.get(self.id) {
             Some(shortcut) => shortcut.keys().into_iter().map(str::to_owned).collect(),
-            None => self.default_keys(),
+            None => {
+                let mut keys = self.default_keys();
+                keys.retain(|keys| !is_taken(keys, settings));
+                keys
+            }
         }
     }
+}
+
+/// Whether someone wants a usual shortcut, or the first part of it, to do
+/// something else. That goes before everything that is usual.
+fn is_taken(keys: &str, settings: &Settings) -> bool {
+    thread_local! {
+        /// The shortcuts that are set, and the same in one certain spelling.
+        static OWN: RefCell<(BTreeMap<String, Shortcut>, Vec<String>)> = RefCell::default();
+    }
+    if settings.shortcuts.is_empty() {
+        return false;
+    }
+    OWN.with_borrow_mut(|(known, own)| {
+        if *known != settings.shortcuts {
+            known.clone_from(&settings.shortcuts);
+            let all = known.values().flat_map(Shortcut::keys);
+            *own = all.filter_map(canonical).collect();
+        }
+        let keys = canonical(keys);
+        keys.is_some_and(|keys| own.iter().any(|own| *own == keys || is_start(own, &keys)))
+    })
+}
+
+/// Whether a shortcut of several key presses begins with another one.
+fn is_start(short: &str, long: &str) -> bool {
+    long.strip_prefix(short)
+        .is_some_and(|rest| rest.starts_with(' '))
 }
 
 /// Several shortcuts are separated by commas. `=` stands for the same as on a
@@ -414,8 +451,8 @@ fn build() -> Vec<Entry> {
     page!("skip-next", "Skip to Next Occurrence", C::SkipNext, "cmd-k cmd-d", "=");
     page!("select-all-occurrences", "Select All Occurrences", C::SelectAllOccurrences, "cmd-shift-l", "=");
     page!("remove-last-caret", "Undo Last Cursor", C::RemoveLastCaret, "cmd-u", "=");
-    page!("add-caret-above", "Add Cursor Above", C::AddCaretAbove, "cmd-alt-up", "ctrl-alt-up");
-    page!("add-caret-below", "Add Cursor Below", C::AddCaretBelow, "cmd-alt-down", "ctrl-alt-down");
+    page!("add-caret-above", "Add Cursor Above", C::AddCaretAbove, "cmd-alt-up", "ctrl-alt-up, alt-shift-up");
+    page!("add-caret-below", "Add Cursor Below", C::AddCaretBelow, "cmd-alt-down", "ctrl-alt-down, alt-shift-down");
     page!("split-into-lines", "Split Selection into Lines", C::SplitIntoLines, "alt-shift-i", "alt-shift-i");
     page!("align-carets", "Align Cursors", C::AlignCarets);
     page!("insert-numbers", "Number the Cursors", C::InsertSequence(Sequence::default()));
@@ -577,7 +614,8 @@ pub fn find(id: &str) -> Option<&'static Entry> {
 }
 
 /// Keys for moving around and typing. They are what people expect everywhere,
-/// so they are not offered for changing.
+/// so they are not offered for changing. Someone who wants one of them for
+/// something else can have it.
 fn fixed_bindings() -> Vec<(&'static str, Command, Option<&'static str>)> {
     use Command as C;
     use Motion as M;
@@ -745,8 +783,10 @@ pub fn set_keys(id: &str, keys: Vec<String>, settings: &mut Settings) {
 /// Why a shortcut cannot simply be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Clash {
-    /// It moves the cursor or types something.
+    /// Nobody could write without it.
     Fixed,
+    /// What it does everywhere, in words. It is no command of its own.
+    Usual(&'static str),
     /// A command has exactly this one.
     Same(String),
     /// Longer ones start with it, such as those that begin with ⌘K.
@@ -757,12 +797,21 @@ pub enum Clash {
 
 pub fn clash(keys: &str, id: &str, settings: &Settings) -> Option<Clash> {
     let keys = canonical(keys)?;
-    let is_start = |short: &str, long: &str| {
-        long.strip_prefix(short)
-            .is_some_and(|rest| rest.starts_with(' '))
-    };
-    for (fixed, ..) in fixed_bindings() {
+    let has_modifier = ["ctrl-", "alt-", "cmd-"]
+        .iter()
+        .any(|modifier| keys.contains(modifier));
+    for (fixed, command, _) in fixed_bindings() {
+        if is_taken(fixed, settings) {
+            continue;
+        }
         let fixed = canonical(fixed)?;
+        if fixed == keys && has_modifier {
+            return Some(Clash::Usual(match command {
+                Command::Extend(_) => "selects text",
+                Command::Delete(_) => "deletes text",
+                _ => "moves the cursor",
+            }));
+        }
         if fixed == keys || is_start(&fixed, &keys) {
             return Some(Clash::Fixed);
         }
@@ -810,7 +859,9 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
         true
     };
     for (keys, command, context) in fixed_bindings() {
-        bind(keys, Box::new(Run(command)), context, false);
+        if !is_taken(keys, &settings) {
+            bind(keys, Box::new(Run(command)), context, false);
+        }
     }
     for entry in catalog() {
         let is_own = settings.shortcuts.contains_key(entry.id);
@@ -841,6 +892,18 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
         };
         for keys in shortcut.keys() {
             bind(keys, Box::new(Do(what.clone())), ANYWHERE, true);
+        }
+    }
+    let mut taken: HashMap<String, &str> = HashMap::new();
+    for (id, shortcut) in &settings.shortcuts {
+        for keys in shortcut.keys() {
+            let other = canonical(keys).and_then(|keys| taken.insert(keys, id));
+            if let Some(other) = other.filter(|other| other != id) {
+                let (one, other) = (title_of(other), title_of(id));
+                problems.push(format!(
+                    "“{keys}” is there twice, for “{one}” and “{other}”"
+                ));
+            }
         }
     }
     cx.clear_key_bindings();
@@ -1031,11 +1094,9 @@ fn lines(ids: &mut dyn Iterator<Item = &'static str>, cx: &App) -> Vec<MenuLine>
             "recent" => result.extend(crate::workspace::recent_lines(cx)),
             "macros" => result.extend(crate::macros::macro_lines(cx)),
             "scripts" => result.extend(crate::scripts::menu_lines(cx)),
-            // A Mac adds an entry of its own for this at the end, with a line
-            // above it.
-            "full-screen" if cfg!(target_os = "macos") => {
-                result.pop();
-            }
+            // A Mac adds an entry of its own for this at the end. It has an
+            // icon, and would move everything that is not apart from it.
+            "full-screen" if cfg!(target_os = "macos") => {}
             _ => match id.strip_suffix(':') {
                 Some(title) => result.push(MenuLine::Submenu {
                     title,
@@ -1190,6 +1251,56 @@ mod tests {
     }
 
     #[test]
+    fn people_from_elsewhere_get_their_keys() {
+        let page = include_str!("../../../docs/notepad-plus-plus.md").replace("\r\n", "\n");
+        let example = page.split("```toml\n").nth(1).unwrap();
+        let (settings, problems) = Settings::parse(example.split("\n```").next().unwrap());
+        assert_eq!(problems, [""; 0]);
+        assert!(settings.shortcuts.len() > 10);
+        for id in settings.shortcuts.keys() {
+            let entry = find(id).unwrap_or_else(|| panic!("there is no {id}"));
+            let keys = entry.keys(&settings);
+            // They are not what it has anyway, and nothing else has them.
+            assert_ne!(keys, entry.default_keys(), "{id}");
+            for keys in keys {
+                let others = catalog().iter().filter(|other| other.id != entry.id);
+                for other in others {
+                    assert!(
+                        !other.keys(&settings).contains(&keys),
+                        "{keys}: {}",
+                        other.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn what_people_set_goes_first() {
+        let mut settings = Settings::default();
+        let sorts = |settings: &Settings| keys_of("sort-lines", settings);
+        let all = keys_of("new-note", &settings);
+        assert_eq!(all.len(), 2);
+        // One of several, in any spelling.
+        let keys = all[1].replace("cmd-t", "cmd-T");
+        set_keys("sort-lines", vec![keys.clone()], &mut settings);
+        assert_eq!(keys_of("new-note", &settings), all[..1]);
+        assert_eq!(sorts(&settings), [keys]);
+        // The first part of longer ones.
+        let first = if cfg!(target_os = "macos") {
+            "cmd-k"
+        } else {
+            "ctrl-k"
+        };
+        assert!(!keys_of("upper-case", &settings).is_empty());
+        set_keys("sort-lines", vec![first.into()], &mut settings);
+        assert!(keys_of("upper-case", &settings).is_empty());
+        assert_eq!(keys_of("new-note", &settings), all);
+        set_keys("sort-lines", Vec::new(), &mut settings);
+        assert!(!keys_of("upper-case", &settings).is_empty());
+    }
+
+    #[test]
     fn shortcuts_are_valid_and_do_not_collide() {
         for is_mac in [true, false] {
             let mut taken: HashMap<String, &str> = HashMap::new();
@@ -1242,6 +1353,12 @@ mod tests {
         assert_eq!(clash("alt-ctrl-9"), Some(Clash::Same("macro:Tidy".into())));
         assert_eq!(clash("ctrl-alt-shift-9"), None);
         assert_eq!(clash("shift-left"), Some(Clash::Fixed));
+        let selects = if cfg!(target_os = "macos") {
+            "cmd-shift-left"
+        } else {
+            "ctrl-shift-left"
+        };
+        assert_eq!(clash(selects), Some(Clash::Usual("selects text")));
         let chord = if cfg!(target_os = "macos") {
             "cmd-k"
         } else {

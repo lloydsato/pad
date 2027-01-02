@@ -7,17 +7,25 @@ use std::{cell::Cell, rc::Rc, sync::OnceLock};
 use gpui::{
     AnyElement, App, Bounds, BoxShadow, CursorStyle, Decorations, DispatchPhase, Div, Entity,
     HitboxBehavior, Hsla, MouseButton, MouseMoveEvent, MouseUpEvent, Pixels, Point, ResizeEdge,
-    Size, Task, Tiling, Window, WindowBackgroundAppearance, WindowBounds, WindowButton,
+    Size, Stateful, Task, Tiling, Window, WindowBackgroundAppearance, WindowBounds, WindowButton,
     WindowControlArea, WindowHandle, WindowOptions, canvas, div, point, prelude::*, px,
 };
 
-use crate::skin::ActiveSkin;
+use crate::{
+    assets::Icon,
+    commands::{AppCommand, Do},
+    skin::ActiveSkin,
+    system,
+    ui::{self, Spoken},
+};
 
 /// How far outside of the window its border can be taken hold of.
 const REACH: f32 = 12.0;
 /// Room for a soft shadow.
 const ROOM: f32 = 28.0;
 const RADIUS: f32 = 12.0;
+/// How large the buttons for the window are.
+const BUTTON: f32 = 28.0;
 
 static MARGIN: OnceLock<f32> = OnceLock::new();
 
@@ -64,12 +72,12 @@ impl Grip {
             })
             .on_mouse_down(MouseButton::Left, move |event, window, _| {
                 is_held.set(event.click_count == 1);
-                if event.click_count == 2 {
-                    // What this does is a setting on macOS. Windows does it
-                    // before the app hears of the press.
+                // What this does is a setting on macOS. Windows does it by
+                // itself, after the app has heard of the press.
+                if event.click_count == 2 && cfg!(not(windows)) {
                     on_screen(window, |window| match cfg!(target_os = "macos") {
                         true => window.titlebar_double_click(),
-                        false => window.zoom_window(),
+                        false => system::zoom(window),
                     });
                 }
             })
@@ -164,6 +172,82 @@ pub fn buttons(window: &Window, cx: &App) -> [Vec<WindowButton>; 2] {
         }
     }
     [left, right]
+}
+
+/// One of them. Where the window ends at the edge of the screen, it takes the
+/// mouse up to there, because that is where the pointer stops when somebody
+/// throws it into the corner. One at the end of the row is the last thing at the
+/// right or at the left of the window.
+pub fn button(
+    kind: WindowButton,
+    at_the_right_end: Option<bool>,
+    window: &Window,
+    cx: &App,
+) -> Stateful<Div> {
+    use WindowButton::{Close, Maximize, Minimize};
+    /// More than there is between a button and the edges of its window.
+    const BEYOND: f32 = 48.0;
+    let (id, icon, label, area) = match kind {
+        Minimize => (
+            "minimize",
+            Icon::Minus,
+            "Minimize",
+            Some(WindowControlArea::Min),
+        ),
+        Maximize if window.is_fullscreen() => ("maximize", Icon::Copy, "Exit Full Screen", None),
+        Maximize => {
+            let (icon, label) = match window.is_maximized() {
+                true => (Icon::Copy, "Restore"),
+                false => (Icon::Square, "Maximize"),
+            };
+            ("maximize", icon, label, Some(WindowControlArea::Max))
+        }
+        Close => (
+            "close",
+            Icon::Close,
+            "Close",
+            Some(WindowControlArea::Close),
+        ),
+    };
+    let press = move |window: &mut Window, cx: &mut App| {
+        // It would do the same once more by itself.
+        if cfg!(windows) {
+            cx.stop_propagation();
+        }
+        match kind {
+            Minimize => on_screen(window, |window| window.minimize_window()),
+            Maximize if window.is_fullscreen() => {
+                window.dispatch_action(Box::new(Do(AppCommand::FullScreen)), cx);
+            }
+            Maximize => on_screen(window, system::zoom),
+            Close => window.dispatch_action(Box::new(Do(AppCommand::CloseWindow)), cx),
+        }
+    };
+    let skin = cx.skin();
+    let (hover, ink) = (skin.hover, skin.ink);
+    let button = ui::icon_button(id, icon, label, BUTTON, false, cx)
+        .group_hover(id, move |style| style.bg(hover).text_color(ink))
+        .when_some(area, |this, area| this.window_control_area(area))
+        .on_press(move |_, window, cx| press(window, cx));
+    let ends = match tiling(window) {
+        _ if window.is_maximized() || window.is_fullscreen() => Tiling::tiled(),
+        Some(tiling) => tiling,
+        None => Tiling::default(),
+    };
+    // What is around the button takes no room.
+    pressable(div().id((id, 1_usize)))
+        .group(id)
+        .flex_none()
+        .when(ends.top, |this| this.pt(px(BEYOND)).mt(px(-BEYOND)))
+        .when(ends.left && at_the_right_end == Some(false), |this| {
+            this.pl(px(BEYOND)).ml(px(-BEYOND))
+        })
+        .when(ends.right && at_the_right_end == Some(true), |this| {
+            this.pr(px(BEYOND)).mr(px(-BEYOND))
+        })
+        .when_some(area, |this, area| this.window_control_area(area))
+        .on_click(move |_, window, cx| press(window, cx))
+        .child(pressable(button))
 }
 
 #[cfg(not(test))]

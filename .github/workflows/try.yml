@@ -9,6 +9,8 @@ on:
       run:
         description: The number of the run that made the packages
         required: true
+      mac:
+        description: Another macOS than the newest, such as macos-15
 
 permissions:
   actions: read
@@ -17,7 +19,7 @@ permissions:
 jobs:
   macos:
     name: Pad on macOS
-    runs-on: macos-latest
+    runs-on: ${{ inputs.mac || 'macos-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7

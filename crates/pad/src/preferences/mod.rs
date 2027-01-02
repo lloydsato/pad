@@ -675,13 +675,12 @@ impl Render for Preferences {
         };
         let contents = self.contents(window, cx);
         // There is only one, on the side where the desktop has it.
-        let [before, after] = frame::buttons(window, cx).map(|buttons| {
-            buttons.contains(&WindowButton::Close).then(|| {
-                let close =
-                    ui::icon_button("close-settings", Icon::Close, "Close", 28.0, false, cx);
-                frame::pressable(close).on_press(|_, window, _| window.remove_window())
-            })
-        });
+        let [before, after] = frame::buttons(window, cx);
+        let close = |buttons: Vec<WindowButton>, at_right: bool| {
+            let is_there = buttons.contains(&WindowButton::Close);
+            is_there.then(|| frame::button(WindowButton::Close, Some(at_right), window, cx))
+        };
+        let (before, after) = (close(before, false), close(after, true));
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
         let side = side(window);
         // The button that closes the window is in the same row.

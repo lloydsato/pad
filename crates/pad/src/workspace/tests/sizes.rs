@@ -780,6 +780,71 @@ fn buttons_where_the_desktop_has_them(cx: &mut TestAppContext) {
     crate::frame::tests::LAYOUT.set(None);
 }
 
+/// Where a window ends at the corner of the screen, the mouse stops there.
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn buttons_reach_the_corners(cx: &mut TestAppContext) {
+    use gpui::{WindowButton::*, WindowButtonLayout};
+    let (one, none) = ([Some(Close), None, None], [None; 3]);
+    let three = [Some(Minimize), Some(Maximize), Some(Close)];
+    let free = Tiling::default();
+    let at_left = Tiling {
+        top: true,
+        left: true,
+        bottom: true,
+        right: false,
+    };
+    for (left, right) in [(none, three), (one, none)] {
+        crate::frame::tests::LAYOUT.set(Some(WindowButtonLayout { left, right }));
+        for (tiling, is_settings) in [free, at_left, Tiling::tiled()]
+            .into_iter()
+            .flat_map(|tiling| [(tiling, false), (tiling, true)])
+        {
+            let mut bench = Bench::new(cx);
+            bench.open("main.rs");
+            bench.run(A::Settings);
+            let window: AnyWindowHandle = match is_settings {
+                true => bench.settings_window().unwrap().into(),
+                false => bench.window.into(),
+            };
+            let borders = Decorations::Client { tiling };
+            bench.cx.simulate_window_decorations_change(window, borders);
+            bench.settle();
+            let close = bench.place_of("Close", window).expect("it can be closed");
+            let size = bench
+                .cx
+                .update_window(window, |_, window, _| crate::frame::size(window));
+            let origin = bench
+                .cx
+                .update_window(window, |_, window, _| crate::frame::inset(window));
+            let (is_at_right, size) = (left == none, size.unwrap());
+            let corner = match is_at_right {
+                true => point(size.width - px(1.0), px(0.0)),
+                false => point(px(0.0), px(0.0)),
+            };
+            let corner = origin.unwrap() + corner;
+            assert!(!close.contains(&corner));
+            bench.click_in(window, corner, MouseButton::Left, 1);
+            bench.settle();
+            let is_open = bench.cx.windows().contains(&window);
+            let ends = tiling.top
+                && if is_at_right {
+                    tiling.right
+                } else {
+                    tiling.left
+                };
+            assert_eq!(is_open, !ends, "{tiling:?} {is_settings} {is_at_right}");
+            // The next one is alone again.
+            for window in bench.cx.windows() {
+                let close =
+                    |_, window: &mut gpui::Window, _: &mut gpui::App| window.remove_window();
+                let _ = bench.cx.update_window(window, close);
+            }
+        }
+    }
+    crate::frame::tests::LAYOUT.set(None);
+}
+
 /// Lists that open at the bottom of a window with borders of its own. The
 /// system says that there is room where the shadow of the window is.
 #[gpui::test]
