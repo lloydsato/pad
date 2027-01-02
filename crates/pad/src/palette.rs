@@ -20,7 +20,8 @@ use pad_core::{
     document::Indent,
     editor::{Times, count, grouped},
     files::Scope,
-    fuzzy, inspect,
+    fuzzy::{self, Fit},
+    inspect,
     session::remember,
     snippets::Snippet,
     stats::{Stats, Sum, readable},
@@ -156,8 +157,9 @@ type Act = Rc<dyn Fn(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
 #[derive(Clone)]
 struct Item {
     title: SharedString,
-    /// The parts of the title that match what was typed.
+    /// The parts of the title that match what was typed, and how well.
     ranges: Vec<Range<usize>>,
+    fit: Fit,
     detail: SharedString,
     keys: Option<String>,
     icon: Option<Icon>,
@@ -173,6 +175,7 @@ impl Item {
         Self {
             title: title.into(),
             ranges: Vec::new(),
+            fit: Fit::default(),
             detail: SharedString::default(),
             keys: None,
             icon: None,
@@ -437,6 +440,7 @@ impl Palette {
                 if !query.is_empty() {
                     items.extend(self.file_items(&query, 50, cx));
                 }
+                fuzzy::leave_out_scattered(&mut items, |item| item.fit);
                 items
             }
             Mode::Files => {
@@ -444,6 +448,7 @@ impl Palette {
                 if !query.is_empty() {
                     items.extend(command_items(&query, cx).into_iter().take(20));
                 }
+                fuzzy::leave_out_scattered(&mut items, |item| item.fit);
                 items
             }
             Mode::Line => self.line_items(&query, cx),
@@ -516,6 +521,7 @@ impl Palette {
             .into_iter()
             .map(|((shown, path), found)| {
                 let mut item = item(path);
+                item.fit = found.fit;
                 // What matched in the path, as far as it is in the name.
                 let start = shown.len() - item.title.len().min(shown.len());
                 item.ranges = found
@@ -1192,6 +1198,7 @@ fn matching(items: Vec<Item>, query: &str) -> Vec<Item> {
         .into_iter()
         .map(|(item, found)| Item {
             ranges: found.ranges,
+            fit: found.fit,
             ..item.clone()
         })
         .collect()

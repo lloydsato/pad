@@ -8,6 +8,28 @@ pub struct Match {
     pub score: i32,
     /// Byte ranges of the letters that matched, for drawing them bold.
     pub ranges: Vec<Range<usize>>,
+    pub fit: Fit,
+}
+
+/// How the letters that were typed are in a name, the best way first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Fit {
+    /// Just like that.
+    #[default]
+    Together,
+    /// In pieces that all begin a word, as in an abbreviation.
+    Words,
+    /// Anywhere.
+    Scattered,
+}
+
+/// Whoever types “sort” does not mean “Close Other Tabs”. Once there is a name
+/// with just what was typed, those that have it only in scattered letters are
+/// left out.
+pub fn leave_out_scattered<T>(found: &mut Vec<T>, fit: impl Fn(&T) -> Fit) {
+    if found.iter().any(|found| fit(found) == Fit::Together) {
+        found.retain(|found| fit(found) != Fit::Scattered);
+    }
 }
 
 const CONSECUTIVE: i32 = 16;
@@ -24,12 +46,14 @@ pub fn fuzzy_match(query: &str, name: &str) -> Option<Match> {
     let mut total = Match {
         score: 0,
         ranges: Vec::new(),
+        fit: Fit::Together,
     };
     let letters: Vec<(usize, char)> = name.char_indices().take(LONGEST).collect();
     for part in query.split_whitespace() {
         let part = match_part(part, name, &letters)?;
         total.score += part.score;
         total.ranges.extend(part.ranges);
+        total.fit = total.fit.max(part.fit);
     }
     total.ranges.sort_by_key(|range| range.start);
     let mut merged: Vec<Range<usize>> = Vec::with_capacity(total.ranges.len());
@@ -58,21 +82,23 @@ fn match_part(query: &str, name: &str, letters: &[(usize, char)]) -> Option<Matc
     }
 
     let name_start = name.rfind(['/', '\\']).map_or(0, |at| at + 1);
+    let starts_word = |index: usize| {
+        let c = letters[index].1;
+        match index.checked_sub(1).map(|index| letters[index].1) {
+            None => true,
+            Some(previous) => {
+                !previous.is_alphanumeric() && c.is_alphanumeric()
+                    || previous.is_lowercase() && c.is_uppercase()
+                    || previous.is_alphabetic() != c.is_alphabetic() && c.is_numeric()
+            }
+        }
+    };
     let bonus: Vec<i32> = letters
         .iter()
         .enumerate()
-        .map(|(index, &(at, c))| {
-            let previous = index.checked_sub(1).map(|index| letters[index].1);
-            let starts_word = match previous {
-                None => true,
-                Some(previous) => {
-                    !previous.is_alphanumeric() && c.is_alphanumeric()
-                        || previous.is_lowercase() && c.is_uppercase()
-                        || previous.is_alphabetic() != c.is_alphabetic() && c.is_numeric()
-                }
-            };
+        .map(|(index, &(at, _))| {
             let in_name = if at >= name_start { NAME_START } else { 0 };
-            in_name + if starts_word { WORD_START } else { 0 }
+            in_name + if starts_word(index) { WORD_START } else { 0 }
         })
         .collect();
 
@@ -125,15 +151,24 @@ fn match_part(query: &str, name: &str, letters: &[(usize, char)]) -> Option<Matc
         return None;
     }
     let mut ranges = Vec::with_capacity(wanted.len());
+    let mut fit = Fit::Together;
     for row in (0..wanted.len()).rev() {
         let (at, c) = letters[column];
         ranges.push(at..at + c.len_utf8());
-        column = from[row * width + column];
+        let before = from[row * width + column];
+        let is_piece = before == usize::MAX || before + 1 != column;
+        if is_piece && !starts_word(column) && !(row == 0 && fit == Fit::Together) {
+            fit = Fit::Scattered;
+        } else if is_piece && row > 0 {
+            fit = fit.max(Fit::Words);
+        }
+        column = before;
     }
-    Some(Match { score, ranges })
+    Some(Match { score, ranges, fit })
 }
 
-/// The names that match, best first. Ties keep the order they came in.
+/// The names that match, best first, without the far-fetched ones. Ties keep
+/// the order they came in.
 pub fn rank<'a, T>(
     query: &str,
     items: impl IntoIterator<Item = T>,
@@ -150,6 +185,7 @@ where
             Some((item, found))
         })
         .collect();
+    leave_out_scattered(&mut found, |(_, found)| found.fit);
     found.sort_by_key(|(_, found)| std::cmp::Reverse(found.score));
     found.truncate(limit);
     found
@@ -189,6 +225,34 @@ mod tests {
         assert_eq!(best("main", &files)[0], "main.rs");
         assert_eq!(best("editor", &files)[0], "src/main/editor.rs");
         assert_eq!(best("édi", &["Édition", "edit"]), ["Édition"]);
+    }
+
+    #[test]
+    fn nothing_far_fetched() {
+        let commands = [
+            "Sort Lines",
+            "Keyboard Shortcuts",
+            "Close Other Tabs",
+            "Toggle Comment",
+            "Close All Tabs",
+            "Concatenate",
+        ];
+        assert_eq!(best("sort", &commands), ["Sort Lines"]);
+        // There is nothing better for these.
+        assert_eq!(best("srt", &commands)[0], "Sort Lines");
+        assert_eq!(best("cmt", &commands), ["Toggle Comment"]);
+        // An abbreviation is as good as a part of a word.
+        assert_eq!(best("cat", &commands), ["Close All Tabs", "Concatenate"]);
+
+        let fit = |query, name| fuzzy_match(query, name).unwrap().fit;
+        assert_eq!(fit("", "Sort Lines"), Fit::Together);
+        assert_eq!(fit("ort", "Sort Lines"), Fit::Together);
+        assert_eq!(fit("lines so", "Sort Lines"), Fit::Together);
+        assert_eq!(fit("sol", "Sort Lines"), Fit::Words);
+        assert_eq!(fit("sl", "Sort Lines"), Fit::Words);
+        assert_eq!(fit("ol", "Sort Lines"), Fit::Scattered);
+        assert_eq!(fit("se", "Sort Lines"), Fit::Scattered);
+        assert_eq!(fit("se lines", "Sort Lines"), Fit::Scattered);
     }
 
     #[test]

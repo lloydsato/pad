@@ -9,13 +9,14 @@ use gpui::{
     SharedString, Stateful, WeakEntity, Window, div, point, prelude::*, px,
 };
 use pad_core::{
-    fuzzy::fuzzy_match,
+    fuzzy::{self, Fit},
     syntax::{Style, Symbol, SymbolKind},
 };
 
 use super::{
     Content, Workspace,
     file_search::FileSearch,
+    find_bar::PEN_NAMES,
     readable_path, reveal, schedule_session_save,
     tree::{Tree, TreeRow},
 };
@@ -321,16 +322,16 @@ impl Sidebar {
         }
         let filter = self.symbol_filter.read(cx).text(cx).to_string();
         let filter = filter.trim();
-        let rows: Vec<Row> = symbols
-            .iter()
-            .enumerate()
-            .filter(|(_, symbol)| filter.is_empty() || fuzzy_match(filter, &symbol.name).is_some())
-            .map(|(index, _)| Row::Symbol(index))
-            .collect();
-        if rows.is_empty() {
+        let found = symbols.iter().enumerate().filter_map(|(index, symbol)| {
+            let found = fuzzy::fuzzy_match(filter, &symbol.name)?;
+            Some((Row::Symbol(index), found.fit))
+        });
+        let mut found: Vec<(Row, Fit)> = found.collect();
+        fuzzy::leave_out_scattered(&mut found, |(_, fit)| *fit);
+        if found.is_empty() {
             return vec![Row::Note("No symbol has a name like that".into())];
         }
-        rows
+        found.into_iter().map(|(row, _)| row).collect()
     }
 
     fn mark_rows(&self, cx: &App) -> Vec<Row> {
@@ -1145,13 +1146,27 @@ impl Sidebar {
         } else {
             content
         };
+        // Which highlighter it is must not be told by its color alone.
+        let pen = mark.map(|mark| mark.pen as usize % PEN_NAMES.len());
+        let place = match pen {
+            Some(pen) => format!("Line {}, {}", line + 1, PEN_NAMES[pen].to_lowercase()),
+            None => format!("Line {}", line + 1),
+        };
         base.pl(px(10.0))
             .gap(px(8.0))
-            .named(format!("Line {}: {content}", line + 1))
-            .child(match &mark {
-                Some(mark) => ui::dot(skin.pens[mark.pen as usize % skin.pens.len()], 11.0)
-                    .border_1()
-                    .border_color(skin.ink_faint.opacity(0.5))
+            .named(format!("{place}: {content}"))
+            .child(match pen {
+                Some(pen) => div()
+                    .id("pen")
+                    .flex_none()
+                    .p(px(7.0))
+                    .m(px(-7.0))
+                    .tooltip(ui::tooltip(PEN_NAMES[pen], None))
+                    .child(
+                        ui::dot(skin.pens[pen], 11.0)
+                            .border_1()
+                            .border_color(skin.ink_faint.opacity(0.5)),
+                    )
                     .into_any_element(),
                 None => div()
                     .flex_none()

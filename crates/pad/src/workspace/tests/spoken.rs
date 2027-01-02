@@ -295,6 +295,20 @@ fn everything_is_told_and_in_reach(cx: &mut TestAppContext) {
         bench.press(button);
         bench.examine(window, button);
     }
+    bench.edit(Command::ToggleBookmark);
+    let text = bench.text();
+    for (pen, word) in text.split_whitespace().take(2).enumerate() {
+        let start = text.find(word).unwrap();
+        bench.select(&[start..start + word.len()]);
+        bench.edit(Command::ToggleMark(pen as u8));
+    }
+    bench.examine(window, "bookmarks and highlights");
+    // Which highlighter it was is not told by its color alone.
+    let nodes = bench.spoken(window);
+    for name in ["Line 1: ", "Line 1, yellow: ", ", green: "] {
+        let is_told = nodes.iter().any(|node| node.name().contains(name));
+        assert!(is_told, "nothing says “{name}”: {nodes:#?}");
+    }
     bench.run(A::GoToSymbol);
     bench.examine(window, "the palette");
     bench.keys("escape");
