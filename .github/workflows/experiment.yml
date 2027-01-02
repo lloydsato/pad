@@ -1,0 +1,27 @@
+name: Experiment
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        required: true
+permissions:
+  actions: read
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Pad-windows-x86_64
+          path: dist
+          run-id: ${{ inputs.run }}
+          github-token: ${{ github.token }}
+      - run: packaging\windows\experiment.ps1 (Get-Item dist\*-setup.exe)
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures-experiment
+          path: dist/pictures
