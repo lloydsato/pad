@@ -263,6 +263,38 @@ static AXUIElementRef app(const char *pid) {
 	return app;
 }
 
+static void heard(AXObserverRef observer, AXUIElementRef element, CFStringRef what, void *start) {
+	NSString *range = @"";
+	AXValueRef selected = (__bridge AXValueRef)valueOf(element, kAXSelectedTextRangeAttribute);
+	CFRange place;
+	if (selected && AXValueGetValue(selected, kAXValueTypeCFRange, &place)) {
+		range = [NSString stringWithFormat:@" %ld letters from %ld, line %@", place.length, place.location,
+		                                   valueOf(element, kAXInsertionPointLineNumberAttribute)];
+	}
+	say([NSString stringWithFormat:@"%.3f %@%@ %@", CFAbsoluteTimeGetCurrent() - *(double *)start, what,
+	                               range, described(element)]);
+}
+
+/// Writes down what an app tells for some seconds, as VoiceOver would hear it.
+static void watch(const char *pid, double seconds) {
+	double start = CFAbsoluteTimeGetCurrent();
+	AXUIElementRef element = app(pid);
+	AXObserverRef observer = NULL;
+	AXError error = AXObserverCreate(atoi(pid), heard, &observer);
+	if (error) fail([NSString stringWithFormat:@"The app cannot be listened to: %d", error]);
+	NSArray *all = @[
+		@"AXSelectedTextChanged", @"AXValueChanged", @"AXTitleChanged", @"AXFocusedUIElementChanged",
+		@"AXFocusedWindowChanged", @"AXSelectedRowsChanged", @"AXSelectedChildrenChanged",
+		@"AXAnnouncementRequested", @"AXUIElementDestroyed"
+	];
+	for (NSString *what in all) {
+		error = AXObserverAddNotification(observer, element, (__bridge CFStringRef)what, &start);
+		if (error) say([NSString stringWithFormat:@"no %@: %d", what, error]);
+	}
+	CFRunLoopAddSource(CFRunLoopGetCurrent(), AXObserverGetRunLoopSource(observer), kCFRunLoopDefaultMode);
+	CFRunLoopRunInMode(kCFRunLoopDefaultMode, seconds, false);
+}
+
 /// Presses the title of a menu with the mouse, as VoiceOver's way of doing it
 /// only ends when the menu does.
 static void openMenu(AXUIElementRef app, NSString *title) {
@@ -316,6 +348,7 @@ int main(int count, const char *given[]) {
 		else if ([what isEqual:@"type"] && more == 1) type(@(rest[0]));
 		else if ([what isEqual:@"windows"] && more == 1) listWindows(atoi(rest[0]));
 		else if ([what isEqual:@"tell"] && more == 1) tell(app(rest[0]), 0);
+		else if ([what isEqual:@"watch"] && more == 2) watch(rest[0], atof(rest[1]));
 		else if ([what isEqual:@"menu"] && more == 2) openMenu(app(rest[0]), @(rest[1]));
 		else if ([what isEqual:@"focus"] && more == 1) {
 			id focus = valueOf(app(rest[0]), kAXFocusedUIElementAttribute);
@@ -328,7 +361,7 @@ int main(int count, const char *given[]) {
 			AXError error = AXUIElementPerformAction(found, kAXPressAction);
 			if (error) fail([NSString stringWithFormat:@"%s cannot be pressed: %d", rest[1], error]);
 		} else if ([what isEqual:@"service"] && more == 2) service(@(rest[0]), @(rest[1]));
-		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|menu|use|service …");
+		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|watch|menu|use|service …");
 	}
 	return 0;
 }

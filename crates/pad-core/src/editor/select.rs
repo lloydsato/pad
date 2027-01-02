@@ -406,19 +406,21 @@ impl Editor {
         let text = document.text();
         let mut pieces = Vec::new();
         for selection in self.selections.iter() {
-            if selection.is_empty() {
-                pieces.push(*selection);
-                continue;
+            let before = pieces.len();
+            if !selection.is_empty() {
+                let lines = selection.lines(text);
+                let shown = lines.filter(|&line| !self.display.is_hidden_by_filter(line));
+                pieces.extend(shown.map(|line| {
+                    let whole = text.line_range(line);
+                    Selection::new(
+                        whole.start.max(selection.start()),
+                        whole.end.min(selection.end()),
+                    )
+                }));
             }
-            for line in selection.lines(text) {
-                if self.display.is_hidden_by_filter(line) {
-                    continue;
-                }
-                let whole = text.line_range(line);
-                pieces.push(Selection::new(
-                    whole.start.max(selection.start()),
-                    whole.end.min(selection.end()),
-                ));
+            // Nothing to split, or none of its lines can be seen.
+            if pieces.len() == before {
+                pieces.push(*selection);
             }
         }
         let last = pieces.len() - 1;

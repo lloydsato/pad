@@ -1133,21 +1133,23 @@ impl Workspace {
             A::Reload => self.reload(window, cx),
             A::Rename => self.rename(window, cx),
             A::CloseTab => match self.active_tab().map(|tab| tab.id) {
-                Some(id) => self.close_tab(id, window, cx),
+                Some(id) => self.close_tab(id, window, cx).detach(),
                 None => window.remove_window(),
             },
             A::CloseOtherTabs => {
                 let active = self.active_tab().map(|tab| tab.id);
-                self.close_tabs(|tab| Some(tab.id) != active && !tab.is_pinned, window, cx);
+                self.close_tabs(|tab| Some(tab.id) != active && !tab.is_pinned, window, cx)
+                    .detach();
             }
             A::CloseTabsToTheRight => {
                 let active = self.active_tab().map(|tab| tab.id);
                 let mut ids = self.tabs.iter().map(|tab| tab.id);
                 ids.find(|id| Some(*id) == active);
                 let ids: Vec<usize> = ids.collect();
-                self.close_tabs(|tab| ids.contains(&tab.id), window, cx);
+                self.close_tabs(|tab| ids.contains(&tab.id), window, cx)
+                    .detach();
             }
-            A::CloseAllTabs => self.close_tabs(|_| true, window, cx),
+            A::CloseAllTabs => self.close_tabs(|_| true, window, cx).detach(),
             A::CloseWindow => self.close_window(window, cx),
             A::ReopenClosed => self.reopen_closed(window, cx),
             A::Reveal => match self.active_path(cx) {

@@ -27,6 +27,40 @@ const TABLE: &str = "name,count,price\r\napples,3,1.50\r\n\"pears, ripe\",12,0.7
 const DATA: &str = "{\"notes\": [{\"title\": \"One\", \"done\": false}, {\"title\": \"Two\"}]}";
 const PROSE: &str = "# A list\n\n- one\n- two\n  - three\n\n1. first\n2. second\n\nSome *words*, and   more words.\nشكرا and 漢字 and e\u{301}.\n";
 
+/// What another file is made of in the walks: much that code tends to forget.
+const ODD: &[&str] = &[
+    "def a():\n",
+    "    b = (\"c\",\n",
+    "  if d:\n",
+    "\telse:\n",
+    "# e\n",
+    "- f\n",
+    "1. g\n",
+    "h",
+    " ",
+    "\n",
+    "\r\n",
+    "\r",
+    "\u{3000}",
+    "\u{a0}",
+    "\u{200b}",
+    "\u{feff}",
+    "\u{2028}",
+    "\u{7}",
+    "日本、",
+    "한글",
+    "é",
+    "e\u{301}",
+    "ﬁ",
+    "👨‍👩‍👧",
+    "🇯🇵",
+    "שלום ",
+    "مرحبا",
+    "https://example.com/?a=b",
+    "#ff8800",
+    "ijklmnopqrstuvwxyz_0123456789",
+];
+
 /// The app with one window, on folders of its own.
 struct Bench {
     cx: TestAppContext,
@@ -414,7 +448,7 @@ impl Bench {
                         let text = view.text(cx);
                         for selection in view.selections().iter() {
                             for offset in [selection.anchor, selection.head] {
-                                assert!(offset <= text.len() && text.is_char_boundary(offset));
+                                assert_eq!(text.clip(offset, pad_core::text::Bias::Left), offset);
                             }
                         }
                     }
@@ -667,6 +701,68 @@ fn a_document_in_two_windows(cx: &mut TestAppContext) {
     assert!(bench.cx.has_pending_prompt());
     bench.decline();
     assert!(bench.text().starts_with("// changed\n"));
+}
+
+#[gpui::test]
+fn closing_a_window_waits_for_the_answer(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.run(A::NewWindow);
+    let windows = |bench: &Bench| bench.cx.windows().len();
+    assert_eq!(windows(&bench), 2);
+    bench.open("main.rs");
+    bench.open("prose.md");
+    bench.edit(Command::Insert("changed".into()));
+    bench.run(A::CloseWindow);
+    bench.cx.simulate_prompt_answer("Cancel");
+    bench.settle();
+    // Who stays can close every tab, and has the window still.
+    bench.run(A::CloseTab);
+    bench.cx.simulate_prompt_answer("Don’t Save");
+    bench.settle();
+    bench.run(A::CloseTab);
+    bench.wait(70_000);
+    assert_eq!((windows(&bench), bench.names().len()), (2, 0));
+    // There is no hurry to answer.
+    bench.open("data.json");
+    bench.edit(Command::Insert("changed".into()));
+    bench.run(A::CloseWindow);
+    bench.wait(70_000);
+    bench.cx.simulate_prompt_answer("Save");
+    bench.settle();
+    assert_eq!(windows(&bench), 1);
+    let saved = fs::read_to_string(bench.files.path().join("data.json")).unwrap();
+    assert!(saved.starts_with("changed"));
+}
+
+/// Somebody goes on writing while a slow disk is busy.
+#[gpui::test(iterations = 20)]
+fn what_is_written_while_saving_is_not_closed(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("prose.md");
+    bench.open("main.rs");
+    bench.edit(Command::Insert("one ".into()));
+    bench.run(A::CloseAllTabs);
+    bench.cx.simulate_prompt_answer("Save All");
+    let buffer = bench.cx.update(|cx| {
+        let workspace = bench.window.read(cx).unwrap();
+        workspace.active_buffer().unwrap()
+    });
+    let is_saving = |bench: &mut Bench| bench.cx.read(|cx| buffer.read(cx).is_saving());
+    while !is_saving(&mut bench) {
+        assert!(bench.cx.executor().tick(), "it is never saved");
+    }
+    bench.cx.update(|cx| {
+        buffer.update(cx, |buffer, cx| {
+            let edit = pad_core::Edit::insert(0, "two ");
+            buffer.change_by(vec![edit], cx);
+        });
+    });
+    bench.settle();
+    assert_eq!(bench.names(), ["main.rs"]);
+    assert!(bench.text().starts_with("two one "));
+    let saved = fs::read_to_string(bench.files.path().join("main.rs")).unwrap();
+    assert!(saved.starts_with("one "));
+    bench.check();
 }
 
 #[gpui::test]
@@ -1653,11 +1749,22 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
         ctrl-d ctrl-z ctrl-a ctrl-x ctrl-v ctrl-s ctrl-f ctrl-p \
         cmd-d cmd-z cmd-a cmd-x cmd-v cmd-s cmd-f cmd-p \
         f6 f6 f6 shift-f6 menu ctrl-enter ctrl-shift-pageup ctrl-shift-pagedown";
-    const TYPED: [&str; 10] = ["a", "fn ", "{", "}", "\"", "1,2", "é", " ", "- ", "na"];
+    const TYPED: [&str; 14] = [
+        "a", "fn ", "{", "}", "\"", "1,2", "é", " ", "- ", "na", "(", "漢", "\u{3000}", "👋🏽",
+    ];
     let keys: Vec<&str> = KEYS.split_whitespace().collect();
+    let odd = || -> String { (0..pick(60)).map(|_| ODD[pick(ODD.len())]).collect() };
+    fs::write(bench.files.path().join("odd.py"), odd()).unwrap();
     // Whether somebody listens to the window.
     let is_heard = pick(2) == 0;
-    let names = ["main.rs", "table.csv", "data.json", "prose.md", "empty.txt"];
+    let names = [
+        "main.rs",
+        "table.csv",
+        "data.json",
+        "prose.md",
+        "empty.txt",
+        "odd.py",
+    ];
     let all: Vec<_> = commands().collect();
     for _ in 0..steps {
         let window = bench.window.into();
@@ -1716,6 +1823,7 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
                 let path = bench.files.path().join(name);
                 match pick(6) {
                     0 => drop(fs::remove_file(path)),
+                    1 | 2 => fs::write(path, odd()).unwrap(),
                     _ => fs::write(path, format!("{}\n{CODE}", pick(1000))).unwrap(),
                 }
             }

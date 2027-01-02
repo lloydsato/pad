@@ -16,6 +16,8 @@ use crate::{
     transform::{Blanks, Case, Convert, Sort, SortKey},
 };
 
+mod wander;
+
 struct Bench {
     document: Document,
     editor: Editor,
@@ -607,6 +609,12 @@ fn comments() {
         Command::ToggleLineComment,
         "<script>\n// let a|\n</script>",
     );
+    // Blanks of other scripts are blanks as well.
+    check("\u{3000}// a|", Command::ToggleLineComment, "\u{3000}a|");
+    check_in("css", "  /* a */|", Command::ToggleLineComment, "  a|");
+    check_in("css", "/* */|", Command::ToggleLineComment, "|");
+    // The signs have to be two.
+    check_in("css", "/*/|", Command::ToggleLineComment, "/* /*/ */|");
     check("a «b» c", Command::ToggleBlockComment, "a «/* b */» c");
     check("a «/* b */» c", Command::ToggleBlockComment, "a «b» c");
     check("a|", Command::ToggleBlockComment, "a/* | */");
@@ -969,192 +977,64 @@ fn random_macros_end() {
     }
 }
 
-/// Any command in any order: nothing may panic, selections stay inside the
-/// text, and undoing everything leads back to the start.
 #[test]
-fn random_commands_hold_together() {
-    use LineOperation as L;
-    use Motion as M;
-    let sort = Sort {
-        key: SortKey::Natural,
-        descending: true,
+fn columns_replace_what_is_selected() {
+    let mut bench = Bench::new("1«2\n3»4\n5«6\n»");
+    bench.run(Command::SelectMatches(Query::regex("[1-5]")));
+    let text = bench.document.text().clone();
+    bench
+        .editor
+        .select_column(&mut bench.document, (0, 0.0), (2, 1.0));
+    bench.run(Command::Copy);
+    assert_eq!(bench.show(), "«1»2\n«3»4\n«5»6\n");
+    let over = |bench: &mut Bench, range: Range<usize>| {
+        let selection = Selections::single(Selection::new(range.start, range.end));
+        bench.editor.select(&mut bench.document, selection);
+        bench.run(Command::Paste);
+        let result = bench.document.text().to_string();
+        bench.run(Command::Undo);
+        assert_eq!(bench.document.text(), &text);
+        result
     };
-    let commands = vec![
-        Command::Type("(".into()),
-        Command::Type(")".into()),
-        Command::Type("\"".into()),
-        Command::Type("é".into()),
-        Command::Type("}".into()),
-        Command::Insert("a\r\nb".into()),
-        Command::NewLine,
-        Command::NewLineAbove,
-        Command::NewLineBelow,
-        Command::Tab,
-        Command::Indent,
-        Command::Outdent,
-        Command::Delete(M::Left),
-        Command::Delete(M::Right),
-        Command::Delete(M::WordLeft),
-        Command::Delete(M::LineStart),
-        Command::Delete(M::LineEnd),
-        Command::Delete(M::RowStart),
-        Command::Transpose,
-        Command::Cut,
-        Command::Copy,
-        Command::CopyAppend,
-        Command::Paste,
-        Command::PastePlain,
-        Command::Undo,
-        Command::Redo,
-        Command::Move(M::Left),
-        Command::Move(M::Right),
-        Command::Move(M::Up),
-        Command::Move(M::Down),
-        Command::Move(M::PageDown),
-        Command::Move(M::WordRight),
-        Command::Move(M::ParagraphUp),
-        Command::Move(M::DocumentEnd),
-        Command::Move(M::MatchingBracket),
-        Command::Move(M::NextBookmark),
-        Command::Move(M::NextChange),
-        Command::Extend(M::Right),
-        Command::Extend(M::Down),
-        Command::Extend(M::WordLeft),
-        Command::Extend(M::RowStart),
-        Command::SelectAll,
-        Command::SelectLine,
-        Command::SelectParagraph,
-        Command::SelectBrackets,
-        Command::Expand,
-        Command::Shrink,
-        Command::SwapEnds,
-        Command::Cancel,
-        Command::AddCaretAbove,
-        Command::AddCaretBelow,
-        Command::SelectNext,
-        Command::SelectPrevious,
-        Command::SkipNext,
-        Command::SelectAllOccurrences,
-        Command::RemoveLastCaret,
-        Command::SplitIntoLines,
-        Command::SelectMatches(Query::text("a")),
-        Command::SplitSelections(Query::text(" ")),
-        Command::AlignCarets,
-        Command::Arrange(Arrangement::RotateForward),
-        Command::InsertSequence(Sequence::default()),
-        Command::DuplicateLines,
-        Command::DeleteLines,
-        Command::MoveLinesUp,
-        Command::MoveLinesDown,
-        Command::JoinLines,
-        Command::Lines(L::Sort(sort)),
-        Command::Lines(L::Reverse),
-        Command::Lines(L::Shuffle),
-        Command::Lines(L::RemoveDuplicates),
-        Command::Lines(L::CollapseEmpty),
-        Command::Lines(L::Trim(Blanks::Both)),
-        Command::Lines(L::TabsToSpaces {
-            leading_only: false,
-        }),
-        Command::Lines(L::Wrap(Some(6))),
-        Command::ConvertLineEndings(LineEnding::CrLf),
-        Command::ConvertLineEndings(LineEnding::Cr),
-        Command::ChangeCase(Case::Invert),
-        Command::ToggleLineComment,
-        Command::ToggleBlockComment,
-        Command::FindNext(Query::regex("^|a")),
-        Command::FindPrevious(Query::text("b")),
-        Command::ReplaceAll {
-            query: Query::regex("[ab]?$"),
-            with: "\n$0".into(),
-            preserve_case: false,
-            in_selection: false,
-        },
-        Command::MatchingLines {
-            query: Query::text("x"),
-            action: LineAction::Cut,
-        },
-        Command::ToggleBookmark,
-        Command::BookmarkedLines(LineAction::Remove),
-        Command::ToggleMark(1),
-        Command::Fold,
-        Command::ToggleFold,
-        Command::FoldAll,
-        Command::UnfoldAll,
-        Command::FoldLevel(1),
-        Command::RevertChange,
-    ];
-    let pieces = [
-        "fn a() {\n",
-        "}\n",
-        "    b\n",
-        "x",
-        " ",
-        "\t",
-        "(",
-        "]",
-        "\"",
-        "\r\n",
-        "\r",
-        "日本",
-        "// c\n",
-    ];
-    let mut rng = Rng::new(3);
-    for round in 0..120 {
-        let source: String = (0..rng.below(40)).map(|_| *rng.pick(&pieces)).collect();
-        let mut bench = Bench::in_language(["rust", "python", "markdown"][round % 3], &source);
-        let start = bench.document.text().clone();
-        if round % 2 == 0 {
-            let text = bench.document.text().clone();
-            bench
-                .editor
-                .display_mut()
-                .configure(&text, None, 4, Some(7.0), WrapIndent::Aligned);
-        }
-        let mut log = Vec::new();
-        for _ in 0..60 {
-            if rng.below(12) == 0 {
-                let text = bench.document.text().clone();
-                let shown: Vec<_> = (0..text.line_count())
-                    .filter(|_| rng.below(2) == 0)
-                    .map(|line| line..line + 1)
-                    .collect();
-                let filter = (rng.below(2) == 0).then_some(&shown[..]);
-                bench.editor.sync(&bench.document);
-                bench.editor.display_mut().set_filter(&text, filter);
-            }
-            if rng.below(12) == 0 {
-                let rows = bench.editor.display().row_count();
-                let corner = |rng: &mut Rng| (rng.below(rows), rng.below(9) as f64);
-                let (from, to) = (corner(&mut rng), corner(&mut rng));
-                bench.editor.select_column(&mut bench.document, from, to);
-            }
-            let command = rng.pick(&commands).clone();
-            log.push(command.clone());
-            bench.run(command);
-            let text = bench.document.text();
-            assert_eq!(
-                bench.document.line_endings(),
-                text.line_endings(),
-                "{log:?}"
-            );
-            if text.len() > 4000 {
-                break;
-            }
-            for selection in bench.editor.selections().iter() {
-                for offset in [selection.anchor, selection.head] {
-                    assert!(offset <= text.len(), "{log:?}");
-                    assert!(text.is_char_boundary(offset), "{log:?}");
-                }
-            }
-            let rows: usize = bench.editor.display().row_count();
-            assert!(rows > 0);
-        }
-        while bench.document.can_undo() {
-            bench.run(Command::Undo);
-        }
-        assert_eq!(bench.document.text(), &start, "round {round}: {log:?}");
-    }
+    assert_eq!(over(&mut bench, 1..2), "11\n334\n556\n");
+    // As if it had been deleted first.
+    assert_eq!(over(&mut bench, 1..4), "114\n536\n 5");
+    assert_eq!(over(&mut bench, 0..6), "156\n3\n5");
+    assert_eq!(over(&mut bench, 0..9), "1\n3\n5");
+}
+
+#[test]
+fn sorting_by_columns_needs_one_in_each_line() {
+    let sort = |before: &str| {
+        let mut bench = Bench::new(before);
+        let sort = Sort {
+            key: SortKey::Exact,
+            descending: false,
+        };
+        bench.run(Command::Lines(LineOperation::Sort(sort)));
+        bench.show()
+    };
+    assert_eq!(sort("x«3»\ny«1»\nz«2»\na"), "y«1»\nz«2»\nx«3»\na");
+    // Whole lines, each of them on its own.
+    assert_eq!(sort("«c\n»«b\n»«a\n»0"), "«a»\n«b»\n«c»\n0");
+    // One goes on to the next line. Then the lines themselves are compared.
+    assert_eq!(sort("c«\na»1\nb«0»\n0"), "«a1\nb0\nc»\n0");
+}
+
+#[test]
+fn hidden_lines_are_not_split() {
+    let mut bench = Bench::new("«a\nb\nc\n»d\n«e\n»f");
+    let text = bench.document.text().clone();
+    let only = |shown: &[Range<usize>], bench: &mut Bench| {
+        bench.editor.display_mut().set_filter(&text, Some(shown));
+    };
+    only(&[1..2, 3..4], &mut bench);
+    bench.run(Command::SplitIntoLines);
+    assert_eq!(bench.show(), "a\n«b»\nc\nd\n«e\n»f");
+    // All there is can be out of sight.
+    only(&[5..6], &mut bench);
+    bench.run(Command::SplitIntoLines);
+    assert_eq!(bench.show(), "a\n«b»\nc\nd\n«e\n»f");
 }
 
 #[test]

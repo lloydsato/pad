@@ -42,11 +42,12 @@ pub struct Row {
 
 impl Row {
     fn new(title: impl Into<SharedString>, about: impl Into<SharedString>) -> Self {
-        let title = title.into();
+        let (title, about) = (title.into(), about.into());
+        debug_assert!(about.is_empty() || about.ends_with('.'), "{about}");
         Self {
             spoken: title.clone(),
             title,
-            about: about.into(),
+            about,
             words: "",
             control: None,
             put_back: None,
@@ -101,7 +102,7 @@ impl Row {
         Self {
             spoken,
             put_back,
-            ..Self::new(title, format!("In {language}")).controls(control)
+            ..Self::new(title, format!("In {language}.")).controls(control)
         }
     }
 
@@ -293,7 +294,7 @@ impl Preferences {
             .words("session restore start launch reopen"),
             switch(
                 "Open files as tabs",
-                "Files from other apps go into the window in front instead of a new one",
+                "Files from other apps go into the window in front instead of a new one.",
                 |s| s.open_in_tabs,
                 |s, on| s.open_in_tabs = on,
                 cx,
@@ -320,7 +321,7 @@ impl Preferences {
             rows.push(
                 Row::new(
                     "Command for the Terminal",
-                    "Lets you type pad file.txt, and use pad --wait as the editor of git",
+                    "Lets you type pad file.txt, and use pad --wait as the editor of git.",
                 )
                 .words("cli shell install command line tool")
                 .control(
@@ -334,7 +335,7 @@ impl Preferences {
         rows.push(
             Row::new(
                 "Settings file",
-                "A text file with everything that is set here, to edit, copy or share",
+                "A text file with everything that is set here, to edit, copy or share.",
             )
             .words("toml config folder backup export import")
             .controls(
@@ -391,13 +392,13 @@ impl Preferences {
         let zoom = if zoom.is_empty() {
             String::new()
         } else {
-            format!("{} change the size for now", zoom.join(" and "))
+            format!("{} change the size for now.", zoom.join(" and "))
         };
         let chosen_font = font.clone();
         vec![
             Row::new(
                 system,
-                "Switch between a light and a dark theme with the system",
+                "Switch between a light and a dark theme with the system.",
             )
             .words("dark mode light automatic night")
             .control(follow)
@@ -449,7 +450,7 @@ impl Preferences {
             .words("text bigger smaller zoom"),
             number(
                 "Line height",
-                "Room between lines, as a multiple of the font size",
+                "Room between lines, as a multiple of the font size.",
                 Steps {
                     step: 0.05,
                     least: 1.0,
@@ -463,7 +464,7 @@ impl Preferences {
             .words("spacing leading"),
             switch(
                 "Ligatures",
-                "Draws signs such as -> and != as one, if the font has them",
+                "Draws signs such as -> and != as one, if the font has them.",
                 |s| s.ligatures,
                 |s, on| s.ligatures = on,
                 cx,
@@ -471,7 +472,7 @@ impl Preferences {
             .words("arrows"),
             switch(
                 "Margin line",
-                "The line of a writing pad between the numbers and the text",
+                "The line of a writing pad between the numbers and the text.",
                 |s| s.page_margin,
                 |s, on| s.page_margin = on,
                 cx,
@@ -487,7 +488,7 @@ impl Preferences {
             .words("lines rules"),
             switch(
                 "Document map",
-                "A small picture of the whole file beside the text",
+                "A small picture of the whole file beside the text.",
                 |s| s.document_map,
                 |s, on| s.document_map = on,
                 cx,
@@ -495,7 +496,7 @@ impl Preferences {
             .words("minimap overview"),
             switch(
                 "Highlight the current line",
-                "A soft band behind the line you are on",
+                "A soft band behind the line you are on.",
                 |s| s.highlight_current_line,
                 |s, on| s.highlight_current_line = on,
                 cx,
@@ -503,7 +504,7 @@ impl Preferences {
             .words("caret cursor"),
             switch(
                 "Indentation guides",
-                "Thin lines that show what belongs together",
+                "Thin lines that show what belongs together.",
                 |s| s.indent_guides,
                 |s, on| s.indent_guides = on,
                 cx,
@@ -511,7 +512,7 @@ impl Preferences {
             .words("tabs"),
             choice(
                 "Line numbers",
-                "Relative ones count from the line you are on",
+                "Relative ones count from the line you are on.",
                 &[
                     (LineNumbers::On, "On"),
                     (LineNumbers::Relative, "Relative"),
@@ -524,7 +525,7 @@ impl Preferences {
             .words("gutter"),
             choice(
                 "Invisible characters",
-                "Shows spaces, tabs and line endings",
+                "Shows spaces, tabs and line endings.",
                 &[
                     (Invisibles::Always, "Always"),
                     (Invisibles::Selected, "In selections"),
@@ -543,7 +544,7 @@ impl Preferences {
                 cx,
             )
             .words("caret"),
-            Row::new("Rulers", "Columns to draw a line at, separated by commas")
+            Row::new("Rulers", "Columns to draw a line at, separated by commas.")
                 .words("80 characters wide edge")
                 .controls(div().w(px(140.0)).child(ui::field_box(
                     &self.rulers,
@@ -594,7 +595,7 @@ impl Preferences {
             .words("80 characters width"),
             choice(
                 "Indent with",
-                "For new files, and for files that are not indented yet",
+                "For new files, and for files that are not indented yet.",
                 &[(false, "Spaces"), (true, "Tabs")],
                 |s| s.indent_with_tabs,
                 |s, value| s.indent_with_tabs = value,
@@ -603,7 +604,7 @@ impl Preferences {
             .words("tab key"),
             number(
                 "Width of a tab",
-                "How far one step of indentation goes",
+                "How far one step of indentation goes.",
                 TAB_WIDTHS,
                 |s| s.tab_width as f32,
                 |s, value| s.tab_width = value as usize,
@@ -612,7 +613,7 @@ impl Preferences {
             .words("indentation size spaces"),
             switch(
                 "Do as the file does",
-                "Indents the way a file is indented already, whatever is set here",
+                "Indents the way a file is indented already, whatever is set here.",
                 |s| s.detect_indent,
                 |s, on| s.detect_indent = on,
                 cx,
@@ -620,7 +621,7 @@ impl Preferences {
             .words("detect indentation automatic guess"),
             switch(
                 "Indent new lines",
-                "Starts a line where the one above starts, or further in after a bracket",
+                "Starts a line where the one above starts, or further in after a bracket.",
                 |s| s.auto_indent,
                 |s, on| s.auto_indent = on,
                 cx,
@@ -628,7 +629,7 @@ impl Preferences {
             .words("automatic smart"),
             switch(
                 "Close brackets and quotes",
-                "Typing the first one adds the second",
+                "Typing the first one adds the second.",
                 |s| s.auto_close,
                 |s, on| s.auto_close = on,
                 cx,
@@ -636,7 +637,7 @@ impl Preferences {
             .words("automatic pairs parentheses"),
             switch(
                 "Continue lists",
-                "Starts the next line with a dash, number or comment sign as well",
+                "Starts the next line with a dash, number or comment sign as well.",
                 |s| s.continue_lists,
                 |s, on| s.continue_lists = on,
                 cx,
@@ -644,7 +645,7 @@ impl Preferences {
             .words("markdown bullets comments"),
             switch(
                 "Copy the whole line",
-                "Copy and Cut take the line if nothing is selected",
+                "Copy and Cut take the line if nothing is selected.",
                 |s| s.copy_whole_line,
                 |s, on| s.copy_whole_line = on,
                 cx,
@@ -660,7 +661,7 @@ impl Preferences {
             .words("autocomplete completion"),
             switch(
                 "Highlight the same text",
-                "Marks the other places where the selected text appears",
+                "Marks the other places where the selected text appears.",
                 |s| s.highlight_same_text,
                 |s, on| s.highlight_same_text = on,
                 cx,
@@ -668,7 +669,7 @@ impl Preferences {
             .words("occurrences"),
             switch(
                 "Scroll past the end",
-                "Lets the last line go up to the top",
+                "Lets the last line go up to the top.",
                 |s| s.scroll_past_end,
                 |s, on| s.scroll_past_end = on,
                 cx,
@@ -684,7 +685,7 @@ impl Preferences {
         vec![
             switch(
                 "Keep older versions",
-                "Each time a file is saved, so that Older Versions can bring them back",
+                "Each time a file is saved, so that Older Versions can bring them back.",
                 |s| s.keep_versions,
                 |s, on| s.keep_versions = on,
                 cx,
@@ -692,7 +693,7 @@ impl Preferences {
             .words("backup history"),
             Row::new(
                 "Delete older versions",
-                format!("They take up {size} in Pad’s own folder on this computer"),
+                format!("They take up {size} in Pad’s own folder on this computer."),
             )
             .words("backup history clean privacy")
             .control(
@@ -703,7 +704,7 @@ impl Preferences {
             ),
             switch(
                 "Remove blanks at line ends",
-                "When a file is saved",
+                "When a file is saved.",
                 |s| s.trim_trailing_blanks,
                 |s, on| s.trim_trailing_blanks = on,
                 cx,
@@ -711,7 +712,7 @@ impl Preferences {
             .words("trim trailing whitespace"),
             switch(
                 "End files with a new line",
-                "When a file is saved, as many tools expect",
+                "When a file is saved, as many tools expect.",
                 |s| s.final_newline,
                 |s, on| s.final_newline = on,
                 cx,
@@ -719,7 +720,7 @@ impl Preferences {
             .words("newline eof"),
             switch(
                 "Follow .editorconfig files",
-                "Projects say there how their files are to be written",
+                "Projects say there how their files are to be written.",
                 |s| s.editor_config,
                 |s, on| s.editor_config = on,
                 cx,
@@ -758,7 +759,7 @@ impl Preferences {
                 .usual(|s| s.encoding.clone(), |s, value| s.encoding = value, cx),
             choice(
                 "Line endings for new files",
-                "LF on macOS and Linux, CRLF on Windows",
+                "LF on macOS and Linux, CRLF on Windows.",
                 &[
                     (LineEnding::Lf, "LF"),
                     (LineEnding::CrLf, "CRLF"),
@@ -771,7 +772,7 @@ impl Preferences {
             .words("newline crlf"),
             switch(
                 "Search hidden files",
-                "When searching in folders, and in Go to File",
+                "When searching in folders, and in Go to File.",
                 |s| s.search_hidden_files,
                 |s, on| s.search_hidden_files = on,
                 cx,
@@ -779,7 +780,7 @@ impl Preferences {
             .words("find dot"),
             switch(
                 "Search ignored files",
-                "The ones that .gitignore leaves out",
+                "The ones that .gitignore leaves out.",
                 |s| s.search_ignored_files,
                 |s, on| s.search_ignored_files = on,
                 cx,
@@ -966,7 +967,7 @@ impl Preferences {
         );
         let name = Self::language_name(&id, cx);
         vec![
-            Row::new("Language", "What is set below is only for this one")
+            Row::new("Language", "What is set below is only for this one.")
                 .words("per language")
                 .control(
                     self.select_language("language", "Language", &id, cx, |this, id| {

@@ -814,20 +814,26 @@ impl Workspace {
 
     // ----- closing ---------------------------------------------------------------------------------
 
-    /// Closes a tab, asking first if something would be lost.
-    pub(super) fn close_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+    /// Closes a tab, asking first if something would be lost. Tells in the end
+    /// whether it is closed.
+    pub(super) fn close_tab(
+        &mut self,
+        id: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
         let Some(tab) = self.tab(id) else {
-            return;
+            return Task::ready(true);
         };
         let Some(buffer) = tab.buffer().cloned() else {
             self.remove_tab(id, window, cx);
-            return;
+            return Task::ready(true);
         };
         let is_elsewhere = buffer.read(cx).is_shown_twice();
         let needs_saving = buffer.read(cx).needs_saving();
         if !needs_saving || is_elsewhere || !cx.settings().confirm_close {
             self.forget_tab(id, window, cx);
-            return;
+            return Task::ready(true);
         }
         let (name, is_note) = {
             let buffer = buffer.read(cx);
@@ -848,23 +854,48 @@ impl Workspace {
         };
         let answer = question::ask(PromptLevel::Info, &message, detail, &answers, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let should_close = match answer.await {
-                Some(0) => {
-                    let saving = this
-                        .update_in(cx, |this, window, cx| this.save_buffer(&buffer, window, cx));
-                    match saving {
-                        Ok(saving) => saving.await,
-                        Err(_) => false,
-                    }
-                }
-                Some(1) => true,
-                _ => false,
+            let saves = match answer.await {
+                Some(0) => true,
+                Some(1) => false,
+                _ => return false,
             };
-            if should_close {
-                let _ = this.update_in(cx, |this, window, cx| this.forget_tab(id, window, cx));
-            }
+            Self::close_answered(&this, vec![id], saves.then(|| vec![buffer]), cx).await
         })
-        .detach();
+    }
+
+    /// Closes tabs after the question what is to happen with these documents.
+    /// They are saved first, or what is in no file is lost.
+    async fn close_answered(
+        this: &WeakEntity<Self>,
+        ids: Vec<usize>,
+        to_save: Option<Vec<Entity<Buffer>>>,
+        cx: &mut AsyncWindowContext,
+    ) -> bool {
+        for buffer in to_save.iter().flatten() {
+            let saving =
+                this.update_in(cx, |this, window, cx| this.save_buffer(buffer, window, cx));
+            let Ok(saving) = saving else { return false };
+            if !saving.await {
+                return false;
+            }
+        }
+        let close = |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+            let mut all = true;
+            for id in ids {
+                // More can have been written while it was being saved.
+                let goes_on = this.tab(id).and_then(|tab| tab.buffer()).is_some_and(|it| {
+                    let buffer = it.read(cx);
+                    to_save.is_some() && buffer.needs_saving() && !buffer.is_shown_twice()
+                });
+                if goes_on {
+                    all = false;
+                } else {
+                    this.forget_tab(id, window, cx);
+                }
+            }
+            all
+        };
+        this.update_in(cx, close).unwrap_or(false)
     }
 
     /// Closes a tab for good, but remembers it in case that was a mistake.
@@ -887,12 +918,13 @@ impl Workspace {
         self.remove_tab(id, window, cx);
     }
 
+    /// The same for several at once, with one question for all of them.
     pub(super) fn close_tabs(
         &mut self,
         which: impl Fn(&super::Tab) -> bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Task<bool> {
         let ids: Vec<usize> = self
             .tabs
             .iter()
@@ -910,11 +942,10 @@ impl Workspace {
             for id in ids {
                 self.forget_tab(id, window, cx);
             }
-            return;
+            return Task::ready(true);
         }
         if let [id] = ids.as_slice() {
-            self.close_tab(*id, window, cx);
-            return;
+            return self.close_tab(*id, window, cx);
         }
         let message = match unsaved.len() {
             1 => format!("“{}” has unsaved changes.", unsaved[0].read(cx).name()),
@@ -932,28 +963,13 @@ impl Workspace {
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            match answer.await {
-                Some(0) => {
-                    for buffer in unsaved {
-                        let saving = this.update_in(cx, |this, window, cx| {
-                            this.save_buffer(&buffer, window, cx)
-                        });
-                        let Ok(saving) = saving else { return };
-                        if !saving.await {
-                            return;
-                        }
-                    }
-                }
-                Some(1) => {}
-                _ => return,
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                for id in ids {
-                    this.forget_tab(id, window, cx);
-                }
-            });
+            let saves = match answer.await {
+                Some(0) => true,
+                Some(1) => false,
+                _ => return false,
+            };
+            Self::close_answered(&this, ids, saves.then_some(unsaved), cx).await
         })
-        .detach();
     }
 
     /// Closes the window. The last one takes nothing with it: its tabs and
@@ -976,33 +992,24 @@ impl Workspace {
             })
         });
         if needs_asking && cx.settings().confirm_close {
-            self.close_tabs(|_| true, window, cx);
-            self.closes_when_empty(window, cx);
+            let closing = self.close_tabs(|_| true, window, cx);
+            cx.spawn_in(window, async move |this, cx| {
+                if closing.await {
+                    let _ = this.update_in(cx, |this, window, _| {
+                        // Another file may have come in the meantime.
+                        if this.tabs.is_empty() {
+                            window.remove_window();
+                        }
+                    });
+                }
+            })
+            .detach();
             return false;
         }
         while let Some(tab) = self.tabs.last() {
             self.forget_tab(tab.id, window, cx);
         }
         true
-    }
-
-    fn closes_when_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        cx.spawn_in(window, async move |this, cx| {
-            // Gives up after a minute, by when someone has chosen to stay.
-            for _ in 0..600 {
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-                let Ok(is_empty) = this.read_with(cx, |this, _| this.tabs.is_empty()) else {
-                    return;
-                };
-                if is_empty {
-                    let _ = this.update_in(cx, |_, window, _| window.remove_window());
-                    return;
-                }
-            }
-        })
-        .detach();
     }
 
     pub(super) fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {

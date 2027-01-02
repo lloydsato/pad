@@ -51,6 +51,7 @@ mod mac {
         NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSPasteboard,
         NSPasteboardTypeString, NSView,
     };
+    use objc2_foundation::NSString;
 
     use super::Asked;
 
@@ -374,12 +375,29 @@ mod mac {
         }
     }
 
+    /// Gives these two keys the names that the system has for them. The toolkit
+    /// does not know them, and what is shown then is T and E.
+    fn name_keys(menu: &NSMenu) {
+        for item in menu.itemArray() {
+            if let Some(submenu) = item.submenu() {
+                name_keys(&submenu);
+            }
+            let name = match &*item.keyEquivalent().to_string() {
+                "tab" => "\t",
+                "enter" => "\r",
+                _ => continue,
+            };
+            item.setKeyEquivalent(&NSString::from_str(name));
+        }
+    }
+
     /// Lets the system put the field for finding menu entries into the help
     /// menu.
     pub fn finish_menu_bar() {
         let Some((app, menu)) = menu_bar() else {
             return;
         };
+        name_keys(&menu);
         let help = menu.itemArray().iter().find_map(|item| {
             let submenu = item.submenu()?;
             (submenu.title().to_string() == "Help").then_some(submenu)

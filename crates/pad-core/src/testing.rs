@@ -5,7 +5,11 @@
 pub struct Rng(u64);
 
 impl Rng {
+    /// With the environment variable `SEED`, every test takes another path. What
+    /// fails then fails again with the same number.
     pub fn new(seed: u64) -> Self {
+        let other = std::env::var("SEED").map_or(0, |seed| seed.parse::<u64>().unwrap());
+        let seed = seed.wrapping_add(other.wrapping_mul(1_000_003));
         Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
 

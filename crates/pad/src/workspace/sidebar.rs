@@ -796,16 +796,19 @@ impl Sidebar {
             .pr(px(8.0))
             .rounded(px(6.0));
         let note = match row {
-            Row::Note(text) => Some((text.clone(), 10.0)),
-            Row::Tree(TreeRow::Note { text, depth }) => {
-                Some((text.clone().into(), 27.0 + *depth as f32 * step))
-            }
+            Row::Note(text) => Some((text.clone(), None)),
+            Row::Tree(TreeRow::Note { text, depth }) => Some((text.clone().into(), Some(depth))),
             _ => None,
         };
-        if let Some((text, left)) = note {
+        if let Some((text, depth)) = note {
             return base
                 .says(text.clone())
-                .pl(px(left))
+                .map(|this| match depth {
+                    Some(depth) => this
+                        .pl(px(8.0 + *depth as f32 * step))
+                        .child(arrow_place(None, skin)),
+                    None => this.pl(px(10.0)),
+                })
                 .text_color(skin.ink_faint)
                 .child(div().truncate().child(text.clone()))
                 .into_any_element();
@@ -955,10 +958,11 @@ impl Sidebar {
             Content::Compare(_) => Icon::FileDiff,
         };
         let close = self.workspace.clone();
-        base.pl(px(27.0))
+        base.pl(px(8.0))
             .named(tab.spoken_name(cx))
             .aria_selected(is_active)
             .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
+            .child(arrow_place(None, skin))
             .child(icon.sized(15.0))
             .child(
                 div()
@@ -1002,7 +1006,7 @@ impl Sidebar {
                                 .on_press(move |_, window, cx| {
                                     cx.stop_propagation();
                                     let _ = close.update(cx, |workspace, cx| {
-                                        workspace.close_tab(id, window, cx);
+                                        workspace.close_tab(id, window, cx).detach();
                                     });
                                 }),
                             ),
@@ -1055,13 +1059,7 @@ impl Sidebar {
                     .aria_selected(is_active)
                     .when(*is_folder, |this| this.aria_expanded(*is_expanded))
                     .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
-                    .child(
-                        div()
-                            .flex_none()
-                            .w(px(13.0))
-                            .text_color(skin.ink_faint)
-                            .children(chevron.map(|icon| icon.sized(13.0))),
-                    )
+                    .child(arrow_place(chevron, skin))
                     .child(
                         div()
                             .flex()
@@ -1185,6 +1183,16 @@ impl Sidebar {
             .flatten()
             .unwrap_or(0)
     }
+}
+
+/// Where the arrow of a folder is. Rows without one have the place as well, so
+/// that everything after it is in line, whatever the size of a pixel.
+fn arrow_place(arrow: Option<Icon>, skin: &Skin) -> Div {
+    div()
+        .flex_none()
+        .w(px(13.0))
+        .text_color(skin.ink_faint)
+        .children(arrow.map(|icon| icon.sized(13.0)))
 }
 
 /// Whether a line is in a symbol, but in none of the ones after it.

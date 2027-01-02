@@ -163,7 +163,7 @@ pic 13-find 1
 keys escape cmd+shift+p
 typed "sort"
 pic 14-palette 1
-check "VoiceOver knows that the keyboard is in its field" soon 5 keyboard_in AXTextField
+check "VoiceOver knows that the keyboard is in the list of commands" soon 5 keyboard_in AXStaticText
 told >"$pictures/14-palette.txt"
 keys escape escape
 
@@ -238,6 +238,14 @@ for library in "$HOME/Library" /Library; do
 		UPDATE more SET indirect_object_identifier = 'com.apple.VoiceOver', indirect_object_code_identity = NULL;
 		INSERT OR REPLACE INTO access SELECT * FROM more;"
 done
+open -a "$app" "$work/notes/filter.rs"
+sleep 1
+"$hands" watch "$(pad_id)" 6 >"$pictures/71-while-moving.txt" 2>&1 &
+watching=$!
+sleep 1
+keys cmd+up down down right shift+right down
+wait "$watching"
+check "it is told when the caret moves" test "$(grep -c AXSelectedTextChanged "$pictures/71-while-moving.txt")" -ge 5
 says() { osascript -e 'tell application "VoiceOver" to return content of last phrase'; }
 listen() { # presses keys one after the other, and writes down what is said
 	for key in "$@"; do
@@ -246,8 +254,6 @@ listen() { # presses keys one after the other, and writes down what is said
 		printf '%-16s %s\n' "$key" "$(says 2>&1)" | tee -a "$pictures/70-voiceover.txt"
 	done
 }
-open -a "$app" "$work/notes/filter.rs"
-sleep 1
 keys cmd+f5
 check "it runs" soon 40 says
 pic 70-voiceover 3
@@ -256,9 +262,17 @@ listen cmd+shift+p down down escape
 listen f6 right right shift+f6 down down shift+f6 left left
 listen ctrl+alt+right ctrl+alt+right ctrl+alt+right
 listen cmd+, down down tab tab tab space space cmd+w
-keys cmd+f5
+# The same in an app of the system, to compare.
+open -a TextEdit "$work/notes/filter.rs"
+sleep 2
+listen cmd+up down down right right shift+right
+"$hands" tell "$(pgrep -x TextEdit)" >"$pictures/72-textedit.txt" 2>&1
+keys cmd+w cmd+f5
+osascript -e 'tell application "TextEdit" to quit saving no'
 
 step "Quitting and coming back"
+open "$app"
+sleep 1
 keys cmd+q
 is_gone() { [ -z "$(pad_id)" ]; }
 check "it ends at once, without a question" soon 5 is_gone

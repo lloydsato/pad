@@ -228,12 +228,28 @@ impl Selections {
         })
     }
 
-    /// Clamps every end to the document and to character boundaries.
+    /// Clamps every end to the document and to character boundaries. What is
+    /// half selected, be it a character or a `\r\n`, is selected as a whole.
     pub fn clipped(&self, text: &Text) -> Self {
-        self.map(|selection| Selection {
-            anchor: text.clip(selection.anchor, Bias::Left),
-            head: text.clip(selection.head, Bias::Left),
-            ..*selection
+        let is_fine = |offset: usize| text.clip(offset, Bias::Left) == offset;
+        let mut ends = self
+            .list
+            .iter()
+            .flat_map(|selection| [selection.anchor, selection.head]);
+        if ends.all(is_fine) {
+            return self.clone();
+        }
+        self.map(|selection| {
+            let start = text.clip(selection.start(), Bias::Left);
+            let end = match selection.is_empty() {
+                true => start,
+                false => text.clip(selection.end(), Bias::Right),
+            };
+            Selection {
+                goal: selection.goal,
+                overhang: selection.overhang,
+                ..selection.with_range(start..end)
+            }
         })
     }
 }

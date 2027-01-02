@@ -77,7 +77,7 @@ keyboard_in() { grep -q "^ *$1 .*focused" <<<"$(told)"; }
 # The tabs in the title bar, and the same again in the sidebar.
 are_tabs() {
 	local names
-	names=$(told | sed -n 's/^ *push button “Close \(..*\)”$/\1/p' | paste -sd' ')
+	names=$(told | sed -n 's/^ *\(push \)\?button “Close \(..*\)”$/\2/p' | paste -sd' ')
 	echo "$names"
 	[ "$names" = "$* $*" ]
 }

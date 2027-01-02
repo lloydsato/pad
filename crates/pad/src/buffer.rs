@@ -613,6 +613,11 @@ impl Buffer {
         })
     }
 
+    #[cfg(test)]
+    pub fn is_saving(&self) -> bool {
+        !self.saves.is_empty()
+    }
+
     /// Takes note of the saves that are done. Tells whether there are any.
     pub fn note_saves(&mut self, cx: &mut Context<Self>) -> bool {
         let mut any = false;

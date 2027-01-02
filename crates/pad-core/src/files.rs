@@ -351,7 +351,7 @@ pub fn replace_in_file(
     }
     known
         .check(path, loaded.encoding)
-        .and_then(|()| storage::save(path, &document.save_point()))
+        .and_then(|()| storage::save_over(path, &document.save_point()))
         .map_err(|error| error.to_string())?;
     Ok(count)
 }

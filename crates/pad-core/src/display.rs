@@ -1925,9 +1925,10 @@ mod tests {
             };
             let breaks = wrapped(true);
             assert_eq!(breaks, wrapped(false), "{line:?} in {columns}");
-            // A full row really is full.
+            // A row that ends within a word is full.
             if let Some(&first) = breaks.starts.first()
                 && line[..first].bytes().all(|byte| byte.is_ascii_lowercase())
+                && line.as_bytes()[first].is_ascii_lowercase()
             {
                 assert_eq!(first, columns);
             }

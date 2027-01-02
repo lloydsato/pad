@@ -100,8 +100,20 @@ function Tell($element, [int]$depth = 0) {
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     for ($child = $walker.GetFirstChild($element); $child; $child = $walker.GetNextSibling($child)) { Tell $child ($depth + 1) }
 }
-function Told { Tell (Get-PadWindow | Select-Object -First 1) }
+function Told {
+    $window = Get-PadWindow | Select-Object -First 1
+    if ($window) { Tell $window } else { "There is no window" }
+}
 function Hears([string]$what) { [bool](Told | Select-String -SimpleMatch $what) }
+
+# Whether the installer shows a page with this title.
+function Test-Page([string]$title) {
+    $element = [System.Windows.Automation.AutomationElement]
+    $named = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $title)
+    $all = [System.Windows.Automation.Condition]::TrueCondition
+    $windows = $element::RootElement.FindAll("Children", $all) | Where-Object { $_.Current.Name -like "*Setup*" }
+    [bool]($windows | Where-Object { $_.FindFirst("Descendants", $named) })
+}
 
 # Where the keyboard is, asked like a screen reader does.
 function Test-Focus([string]$kind) {
@@ -123,13 +135,12 @@ Take-Picture "00-before" 2
 
 Step "Installing it"
 Start-Process $Installer
-# The question for whom it is, the tasks, a look back, and the end.
-foreach ($page in "01-for-whom", "02-tasks", "03-ready") {
-    Take-Picture $page 3
+$pages = "Select install mode", "Select Destination Location", "Select Additional Tasks", "Ready to Install", "Completing the Pad Setup Wizard"
+foreach ($title in $pages) {
+    Check "the page: $title" { Soon 40 { Test-Page $title } }
+    Take-Picture "0$($pages.IndexOf($title) + 1)-installer"
     Press "{ENTER}"
 }
-Take-Picture "04-done" 8
-Press "{ENTER}"
 $folder = "$env:LOCALAPPDATA\Programs\Pad"
 Check "it is in its folder" { (Test-Path "$folder\pad.exe") -and (Test-Path "$folder\pad.com") }
 Check "it is in the start menu" { Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Pad.lnk" }

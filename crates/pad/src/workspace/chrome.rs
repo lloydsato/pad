@@ -591,7 +591,7 @@ impl Workspace {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_press(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close_tab(id, window, cx);
+                                this.close_tab(id, window, cx).detach();
                             })),
                     ),
             );
@@ -652,7 +652,7 @@ impl Workspace {
                 MouseButton::Middle,
                 cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.close_tab(id, window, cx);
+                    this.close_tab(id, window, cx).detach();
                 }),
             )
             .on_mouse_down(

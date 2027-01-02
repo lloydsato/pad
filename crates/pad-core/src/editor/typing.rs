@@ -150,6 +150,10 @@ impl Editor {
             let line = text.line_of(head);
             let start = text.line_start(line);
             let before = text.slice(start..head).into_owned();
+            // What was selected can be between brackets or quotes now.
+            let Some(untyped) = before.strip_suffix(typed) else {
+                continue;
+            };
             let content = before.trim_start_matches([' ', '\t']);
             let blank = before.len() - content.len();
             if blank == 0 || edits.iter().any(|edit: &Edit| edit.range.start == start) {
@@ -170,11 +174,7 @@ impl Editor {
                     continue;
                 };
                 let whole = text.line(line);
-                let without = format!(
-                    "{}{}",
-                    &before[..before.len() - typed.len_utf8()],
-                    &whole[before.len()..]
-                );
+                let without = format!("{untyped}{}", &whole[before.len()..]);
                 if !outdent.is_match(whole.as_bytes()) || outdent.is_match(without.as_bytes()) {
                     continue;
                 }

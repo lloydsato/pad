@@ -1031,6 +1031,11 @@ fn lines(ids: &mut dyn Iterator<Item = &'static str>, cx: &App) -> Vec<MenuLine>
             "recent" => result.extend(crate::workspace::recent_lines(cx)),
             "macros" => result.extend(crate::macros::macro_lines(cx)),
             "scripts" => result.extend(crate::scripts::menu_lines(cx)),
+            // A Mac adds an entry of its own for this at the end, with a line
+            // above it.
+            "full-screen" if cfg!(target_os = "macos") => {
+                result.pop();
+            }
             _ => match id.strip_suffix(':') {
                 Some(title) => result.push(MenuLine::Submenu {
                     title,

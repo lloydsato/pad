@@ -4,6 +4,7 @@ use std::{
     fs,
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::{Arc, PoisonError, RwLock, RwLockReadGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -195,6 +196,16 @@ pub fn explain(error: &io::Error) -> String {
 /// moment in which it is incomplete, so a copy of unsaved text has to be safe
 /// elsewhere before this is called.
 pub fn save(path: &Path, point: &SavePoint) -> Result<(Stamp, Vec<u8>), SaveError> {
+    save_to(path, point, true)
+}
+
+/// The same for a file that has to be there. One that was renamed or deleted in
+/// the meantime does not come back.
+pub fn save_over(path: &Path, point: &SavePoint) -> Result<(Stamp, Vec<u8>), SaveError> {
+    save_to(path, point, false)
+}
+
+fn save_to(path: &Path, point: &SavePoint, create: bool) -> Result<(Stamp, Vec<u8>), SaveError> {
     let encoded = point.encoding.encode(&point.text.to_string());
     if !encoded.unmappable.is_empty() {
         return Err(SaveError::CannotEncode {
@@ -208,22 +219,22 @@ pub fn save(path: &Path, point: &SavePoint) -> Result<(Stamp, Vec<u8>), SaveErro
                 .collect(),
         });
     }
-    write_through(path, &encoded.bytes)?;
+    write_through(path, &encoded.bytes, create)?;
     let stamp = Stamp::of(path)
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "The file vanished while saving"))?;
     Ok((stamp, encoded.bytes))
 }
 
-fn write_through(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_through(path: &Path, bytes: &[u8], create: bool) -> io::Result<()> {
     if let Some(parent) = path
         .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
+        .filter(|parent| create && !parent.as_os_str().is_empty())
     {
         fs::create_dir_all(parent)?;
     }
     let mut file = fs::OpenOptions::new()
         .write(true)
-        .create(true)
+        .create(create)
         .truncate(false)
         .open(path)?;
     // What goes past the old end is written first. That is the part that needs
@@ -265,6 +276,9 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[derive(Clone, Debug)]
 pub struct Versions {
     root: PathBuf,
+    /// Deleting all of them waits for the ones that are just being written, and
+    /// the other way round. Every copy of this shares it.
+    in_use: Arc<RwLock<()>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -280,7 +294,14 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 impl Versions {
     pub fn new(root: PathBuf) -> Self {
-        Self { root }
+        Self {
+            root,
+            in_use: Arc::default(),
+        }
+    }
+
+    fn stay(&self) -> RwLockReadGuard<'_, ()> {
+        self.in_use.read().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn folder(&self, path: &Path) -> PathBuf {
@@ -297,6 +318,7 @@ impl Versions {
     }
 
     fn add(&self, path: &Path, bytes: &[u8], now: SystemTime) -> io::Result<()> {
+        let _stay = self.stay();
         let folder = self.folder(path);
         let versions = self.list(path);
         if let Some(last) = versions.first()
@@ -372,6 +394,7 @@ impl Versions {
 
     /// Carries the versions along when a file is renamed.
     pub fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
+        let _stay = self.stay();
         let (old, new) = (self.folder(from), self.folder(to));
         if !old.exists() || new.exists() {
             return Ok(());
@@ -400,6 +423,7 @@ impl Versions {
 
     /// Deletes every version of every file.
     pub fn clear(&self) -> io::Result<()> {
+        let _alone = self.in_use.write().unwrap_or_else(PoisonError::into_inner);
         remove_folder(&self.root)
     }
 }
@@ -496,6 +520,45 @@ mod tests {
             save(&path, &Document::plain(text).save_point()).unwrap();
             assert_eq!(fs::read_to_string(&path).unwrap(), text);
         }
+    }
+
+    #[test]
+    fn a_file_that_is_gone_only_comes_back_if_it_should() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("gone/a.txt");
+        let point = Document::plain("new").save_point();
+        let result = save_over(&path, &point);
+        assert!(
+            matches!(result, Err(SaveError::Io(error)) if error.kind() == io::ErrorKind::NotFound)
+        );
+        assert!(!path.parent().unwrap().exists());
+        save(&path, &point).unwrap();
+        save_over(&path, &Document::plain("newer").save_point()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), "newer");
+    }
+
+    #[test]
+    fn versions_can_be_deleted_while_others_are_written() {
+        let folder = tempfile::tempdir().unwrap();
+        let versions = Versions::new(folder.path().join("versions"));
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let versions = versions.clone();
+                scope.spawn(move || {
+                    for number in 0..120_u32 {
+                        let path = PathBuf::from(format!("/{writer}/{}.txt", number % 3));
+                        let time = UNIX_EPOCH + Duration::from_secs(number.into());
+                        versions.record(&path, &number.to_le_bytes(), time).unwrap();
+                    }
+                });
+            }
+            for _ in 0..200 {
+                versions.clear().unwrap();
+                std::thread::sleep(Duration::from_micros(200));
+            }
+        });
+        versions.clear().unwrap();
+        assert_eq!(versions.size(), 0);
     }
 
     #[test]

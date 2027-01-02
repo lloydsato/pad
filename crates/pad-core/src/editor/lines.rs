@@ -235,24 +235,26 @@ impl Editor {
         cx: &Context,
     ) -> Outcome {
         let text = document.text();
-        // Selected columns say what to sort by.
         let list = self.selections.as_slice();
-        let keys: Option<Vec<Range<usize>>> = (self.selections.has_ranges()
+        let spans_lines = list.iter().any(|selection| selection.lines(text).len() > 1);
+        let first_line = |selection: &Selection| text.line_of(selection.start());
+        // Selected columns say what to sort by: one place in each line.
+        let has_columns = self.selections.has_ranges()
             && list.len() > 1
+            && !spans_lines
             && list
                 .windows(2)
-                .all(|pair| text.line_of(pair[0].end()) < text.line_of(pair[1].start())))
-        .then(|| {
+                .all(|pair| first_line(&pair[0]) < first_line(&pair[1]));
+        let keys: Option<Vec<Range<usize>>> = has_columns.then(|| {
             list.iter()
+                .filter(|selection| !self.display.is_hidden_by_filter(first_line(selection)))
                 .map(|selection| {
-                    let start = text.line_start(text.line_of(selection.start()));
-                    let end = text.line_end(text.line_of(selection.start()));
-                    selection.start() - start..selection.end().min(end) - start
+                    let line = text.line_range(first_line(selection));
+                    selection.start() - line.start..selection.end().min(line.end) - line.start
                 })
                 .collect()
         });
-        let spans_lines = list.iter().any(|selection| selection.lines(text).len() > 1);
-        let lines: Vec<usize> = if spans_lines || keys.is_some() {
+        let lines: Vec<usize> = if spans_lines || has_columns {
             self.touched_lines(text)
         } else {
             // All of it, except for the empty line after the last line ending.
@@ -277,7 +279,7 @@ impl Editor {
         let mut moved_keys: Option<Vec<Range<usize>>> = None;
         let (edits, message) = match operation {
             LineOperation::Sort(sort) => {
-                match keys.filter(|keys| keys.len() == borrowed.len()) {
+                match keys {
                     Some(keys) => {
                         // Equal lines are told apart by where they are.
                         let places: FxHashMap<usize, Range<usize>> = borrowed
@@ -477,23 +479,24 @@ impl Editor {
             }
         };
         let contents: Vec<Cow<str>> = lines.iter().map(|&line| text.line(line)).collect();
-        let is_commented = contents.iter().all(|line| {
-            let content = line.trim();
-            content.starts_with(open) && content.ends_with(close)
-        });
+        // What is in each comment, if all of them are.
+        let commented: Option<Vec<&str>> = contents
+            .iter()
+            .map(|line| line.trim().strip_prefix(open)?.strip_suffix(close))
+            .collect();
         let mut edits = Vec::new();
-        if is_commented {
-            for (&line, content) in lines.iter().zip(&contents) {
-                let start = text.line_start(line) + indentation(content).len();
-                let after = &content[indentation(content).len() + open.len()..];
-                let space = usize::from(after.starts_with(' '));
-                edits.push(Edit::delete(start..start + open.len() + space));
+        if let Some(commented) = commented {
+            for ((&line, content), inside) in lines.iter().zip(&contents).zip(commented) {
+                let blank = content.len() - content.trim_start().len();
+                let start = text.line_start(line) + blank;
+                let from = start + open.len();
+                let to = from + inside.len();
+                // One blank at each end belongs to the signs.
+                let first = usize::from(inside.starts_with(' '));
+                edits.push(Edit::delete(start..from + first));
                 if !close.is_empty() {
-                    let kept = content.trim_end();
-                    let end = text.line_start(line) + kept.len();
-                    let before = &kept[..kept.len() - close.len()];
-                    let space = usize::from(before.ends_with(' ') && after.trim() != close);
-                    edits.push(Edit::delete(end - close.len() - space..end));
+                    let last = usize::from(inside[first..].ends_with(' '));
+                    edits.push(Edit::delete(to - last..to + close.len()));
                 }
             }
         } else {

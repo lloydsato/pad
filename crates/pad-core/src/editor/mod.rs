@@ -320,10 +320,11 @@ impl Editor {
             }
             None => {
                 self.display.reset(document.text());
-                self.selections = self.selections.clipped(document.text());
                 self.closers.clear();
             }
         }
+        // A change can also put a `\r` and a `\n` together around a caret.
+        self.selections = self.selections.clipped(document.text());
         self.expansions.clear();
         self.revision = document.revision();
     }
@@ -577,6 +578,8 @@ impl Editor {
 
             Command::RevertChange => self.revert_change(document, cx),
         };
+        // A search may have found half of a line ending.
+        self.selections = self.selections.clipped(document.text());
         self.forget_closers(document.text());
         outcome
     }
@@ -636,7 +639,7 @@ impl Editor {
             .unwrap_or_else(|| self.selections.clone());
         let after = document.edit(Transaction::new(edits), before, kind, cx.now, after);
         self.sync(document);
-        self.selections = after;
+        self.selections = after.clipped(document.text());
         self.reveal(document.text());
     }
 
@@ -881,12 +884,14 @@ impl Editor {
         let text = document.text();
         let selection = self.selections.primary();
         let first = text.line_of(selection.start());
+        // What is selected goes, so the next line is the one after its end.
+        let last = text.line_of(selection.end());
         let space = self.display.metrics().width(" ");
         let wanted = self.cells_before(text, selection.start()) + selection.overhang as usize;
         let mut edits = Vec::new();
         let mut appended = String::new();
         for (index, piece) in pieces.iter().enumerate() {
-            let line = first + index;
+            let line = if index == 0 { first } else { last + index };
             if line >= text.line_count() {
                 appended.push_str(document.line_ending().as_str());
                 appended.push_str(&" ".repeat(wanted));
@@ -909,7 +914,7 @@ impl Editor {
             let mut inserted = " ".repeat(wanted.saturating_sub(column));
             inserted.push_str(piece);
             let range = if index == 0 {
-                selection.start().max(start)..selection.end().max(start)
+                selection.range()
             } else {
                 start + at..start + at
             };
