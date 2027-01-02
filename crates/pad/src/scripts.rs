@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use futures::channel::oneshot;
@@ -327,24 +327,37 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut process, 0);
 
-    let (to_script, output, complaints) = {
+    let begin = Instant::now();
+    let (to_script, output, complaints) = loop {
         let mut stage = lock(stage);
         if matches!(*stage, Stage::Stopped(_)) {
             return Err(stopped());
         }
-        let mut child = process.spawn().map_err(|error| match error.kind() {
-            ErrorKind::PermissionDenied => {
-                format!("{title} is not executable. “chmod +x” makes it so")
-            }
-            _ => format!("{title} could not be started. {}", explain(&error)),
-        })?;
+        let mut child = match process.spawn() {
+            Ok(child) => child,
+            Err(error) => match error.kind() {
+                // What was written a moment ago can still be open in another
+                // program that was being started just then.
+                ErrorKind::ExecutableFileBusy if begin.elapsed() < Duration::from_secs(2) => {
+                    drop(stage);
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+                ErrorKind::PermissionDenied => {
+                    return Err(format!("{title} is not executable. “chmod +x” makes it so"));
+                }
+                _ => {
+                    return Err(format!("{title} could not be started. {}", explain(&error)));
+                }
+            },
+        };
         let to_script = child.stdin.take();
         let output = child.stdout.take();
         let output = output.map(|output| Reader::new(output, OUTPUT_LIMIT, false));
         let complaints = child.stderr.take();
         let complaints = complaints.map(|it| Reader::new(it, 64 << 10, true));
         *stage = Stage::Running(child);
-        (to_script, output, complaints)
+        break (to_script, output, complaints);
     };
     // Reading and writing at the same time: a script may start to answer before
     // it has read everything, and would wait for ever if nobody listened.
@@ -497,6 +510,24 @@ mod tests {
         assert!(run("../bad.sh").starts_with("There is no script"));
     }
 
+    /// Every program gets to know for a moment what this one is writing to.
+    #[cfg(unix)]
+    #[test]
+    fn a_script_that_was_written_only_just_now() {
+        let folder = tempfile::tempdir().unwrap();
+        script(folder.path(), "new.sh", "#!/bin/sh\ncat\necho end\n");
+        let path = folder.path().join("new.sh");
+        let file = std::fs::File::options().append(true).open(path).unwrap();
+        let writing = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(file);
+        });
+        let input = Input::new(&Text::from("x\n"), &Selections::default(), None);
+        let edits = run_on(folder.path(), "new.sh", &input).unwrap();
+        assert_eq!(edits[0].text, "x\nend\n");
+        writing.join().unwrap();
+    }
+
     /// More text than fits into a pipe, both ways, by a script that writes
     /// before it has read everything, and by one that reads nothing.
     #[cfg(unix)]
@@ -525,7 +556,7 @@ mod tests {
             "#!/bin/sh\nsleep 20 &\necho done\n",
         );
         let input = Input::new(&Text::from("x\n"), &Selections::default(), None);
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         let edits = run_on(folder.path(), "leave.sh", &input).unwrap();
         assert_eq!(edits[0].text, "done\n");
         assert!(start.elapsed() < Duration::from_secs(10));
@@ -568,7 +599,7 @@ mod tests {
             let is_zombie = state.is_ok_and(|state| state.contains(") Z"));
             is_zombie || rustix::process::test_kill_process(child).is_err()
         };
-        let start = std::time::Instant::now();
+        let start = Instant::now();
         while !is_gone() {
             assert!(start.elapsed() < Duration::from_secs(10), "it still runs");
             std::thread::sleep(Duration::from_millis(5));
