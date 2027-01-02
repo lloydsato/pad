@@ -101,17 +101,21 @@ check "it is for both kinds of Macs" lipo "$app/Contents/MacOS/pad" -verify_arch
 spctl --assess --verbose "$app" 2>&1 | sed 's/^/        the system says: /'
 /System/Library/CoreServices/pbs -update
 open -R "$app"
-pic 03-in-applications 2
+pic 03-in-applications 4
+osascript -e 'tell application "Finder" to close every window'
 
 step "A copy that was downloaded"
-xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$app"
-open "$app" &
-pic 04-downloaded 4
-keys escape
-sleep 1
-pkill -x CoreServicesUIAgent
-xattr -dr com.apple.quarantine "$app"
-osascript -e 'tell application "Finder" to close every window'
+copy="$HOME/Downloads/Pad.app"
+cp -R "$app" "$copy"
+xattr -w com.apple.quarantine "0081;$(printf %x "$(date +%s)");Safari;" "$copy"
+open "$copy" &
+pic 04-downloaded 5
+"$hands" use "$(pgrep -x CoreServicesUIAgent)" Done
+open "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Security"
+pic 05-open-anyway 5
+osascript -e 'tell application "System Settings" to quit'
+check "the mark of a download can be taken away" xattr -dr com.apple.quarantine "$copy"
+rm -rf "$copy"
 
 step "The first start"
 mkdir -p "$work/notes"

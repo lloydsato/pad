@@ -270,7 +270,7 @@ impl Buffer {
                 .unwrap_or_else(|| settings.default_line_ending()),
         );
         document.set_indent(indent);
-        document.read_only = loaded.is_read_only;
+        document.read_only = loaded.is_read_only || crate::came_with_pad(&path);
         cx.new(|cx| {
             let mut buffer = Self::build(document, cx);
             buffer.path = Some(path);

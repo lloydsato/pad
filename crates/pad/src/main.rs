@@ -27,7 +27,7 @@ mod workspace;
 
 use std::{
     io::{self, IsTerminal, Read},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     rc::Rc,
     time::Duration,
@@ -132,6 +132,12 @@ fn licenses() -> Option<PathBuf> {
         folder.join("Licenses.txt"),
     ];
     places.into_iter().find_map(|file| file.canonicalize().ok())
+}
+
+/// Whether a file came with Pad and is there to be read only. On a Mac, every
+/// change would break the signature of the app.
+fn came_with_pad(path: &Path) -> bool {
+    licenses().is_some_and(|file| file == path)
 }
 
 fn is_in_terminal() -> bool {

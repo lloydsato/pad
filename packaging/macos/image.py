@@ -13,4 +13,5 @@ window_rect = ((200, 160), (640, 400))
 icon_size = 128
 text_size = 13
 icon_locations = {"Pad.app": (170, 196), "Applications": (470, 196)}
-hide_extensions = ["Pad.app"]
+# Hiding the ending “.app” here would leave a mark on the app, and the system
+# would not take its signature for whole any more. It is hidden anyway.
