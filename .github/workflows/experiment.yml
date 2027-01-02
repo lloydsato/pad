@@ -1,0 +1,22 @@
+# Asks VoiceOver what it needs to hear. Only here until that is known.
+name: Experiment
+
+on:
+  workflow_dispatch:
+    inputs:
+      kinds:
+        description: The kinds of text to listen to
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  voice:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/macos/experiment/run.sh $KINDS
+        env:
+          KINDS: ${{ inputs.kinds }}
