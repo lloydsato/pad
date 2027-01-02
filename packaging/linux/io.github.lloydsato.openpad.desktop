@@ -1,0 +1,23 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=OpenPad++
+GenericName=Text Editor
+Comment=Write notes, and edit text and code
+Exec=openpad %F
+Icon=io.github.lloydsato.openpad
+Terminal=false
+StartupNotify=true
+StartupWMClass=io.github.lloydsato.openpad
+Categories=Utility;TextEditor;
+Keywords=text;editor;notes;notepad;code;plain;log;csv;json;markdown;
+MimeType=text/plain;text/markdown;text/csv;text/tab-separated-values;text/x-log;text/html;text/css;text/xml;text/javascript;text/rust;text/x-c;text/x-c++;text/x-csrc;text/x-c++src;text/x-chdr;text/x-c++hdr;text/x-csharp;text/x-go;text/x-java;text/x-kotlin;text/x-lua;text/x-makefile;text/x-patch;text/x-python;text/x-ruby;text/x-scala;text/x-sql;text/x-swift;text/x-tex;text/x-typescript;application/javascript;application/json;application/sql;application/toml;application/x-desktop;application/x-perl;application/x-php;application/x-ruby;application/x-shellscript;application/x-yaml;application/xml;application/yaml;application/x-zerosize;inode/directory;
+Actions=new-note;new-window;
+
+[Desktop Action new-note]
+Name=New Note
+Exec=openpad --note
+
+[Desktop Action new-window]
+Name=New Window
+Exec=openpad --new-window

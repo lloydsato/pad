@@ -1,11 +1,11 @@
 # Languages
 
-Inkr knows more than 120 languages. Each is one file in
-[`crates/inkr-core/languages`](../crates/inkr-core/languages), and one of your own works the
+OpenPad++ knows more than 120 languages. Each is one file in
+[`crates/openpad-core/languages`](../crates/openpad-core/languages), and one of your own works the
 same way: put it into the folder `languages` next to your
-[settings](settings.md#where-inkr-keeps-things). Its name without `.toml` is its id. It is
+[settings](settings.md#where-openpad-keeps-things). Its name without `.toml` is its id. It is
 used as soon as it is saved, for files that are open too. A file with the id of a language
-that Inkr comes with takes its place, and if both claim the same extension, yours goes first.
+that OpenPad++ comes with takes its place, and if both claim the same extension, yours goes first.
 
 ## The short way
 
@@ -119,11 +119,11 @@ rules = [{ match = '\\.', style = "escape" }]
 | `line`, `continued`       | Ends with the line, unless the line matches this                   |
 | `rules`, `include`        | Its rules, and the states whose rules it has too                   |
 
-If there is a mistake in a file, Inkr says at the bottom of the window what it is and which
+If there is a mistake in a file, OpenPad++ says at the bottom of the window what it is and which
 line it is in. Until it is put right, the file counts as it was before.
 
-## Adding one to Inkr
+## Adding one to OpenPad++
 
-Put the file into `crates/inkr-core/languages`, its id into the list in
-`crates/inkr-core/src/syntax/languages.rs`, and run `cargo test -p inkr-core`. The tests
+Put the file into `crates/openpad-core/languages`, its id into the list in
+`crates/openpad-core/src/syntax/languages.rs`, and run `cargo test -p openpad-core`. The tests
 compile every language, and run it over text that is not written in it.

@@ -1,4 +1,4 @@
-# Takes the pictures for the README again, with the Inkr that another run made.
+# Takes the pictures for the README again, with the OpenPad++ that another run made.
 name: Pictures
 
 on:
@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: Inkr-macos
+          name: OpenPad-macos
           path: dist
           run-id: ${{ inputs.run }}
           github-token: ${{ github.token }}

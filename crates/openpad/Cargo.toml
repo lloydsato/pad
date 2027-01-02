@@ -1,0 +1,54 @@
+[package]
+name = "openpad"
+description = "A fast, friendly, native text editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Compile Metal shaders when the app starts instead of at build time, so that
+# building on a Mac needs only the Command Line Tools and not the full Xcode.
+runtime-shaders = ["gpui_platform/runtime_shaders"]
+
+[dependencies]
+openpad-core.workspace = true
+accesskit.workspace = true
+anyhow.workspace = true
+dirs.workspace = true
+futures.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+interprocess.workspace = true
+jiff.workspace = true
+lexopt.workspace = true
+memchr.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+trash.workspace = true
+unicode-segmentation.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true

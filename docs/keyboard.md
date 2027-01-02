@@ -51,7 +51,7 @@ often as you need it. The selection is repeated there.
 
 ## With a screen reader
 
-Inkr tells VoiceOver, Narrator, NVDA and Orca what is in its windows. There is nothing to
+OpenPad++ tells VoiceOver, Narrator, NVDA and Orca what is in its windows. There is nothing to
 switch on.
 
 - The text is read by letter, word and line, with what is selected and what you type.
@@ -71,5 +71,5 @@ switch on.
 - The cursor need not blink (*Settings → Appearance*). It stands still, and nothing fades, if
   the system is set to show less movement.
 
-If something cannot be reached, heard or seen, that is a mistake in Inkr. Please
+If something cannot be reached, heard or seen, that is a mistake in OpenPad++. Please
 [tell us](https://github.com/lloydsato/pad/issues).

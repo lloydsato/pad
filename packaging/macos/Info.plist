@@ -5,17 +5,17 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>Inkr</string>
+	<string>OpenPad++</string>
 	<key>CFBundleExecutable</key>
-	<string>inkr</string>
+	<string>openpad</string>
 	<key>CFBundleIconFile</key>
-	<string>inkr</string>
+	<string>openpad</string>
 	<key>CFBundleIdentifier</key>
-	<string>io.github.lloydsato.inkr</string>
+	<string>io.github.lloydsato.openpad</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>Inkr</string>
+	<string>OpenPad++</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -33,25 +33,25 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>
-	<string>Free software by the Inkr contributors, under the GNU General Public License 3 or later</string>
+	<string>Free software by the OpenPad++ contributors, under the GNU General Public License 3 or later</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSSupportsAutomaticGraphicsSwitching</key>
 	<true/>
 
-	<!-- What the system tells when it asks whether Inkr may look into a folder. -->
+	<!-- What the system tells when it asks whether OpenPad++ may look into a folder. -->
 	<key>NSDesktopFolderUsageDescription</key>
-	<string>Inkr opens and saves the files that you choose.</string>
+	<string>OpenPad++ opens and saves the files that you choose.</string>
 	<key>NSDocumentsFolderUsageDescription</key>
-	<string>Inkr opens and saves the files that you choose.</string>
+	<string>OpenPad++ opens and saves the files that you choose.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
-	<string>Inkr opens and saves the files that you choose.</string>
+	<string>OpenPad++ opens and saves the files that you choose.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
-	<string>Inkr opens and saves the files that you choose.</string>
+	<string>OpenPad++ opens and saves the files that you choose.</string>
 	<key>NSRemovableVolumesUsageDescription</key>
-	<string>Inkr opens and saves the files that you choose.</string>
+	<string>OpenPad++ opens and saves the files that you choose.</string>
 
-	<!-- Any file can be opened with Inkr, but it does not push itself forward. -->
+	<!-- Any file can be opened with OpenPad++, but it does not push itself forward. -->
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>
@@ -118,12 +118,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>New Inkr Note with Selection</string>
+				<string>New OpenPad++ Note with Selection</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>newNote</string>
 			<key>NSPortName</key>
-			<string>Inkr</string>
+			<string>OpenPad++</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.utf8-plain-text</string>
@@ -133,12 +133,12 @@
 			<key>NSMenuItem</key>
 			<dict>
 				<key>default</key>
-				<string>Open in Inkr</string>
+				<string>Open in OpenPad++</string>
 			</dict>
 			<key>NSMessage</key>
 			<string>openSelection</string>
 			<key>NSPortName</key>
-			<string>Inkr</string>
+			<string>OpenPad++</string>
 			<key>NSRequiredContext</key>
 			<dict>
 				<key>NSTextContent</key>

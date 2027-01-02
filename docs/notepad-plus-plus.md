@@ -6,7 +6,7 @@ themselves, and what needed a plugin is built in.
 
 ## Where things are
 
-| In Notepad++                          | In Inkr                                                    |
+| In Notepad++                          | In OpenPad++                                                    |
 | ------------------------------------- | ---------------------------------------------------------- |
 | Looking for a command in the menus    | <kbd>F1</kbd> (<kbd>⇧⌘P</kbd> on a Mac) finds each one by its name |
 | Column mode with <kbd>Alt</kbd> and the mouse | The same, <kbd>⌥</kbd> on a Mac                    |
@@ -32,7 +32,7 @@ themselves, and what needed a plugin is built in.
 
 And for the plugins that most people add first:
 
-| Plugin                   | In Inkr                                                                 |
+| Plugin                   | In OpenPad++                                                                 |
 | ------------------------ | ----------------------------------------------------------------------- |
 | Compare                  | *File → Compare*, with the clipboard too                                |
 | JSON Viewer, XML Tools   | *Edit → Convert → Format JSON*; the path of a value is in the status bar |
@@ -40,7 +40,7 @@ And for the plugins that most people add first:
 | NppExport                | *File → Export as HTML*                                                 |
 | Customize Toolbar        | There is no toolbar                                                     |
 
-Inkr has no plugins. For what is missing there are [scripts](automation.md#scripts).
+OpenPad++ has no plugins. For what is missing there are [scripts](automation.md#scripts).
 
 ## The same keys
 

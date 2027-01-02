@@ -1,20 +1,20 @@
-# Building Inkr
+# Building OpenPad++
 
-Inkr is written in [Rust](https://rustup.rs). With a recent version of it:
+OpenPad++ is written in [Rust](https://rustup.rs). With a recent version of it:
 
 ```bash
 git clone https://github.com/lloydsato/pad
 cd pad
-cargo run --release -p inkr -- --foreground
+cargo run --release -p openpad -- --foreground
 ```
 
 `--foreground` keeps the app connected to the terminal, so that you see what it says.
-`INKR_HOME=/tmp/inkr-test` in front of it keeps your own settings and notes out of it.
+`OPENPAD_HOME=/tmp/openpad-test` in front of it keeps your own settings and notes out of it.
 
 ## What else it needs
 
 - **macOS 12 or newer**: the Command Line Tools (`xcode-select --install`). Without the
-  full Xcode, add `--features inkr/runtime-shaders`.
+  full Xcode, add `--features openpad/runtime-shaders`.
 - **Linux**: a C compiler, and the headers of the window system. On Debian and Ubuntu:
 
   ```bash
@@ -34,7 +34,7 @@ Most tests of the app open real windows, without a screen: they type, click, dra
 resize, and look at what comes out. Some of them wander about at random like someone who
 does not know what they are doing. When one of these fails it names its seed, and
 `SEED=17 cargo test wandering_about` does the same again. With another seed, the tests of
-the engine take other ways through odd texts too: `SEED=17 cargo test -p inkr-core`.
+the engine take other ways through odd texts too: `SEED=17 cargo test -p openpad-core`.
 
 After every step a check goes over the whole window: nothing may be cut off, lie on top of
 something else, be squeezed, or be out of reach. `EVERY_WIDTH=1 cargo test sizes` does that
@@ -51,7 +51,7 @@ and **Pictures** takes the pictures for the README.
 
 | System  | Command                       | What comes out in `dist/`                        |
 | ------- | ----------------------------- | ------------------------------------------------ |
-| macOS   | `packaging/macos/build.sh`    | `Inkr.app` for both kinds of Macs, and a disk image |
+| macOS   | `packaging/macos/build.sh`    | `OpenPad++.app` for both kinds of Macs, and a disk image |
 | Linux   | `packaging/linux/build.sh`    | An archive with an install script, and a package for Debian and Ubuntu |
 | Windows | `packaging\windows\build.ps1` | An archive, and an installer if [Inno Setup](https://jrsoftware.org/isinfo.php) is there |
 
@@ -60,7 +60,7 @@ On a Mac, `packaging/macos/build.sh --here` is the quick way to an app for yours
 ## A release
 
 1. Set the version in `Cargo.toml`, and add it to
-   `packaging/linux/io.github.lloydsato.inkr.metainfo.xml` and `CHANGELOG.md`.
+   `packaging/linux/io.github.lloydsato.openpad.metainfo.xml` and `CHANGELOG.md`.
 2. Push a tag such as `v0.2.0`. GitHub builds everything and makes a draft of a release.
 3. Look at the draft, try what is in it, and publish it.
 
@@ -69,15 +69,15 @@ are opened for the first time. Someone with an Apple Developer account can sign 
 notarize them:
 
 ```bash
-INKR_SIGN_IDENTITY="Developer ID Application: …" packaging/macos/build.sh
+OPENPAD_SIGN_IDENTITY="Developer ID Application: …" packaging/macos/build.sh
 ```
 
 ```bash
-xcrun notarytool submit dist/Inkr-*.dmg --keychain-profile inkr --wait
+xcrun notarytool submit dist/OpenPad-*.dmg --keychain-profile openpad --wait
 ```
 
 ```bash
-xcrun stapler staple dist/Inkr-*.dmg
+xcrun stapler staple dist/OpenPad-*.dmg
 ```
 
 ## The icon

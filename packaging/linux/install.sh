@@ -1,12 +1,12 @@
 #!/bin/sh
-# Installs Inkr for you alone, or for everyone with PREFIX=/usr/local (as root).
+# Installs OpenPad++ for you alone, or for everyone with PREFIX=/usr/local (as root).
 #
 #   ./install.sh            installs
 #   ./install.sh --remove   takes all of it away again. Settings and notes stay.
 set -eu
 cd "$(dirname "$0")"
 prefix=${PREFIX:-$HOME/.local}
-id=io.github.lloydsato.inkr
+id=io.github.lloydsato.openpad
 
 find bin share -type f | while read -r file; do
 	if [ "${1:-}" = --remove ]; then
@@ -20,17 +20,17 @@ find bin share -type f | while read -r file; do
 done
 
 if [ "${1:-}" = --remove ]; then
-	rmdir "$prefix/share/doc/inkr" 2>/dev/null || true
-	echo "Inkr was removed from $prefix."
+	rmdir "$prefix/share/doc/openpad" 2>/dev/null || true
+	echo "OpenPad++ was removed from $prefix."
 else
 	# Started from a menu, it is found wherever it is.
 	entry="$prefix/share/applications/$id.desktop"
-	sed "s|^Exec=inkr|Exec=\"$prefix/bin/inkr\"|" "$entry" >"$entry.new"
+	sed "s|^Exec=openpad|Exec=\"$prefix/bin/openpad\"|" "$entry" >"$entry.new"
 	mv "$entry.new" "$entry"
-	echo "Inkr was installed in $prefix."
+	echo "OpenPad++ was installed in $prefix."
 	case ":$PATH:" in
 	*":$prefix/bin:"*) ;;
-	*) echo "For the command inkr in a terminal, add $prefix/bin to your PATH." ;;
+	*) echo "For the command openpad in a terminal, add $prefix/bin to your PATH." ;;
 	esac
 fi
 if command -v update-desktop-database >/dev/null; then

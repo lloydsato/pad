@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collects the licences of everything that is built into Inkr.
+"""Collects the licences of everything that is built into OpenPad++.
 
     packaging/licenses.py Licenses.txt aarch64-apple-darwin [more targets]
 
@@ -16,7 +16,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ASSETS = ROOT / "crates" / "inkr" / "assets"
+ASSETS = ROOT / "crates" / "openpad" / "assets"
 # Licences that allow a library to be part of a program under the GPL 3.
 FINE = set(
     """0BSD Apache-2.0 Apache-2.0-WITH-LLVM-exception BSD-2-Clause BSD-3-Clause BSL-1.0
@@ -52,7 +52,7 @@ def libraries(target):
     data = json.loads(output)
     packages = {package["id"]: package for package in data["packages"]}
     nodes = {node["id"]: node for node in data["resolve"]["nodes"]}
-    start = next(id for id, package in packages.items() if package["name"] == "inkr")
+    start = next(id for id, package in packages.items() if package["name"] == "openpad")
     found, todo = set(), [start]
     while todo:
         id = todo.pop()
@@ -119,9 +119,9 @@ def main():
     lines = []
     say = lambda *parts: lines.extend(parts)
     say(
-        "Inkr contains the work of many others. Thank you!",
+        "OpenPad++ contains the work of many others. Thank you!",
         "",
-        "Inkr itself is free software under the GNU General Public License, version 3 or",
+        "OpenPad++ itself is free software under the GNU General Public License, version 3 or",
         "later. What follows are the licences of the libraries, the font and the icons",
         "that it is built with.",
     )

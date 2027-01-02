@@ -1,10 +1,10 @@
-# How Inkr is made
+# How OpenPad++ is made
 
 There are two crates, and a tiny third one for terminals on Windows:
 
-- **`inkr-core`** is everything about text. It knows nothing about windows, has no threads
+- **`openpad-core`** is everything about text. It knows nothing about windows, has no threads
   and no clock, and its tests run in seconds. It could be the engine of another editor.
-- **`inkr`** is the app: windows, drawing, keys, files. It is drawn with
+- **`openpad`** is the app: windows, drawing, keys, files. It is drawn with
   [GPUI](https://www.gpui.rs), which uses the graphics card and what each system offers:
   Metal on a Mac, Direct3D on Windows, and Vulkan on Linux, with Wayland or X11.
 
@@ -32,12 +32,12 @@ columns of shortcuts in `commands.rs`.
   after it was typed. Files are saved to a new file that then takes the place of the old one,
   and never over what another program wrote in the meantime without asking.
 - **Settings are text files.** Languages, themes, snippets and macros too. Each can be
-  changed while Inkr is running. A mistake in one is told in plain words, with its line, and
+  changed while OpenPad++ is running. A mistake in one is told in plain words, with its line, and
   costs as little as possible.
 
 ## Where to find things
 
-| In `crates/inkr-core/src`       |                                                      |
+| In `crates/openpad-core/src`       |                                                      |
 | ------------------------------- | ---------------------------------------------------- |
 | `text.rs`, `change.rs`, `history.rs` | The text, changes to it, and undoing them       |
 | `editor/`                       | What commands do with the text and the cursors       |
@@ -48,7 +48,7 @@ columns of shortcuts in `commands.rs`.
 | `transform/`, `table.rs`, `outline.rs` | Sorting, converting, columns, paths in data   |
 | `settings.rs`, `theme.rs`, `snippets.rs`, `handwritten.rs` | Files that people write themselves, and what is wrong in them |
 
-| In `crates/inkr/src`            |                                                      |
+| In `crates/openpad/src`            |                                                      |
 | ------------------------------- | ---------------------------------------------------- |
 | `workspace/`                    | A window: tabs, splits, sidebar, search, files       |
 | `editor/`                       | The view of a text: drawing, typing, the mouse       |
