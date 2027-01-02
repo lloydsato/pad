@@ -1337,13 +1337,25 @@ impl Render for Sidebar {
 
 /// How a part of a text begins, as soon as there is something to read.
 fn beginning(text: &Text, range: &Range<usize>) -> Option<String> {
+    /// More characters than a row has room for.
+    const ENOUGH: usize = 120;
     let lines = text.line_of(range.start)..=text.line_of(range.end);
     lines.take(100).find_map(|line| {
         let own = text.line_range(line);
-        let (start, end) = (range.start.max(own.start), range.end.min(own.end));
-        let content = text.slice(start..end.max(start));
-        let content: String = content.trim().chars().take(120).collect();
-        (!content.is_empty()).then_some(content)
+        let (mut at, end) = (range.start.max(own.start), range.end.min(own.end));
+        // A line can be as long as the whole file.
+        let characters = text.chars_from(at).take(10_000).take_while(|character| {
+            at += character.len_utf8();
+            at <= end
+        });
+        let characters = characters.skip_while(|character| character.is_whitespace());
+        let content: String = characters.take(ENOUGH + 1).collect();
+        let content = content.trim_end();
+        Some(match content.char_indices().nth(ENOUGH) {
+            Some((cut, _)) => format!("{}…", content[..cut].trim_end()),
+            None if content.is_empty() => return None,
+            None => content.to_owned(),
+        })
     })
 }
 
@@ -1363,6 +1375,11 @@ mod tests {
         assert_eq!(of(7..12), None);
         assert_eq!(of(27..27), None);
         let long = Text::from("é".repeat(200));
-        assert_eq!(beginning(&long, &(0..400)), Some("é".repeat(120)));
+        assert_eq!(beginning(&long, &(0..400)), Some("é".repeat(120) + "…"));
+        assert_eq!(beginning(&long, &(0..240)), Some("é".repeat(120)));
+        let words = Text::from("ab ".repeat(100));
+        assert_eq!(beginning(&words, &(0..300)).unwrap().len(), 119 + 3);
+        let blanks = Text::from(" ".repeat(200_000));
+        assert_eq!(beginning(&blanks, &(0..200_000)), None);
     }
 }

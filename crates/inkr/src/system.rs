@@ -103,7 +103,7 @@ mod mac {
         NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSMenu,
         NSPasteboard, NSPasteboardTypeString, NSView,
     };
-    use objc2_foundation::NSString;
+    use objc2_foundation::{NSDictionary, NSNumber, NSString, NSUserDefaults};
 
     use super::Asked;
 
@@ -425,6 +425,17 @@ mod mac {
         Some((app, menu))
     }
 
+    /// From version 26 on, the system puts pictures in front of the entries that
+    /// it knows, such as Copy, which leaves half of a menu with pictures and
+    /// half without. Version 27 is without them again. To be called first.
+    pub fn leave_menus_alone() {
+        let name = NSString::from_str("NSMenuEnableActionImages");
+        let no = NSNumber::new_bool(false);
+        let values = NSDictionary::from_slices(&[&*name], &[&**no as &AnyObject]);
+        // SAFETY: The system looks at this value as one that is true or not.
+        unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&values) };
+    }
+
     /// Sets the check marks of entries in the menu bar, by their titles. The
     /// toolkit can only do that by making all menus anew, and never lets go of
     /// the old ones.
@@ -515,6 +526,8 @@ mod others {
     pub fn listen(_: UnboundedSender<Asked>) {}
 
     pub fn mark_menu_items(_: &[(&str, bool)]) {}
+
+    pub fn leave_menus_alone() {}
 
     pub fn finish_menu_bar() {}
 

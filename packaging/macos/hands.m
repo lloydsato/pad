@@ -271,14 +271,34 @@ static AXUIElementRef app(const char *pid) {
 
 /// Presses the title of a menu with the mouse, as VoiceOver's way of doing it
 /// only ends when the menu does.
-static void openMenu(AXUIElementRef app, NSString *title) {
+// Menus are windows above all others. This looks for one of an app.
+static BOOL hasMenu(int pid) {
+	NSArray *windows = CFBridgingRelease(
+	    CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
+	for (NSDictionary *window in windows) {
+		if ([window[(id)kCGWindowOwnerPID] intValue] == pid &&
+		    [window[(id)kCGWindowLayer] intValue] == CGWindowLevelForKey(kCGPopUpMenuWindowLevelKey))
+			return YES;
+	}
+	return NO;
+}
+
+static void openMenu(int pid, NSString *title) {
+	AXUIElementRef app = AXUIElementCreateApplication(pid);
 	AXUIElementRef bar = (__bridge AXUIElementRef)valueOf(app, kAXMenuBarAttribute);
 	for (id item in bar ? valueOf(bar, kAXChildrenAttribute) : @[]) {
 		AXUIElementRef element = (__bridge AXUIElementRef)item;
 		if (![valueOf(element, kAXTitleAttribute) isEqual:title]) continue;
-		CGRect place = placeOf(element);
-		click(CGPointMake(CGRectGetMidX(place), CGRectGetMidY(place)), @"");
-		return;
+		// A click is lost if the menu before is still fading away.
+		for (int tries = 0; tries < 3; tries++) {
+			CGRect place = placeOf(element);
+			click(CGPointMake(CGRectGetMidX(place), CGRectGetMidY(place)), @"");
+			for (int waits = 0; waits < 20; waits++) {
+				usleep(100000);
+				if (hasMenu(pid) || [valueOf(element, kAXSelectedAttribute) boolValue]) return;
+			}
+		}
+		fail([NSString stringWithFormat:@"The menu %@ does not open", title]);
 	}
 	fail([NSString stringWithFormat:@"There is no menu %@", title]);
 }
@@ -322,7 +342,7 @@ int main(int count, const char *given[]) {
 		else if ([what isEqual:@"type"] && more == 1) type(@(rest[0]));
 		else if ([what isEqual:@"windows"] && more == 1) listWindows(atoi(rest[0]));
 		else if ([what isEqual:@"tell"] && more == 1) tell(app(rest[0]), 0);
-		else if ([what isEqual:@"menu"] && more == 2) openMenu(app(rest[0]), @(rest[1]));
+		else if ([what isEqual:@"menu"] && more == 2) openMenu(atoi(rest[0]), @(rest[1]));
 		else if ([what isEqual:@"focus"] && more == 1) {
 			id focus = valueOf(app(rest[0]), kAXFocusedUIElementAttribute);
 			if (!focus) fail(@"Nothing has the keyboard");

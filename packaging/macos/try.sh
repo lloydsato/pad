@@ -166,6 +166,8 @@ mkdir -p "$home/scripts"
 printf '#!/bin/sh\n# Puts brackets around every line.\nsed "s/.*/<&>/"\n' >"$home/scripts/In Brackets.sh"
 printf '#!/bin/sh\n# Takes its time.\nsleep 600\n' >"$home/scripts/Slow.sh"
 chmod +x "$home/scripts/"*.sh
+# Neither says what it is for, nor may it be started, but its name ends well.
+printf '# Where Homebrew is.\ncommand -v brew\n' >"$home/scripts/Homebrew.sh"
 printf 'über\r\nzwei\r\n' >"$work/notes/lines.txt"
 open -a "$app" "$work/notes/lines.txt"
 soon 5 hears "Close lines.txt"
@@ -177,6 +179,12 @@ keys return
 check "a script works on the text" soon 5 hears "In Brackets is done"
 keys cmd+s
 check "with its letters and line endings" soon 5 lines_are '<über>\r\n<zwei>\r\n'
+keys cmd+shift+p
+typed "Homebrew"
+keys return
+check "one of another kind finds more than the system has" soon 5 hears "Homebrew is done"
+keys cmd+s
+check "which is a program from elsewhere" soon 5 grep -q "/bin/brew" "$work/notes/lines.txt"
 keys cmd+shift+p
 typed "Slow"
 keys return

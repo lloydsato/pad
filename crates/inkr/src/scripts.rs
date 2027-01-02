@@ -17,7 +17,7 @@ use inkr_core::{Edit, Selections, Text, line_ending::LineEnding, storage::explai
 use crate::{
     commands::{AppCommand, MenuLine},
     macros::{folder_for, is_file_name, names},
-    programs::{Process, command_for, reason},
+    programs::{Process, command_for, not_found, reason},
 };
 
 pub fn folder(cx: &App) -> PathBuf {
@@ -176,8 +176,8 @@ These variables are set for it:
   INKR_FILE   the path of the file, if there is one
   INKR_LINE   the number of the line with the cursor, counted from 1
 
-On macOS and Linux a script has to be executable (chmod +x). On Windows, its
-first line (#!) or the end of its name says which program it is for.
+The first line of a script (#!) or the end of its name says which program it is
+for.
 ";
 
 // ----- running them ----------------------------------------------------------------
@@ -459,6 +459,10 @@ fn run(program: &Path, text: &str, input: &Input, stage: &Shared) -> Result<Stri
         let complaints = complaints.map(Reader::finish).unwrap_or_default();
         let complaints = String::from_utf8_lossy(&complaints);
         let first = complaints.lines().find(|line| !line.trim().is_empty());
+        let problem = first.and_then(|line| not_found(program, status.code(), line));
+        if let Some(problem) = problem {
+            return Err(format!("{title} {problem}"));
+        }
         return Err(match first {
             Some(line) => format!("{title} failed: {}", line.trim()),
             None => format!("{title} failed"),
@@ -615,29 +619,66 @@ mod tests {
     #[test]
     fn scripts_that_fail_say_why() {
         let folder = tempfile::tempdir().unwrap();
-        script(
-            folder.path(),
-            "bad.sh",
-            "#!/bin/sh\necho 'no such thing' >&2\nexit 3\n",
-        );
-        std::fs::write(folder.path().join("plain.sh"), "#!/bin/sh\n").unwrap();
-        script(folder.path(), "odd.txt", "echo\n");
-        script(folder.path(), "lost.sh", "#!/no/such/thing -x\n");
-        script(folder.path(), "theirs.sh", "#!/bin/sh\r\ncat\r\n");
-        let run = |name: &str| run_on(folder.path(), name, &whole("x")).unwrap_err();
-        assert_eq!(run("bad.sh"), "bad failed: no such thing");
+        let fails = |name: &str, source: &str| {
+            script(folder.path(), name, source);
+            run_on(folder.path(), name, &whole("x")).unwrap_err()
+        };
         assert_eq!(
-            run("plain.sh"),
-            "plain is not executable. “chmod +x” makes it so"
+            fails("bad.sh", "#!/bin/sh\necho 'no such thing' >&2\nexit 3\n"),
+            "bad failed: no such thing"
         );
-        assert!(run("odd.txt").starts_with("odd does not say which program it is for."));
+        assert!(
+            fails("odd.txt", "echo\n").starts_with("odd does not say which program it is for.")
+        );
         assert_eq!(
-            run("lost.sh"),
+            fails("lost.sh", "#!/no/such/thing -x\n"),
             "lost needs “/no/such/thing”, which is not on this computer"
         );
-        assert!(run("theirs.sh").starts_with("theirs has the line endings of Windows"));
+        assert_eq!(
+            fails("gone", "#!/usr/bin/env no-such-thing\n"),
+            "gone needs “no-such-thing”, which is not on this computer"
+        );
+        assert!(
+            fails("theirs.sh", "#!/bin/sh\r\ncat\r\n")
+                .starts_with("theirs has the line endings of Windows")
+        );
+        assert_eq!(
+            fails("other.cmd", "@echo off\r\n"),
+            "other is for the command line of Windows"
+        );
+        // A program, and nobody may start it.
+        std::fs::write(folder.path().join("made"), "\u{7f}ELF\0\0").unwrap();
+        let run = |name: &str| run_on(folder.path(), name, &whole("x")).unwrap_err();
+        assert_eq!(
+            run("made"),
+            "made is not executable. “chmod +x” makes it so"
+        );
         assert!(run("none.sh").starts_with("none could not be started"));
         assert!(run("../bad.sh").starts_with("There is no script"));
+    }
+
+    /// Nobody has to know about first lines and permissions.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_a_name_says_what_it_is_for() {
+        let folder = tempfile::tempdir().unwrap();
+        let result = |name: &str, source: &str| {
+            std::fs::write(folder.path().join(name), source).unwrap();
+            result_of(folder.path(), name, "x")
+        };
+        assert_eq!(result("a.sh", "tr x y\n"), "y");
+        assert_eq!(result("b.sh", "#!/bin/sh\ntr x z\n"), "z");
+        assert_eq!(result("c.txt", "\u{feff}#!/bin/sh\ntr x w\n"), "w");
+        let has_python = std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_ok();
+        if has_python {
+            let source = "import sys\r\nsys.stdout.write(sys.stdin.read() * 2)\r\n";
+            assert_eq!(result("d.py", source), "xx");
+            let source = format!("#!/usr/bin/env python3\r\n{source}");
+            assert_eq!(result("e.py", &source), "xx");
+        }
     }
 
     /// Every program gets to know for a moment what this one is writing to.

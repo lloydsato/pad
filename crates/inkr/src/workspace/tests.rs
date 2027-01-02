@@ -10,7 +10,7 @@ use gpui::{
 use inkr_core::{command::Motion, document::Document, editor::Times, storage, syntax::Highlighter};
 use tempfile::TempDir;
 
-use super::{AppCommand as A, files::open_buffer, *};
+use super::{AppCommand as A, *};
 use crate::{
     commands::{self, What},
     instance::Done,
@@ -355,6 +355,14 @@ impl Bench {
 
     fn text(&mut self) -> String {
         self.with_view(|view, _, cx| view.text(cx).to_string())
+    }
+
+    /// The document of the tab in front.
+    fn buffer(&mut self) -> Entity<Buffer> {
+        let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
+            workspace.active_buffer().expect("no text is open")
+        };
+        self.window.update(&mut self.cx, look).unwrap()
     }
 
     fn names(&mut self) -> Vec<String> {
@@ -747,24 +755,18 @@ fn closing_a_window_waits_for_the_answer(cx: &mut TestAppContext) {
 #[gpui::test]
 fn what_was_open_is_not_found_again(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
-    let held = |bench: &mut Bench| {
-        let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
-            workspace.active_buffer().expect("no text is open")
-        };
-        bench.window.update(&mut bench.cx, look).unwrap()
-    };
     bench.open("prose.md");
     bench.edit(Command::Insert("unsaved ".into()));
-    let first = held(&mut bench);
+    let first = bench.buffer();
     // The last window takes nothing with it.
     bench.run(A::CloseWindow);
     bench.find_window();
     assert!(bench.text().starts_with("unsaved "));
-    let second = held(&mut bench);
+    let second = bench.buffer();
     assert_ne!(first, second);
     bench.open("prose.md");
     assert_eq!(bench.names(), ["prose.md"]);
-    assert_eq!(held(&mut bench), second);
+    assert_eq!(bench.buffer(), second);
     // What becomes of the one from before is of no interest.
     bench.edit(Command::Insert("more ".into()));
     bench.wait(3000);
@@ -791,8 +793,8 @@ fn who_waits_for_a_file_goes_on_when_it_is_closed(cx: &mut TestAppContext) {
         };
         bench.cx.update(|cx| open_files(vec![wish], cx));
         bench.settle();
-        let buffer = bench.cx.update(|cx| open_buffer(&path, cx));
-        assert!(buffer.is_some() && waiting.strong_count() > 0);
+        let buffer = bench.buffer();
+        assert!(waiting.strong_count() > 0);
         bench.run(command);
         // Even if something still holds on to it.
         assert_eq!(waiting.strong_count(), 0);

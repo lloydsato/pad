@@ -51,8 +51,8 @@ const NO_PROGRAM: &str = "does not say which program it is for. Its first line c
 /// How to start a script. If that is not possible, says what is wrong with it,
 /// to go on after its name.
 pub fn command_for(script: &Path) -> Result<Command, String> {
-    #[cfg(not(windows))]
-    return Ok(Command::new(script));
+    #[cfg(unix)]
+    return unix::command_for(script);
     #[cfg(windows)]
     windows::command_for(script)
 }
@@ -63,35 +63,36 @@ pub fn reason(script: &Path, error: &io::Error) -> Option<String> {
     if !cfg!(unix) {
         return None;
     }
-    let start = start_of(script);
-    let program = start
-        .strip_prefix("#!")
-        .and_then(|rest| rest.lines().next());
     /// The system does not know what to do with it.
     const NO_PROGRAM_IN_IT: i32 = 8;
     match error.kind() {
         io::ErrorKind::PermissionDenied => {
             Some("is not executable. “chmod +x” makes it so".to_owned())
         }
-        io::ErrorKind::NotFound if script.exists() => Some(match program {
-            // The system takes the sign at the end for a part of the name.
-            Some(_) if start.lines().count() > 0 && has_windows_line(&start) => {
-                "has the line endings of Windows, but needs those of macOS and Linux (LF)"
-                    .to_owned()
-            }
-            Some(program) => missing(program.split_whitespace().next().unwrap_or_default()),
-            None => NO_PROGRAM.to_owned(),
-        }),
+        io::ErrorKind::NotFound if script.exists() => {
+            let start = start_of(script);
+            let line = start.lines().next().unwrap_or_default();
+            let program = line.trim_start_matches("#!").split_whitespace().next();
+            Some(missing(program.unwrap_or_default()))
+        }
         _ if error.raw_os_error() == Some(NO_PROGRAM_IN_IT) => Some(NO_PROGRAM.to_owned()),
         _ => None,
     }
 }
 
-fn has_windows_line(start: &str) -> bool {
-    start
-        .split('\n')
-        .next()
-        .is_some_and(|line| line.ends_with('\r'))
+/// The same, if the system started `env` instead, which then did not find what
+/// the script is for.
+pub fn not_found(script: &Path, code: Option<i32>, complaint: &str) -> Option<String> {
+    const NOT_FOUND: i32 = 127;
+    let (who, _) = complaint.split_once(':')?;
+    if code != Some(NOT_FOUND) || !Path::new(who).ends_with("env") {
+        return None;
+    }
+    let name = script.file_name().unwrap_or_default().to_string_lossy();
+    match Starter::of(&name, &start_of(script)) {
+        Some(Starter::Program(program, _)) if complaint.contains(program) => Some(missing(program)),
+        _ => None,
+    }
 }
 
 fn missing(program: &str) -> String {
@@ -104,23 +105,20 @@ fn start_of(script: &Path) -> String {
     if let Ok(file) = std::fs::File::open(script) {
         let _ = file.take(512).read_to_end(&mut start);
     }
-    let start = String::from_utf8_lossy(&start);
-    start.trim_start_matches('\u{feff}').to_owned()
+    String::from_utf8_lossy(&start).into_owned()
 }
 
-/// How a script is started on Windows, where nothing looks into it for that.
-#[cfg(any(windows, test))]
+/// How a script is started, where the system does not know it by itself.
 #[derive(Debug, PartialEq, Eq)]
 enum Starter<'s> {
     /// By its name, because it is a program itself.
     Itself,
-    /// By the system's own command line.
+    /// By the command line of Windows.
     Batch,
     /// By a program, which gets a few words before the name of the script.
     Program(&'s str, Vec<&'s str>),
 }
 
-#[cfg(any(windows, test))]
 impl<'s> Starter<'s> {
     fn of(name: &str, start: &'s str) -> Option<Self> {
         let ending = name.rsplit_once('.').map(|(_, ending)| ending);
@@ -135,8 +133,9 @@ impl<'s> Starter<'s> {
             let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
             name.trim_end_matches(".exe")
         };
-        let line = start.lines().next().unwrap_or_default();
-        let line = line.strip_prefix("#!").unwrap_or_default();
+        let line = start.trim_start_matches('\u{feff}').lines().next();
+        let line = line.and_then(|line| line.strip_prefix("#!"));
+        let line = line.unwrap_or_default();
         let mut words = line.split_whitespace();
         let mut program = words.next().map(name);
         if program == Some("env") {
@@ -163,9 +162,15 @@ impl<'s> Starter<'s> {
     }
 }
 
-/// What a program is called on Windows, the best one first.
-#[cfg(any(windows, test))]
+/// What a program is called here, the best one first.
 fn names_of(program: &str) -> Vec<&str> {
+    if cfg!(unix) {
+        return match program {
+            "python" => vec!["python3", "python"],
+            "powershell" => vec!["pwsh"],
+            _ => vec![program],
+        };
+    }
     match program {
         // The first one knows by itself which version a script is for.
         _ if program.starts_with("python") => vec!["py", "python", "python3"],
@@ -173,6 +178,100 @@ fn names_of(program: &str) -> Vec<&str> {
         "powershell" => vec!["powershell", "pwsh"],
         "sh" | "dash" => vec!["sh", "bash"],
         _ => vec![program],
+    }
+}
+
+#[cfg(unix)]
+mod unix {
+    use std::{
+        env,
+        ffi::OsString,
+        os::unix::fs::PermissionsExt,
+        path::{Path, PathBuf},
+        process::Command,
+    };
+
+    use super::{NO_PROGRAM, Starter, missing, names_of, start_of};
+
+    pub fn command_for(script: &Path) -> Result<Command, String> {
+        let path = search_path();
+        let mut command = known_to_the_system(script).map_or_else(
+            || by_its_program(script, &path),
+            |()| Ok(Command::new(script)),
+        )?;
+        command.env("PATH", path);
+        Ok(command)
+    }
+
+    /// The system itself looks at the first line of what is executable.
+    fn known_to_the_system(script: &Path) -> Option<()> {
+        let start = start_of(script);
+        let line = start.split('\n').next().unwrap_or_default();
+        let says_it = line.starts_with("#!") && !line.ends_with('\r') && is_executable(script);
+        let is_text = !start.contains('\0');
+        (says_it || !is_text || !script.exists()).then_some(())
+    }
+
+    fn by_its_program(script: &Path, path: &OsString) -> Result<Command, String> {
+        let name = script.file_name().unwrap_or_default().to_string_lossy();
+        let start = start_of(script);
+        match Starter::of(&name, &start).ok_or(NO_PROGRAM)? {
+            Starter::Itself => Ok(Command::new(script)),
+            Starter::Batch => Err("is for the command line of Windows".to_owned()),
+            Starter::Program(name, before) => {
+                let has_windows_line = start.lines().count() > 0 && start.contains("\r\n");
+                // Others take both kinds of line endings.
+                if has_windows_line && name.ends_with("sh") && name != "pwsh" {
+                    return Err("has the line endings of Windows, but needs those of macOS \
+                                and Linux (LF)"
+                        .to_owned());
+                }
+                let line = start.trim_start_matches('\u{feff}').lines().next();
+                let written = line.and_then(|line| line.strip_prefix("#!"));
+                let written = written.and_then(|line| line.split_whitespace().next());
+                let written = written.map(PathBuf::from).filter(|file| {
+                    file.is_absolute() && !file.ends_with("env") && is_executable(file)
+                });
+                let program = written.or_else(|| {
+                    names_of(name).into_iter().find_map(|name| {
+                        let mut files = env::split_paths(path).map(|folder| folder.join(name));
+                        files.find(|file| is_executable(file))
+                    })
+                });
+                let mut command = Command::new(program.ok_or_else(|| missing(name))?);
+                command.args(before).arg(script);
+                Ok(command)
+            }
+        }
+    }
+
+    fn is_executable(file: &Path) -> bool {
+        let about = file.metadata();
+        about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
+    }
+
+    /// Where programs are. What is opened from the Dock of a Mac only gets to
+    /// know those of the system, so this adds where others usually are.
+    fn search_path() -> OsString {
+        let path = env::var_os("PATH").unwrap_or_default();
+        if !cfg!(target_os = "macos") {
+            return path;
+        }
+        let known: Vec<PathBuf> = env::split_paths(&path).collect();
+        let mut more: Vec<PathBuf> = ["/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"]
+            .map(PathBuf::from)
+            .into();
+        if let Some(home) = dirs::home_dir() {
+            more.extend([".local/bin", ".cargo/bin"].map(|folder| home.join(folder)));
+        }
+        // Installers write into these files where they put something.
+        let files = std::fs::read_dir("/etc/paths.d").into_iter().flatten();
+        for file in files.flatten() {
+            let lines = std::fs::read_to_string(file.path()).unwrap_or_default();
+            more.extend(lines.lines().map(PathBuf::from));
+        }
+        more.retain(|folder| folder.is_dir() && !known.contains(folder));
+        env::join_paths(more.into_iter().chain(known)).unwrap_or(path)
     }
 }
 
@@ -321,6 +420,7 @@ mod tests {
             ),
             ("a", "#!/usr/bin/env LANG=C perl -w\n", "perl -w"),
             ("a", "#!C:\\Python\\python.exe -u\n", "python -u"),
+            ("a", "\u{feff}#!/bin/sh\n", "sh "),
             ("a.ps1", "#!/usr/bin/env powershell\n", "powershell "),
             // By the end of their name.
             ("a.ps1", "# Sorts it\n", "pwsh "),
@@ -337,7 +437,8 @@ mod tests {
         ] {
             assert_eq!(program(name, start), expected, "{name}: {start}");
         }
-        assert_eq!(names_of("python3.11")[0], "py");
+        let python = if cfg!(windows) { "py" } else { "python3.11" };
+        assert_eq!(names_of("python3.11")[0], python);
         assert_eq!(names_of("node"), ["node"]);
     }
 }

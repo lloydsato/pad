@@ -162,6 +162,7 @@ fn run(folder: PathBuf, claim: Claim, request: Request) {
     let incoming = instance::listen(&folder, &claim);
     let application = gpui_platform::application().with_assets(assets::Assets);
     let (sender, asked) = mpsc::unbounded();
+    system::leave_menus_alone();
     // Files that the system hands over, at the start or at any time later.
     let (opener, opened) = mpsc::unbounded();
     application.on_open_urls(move |urls| {

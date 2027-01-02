@@ -45,10 +45,11 @@ file in the folder `macros`, where it can be read and changed:
 ## Scripts
 
 Any program can be a command of Inkr. Put it into the folder `scripts` (**Open Scripts
-Folder** makes it), and it is in the menu *Tools → Scripts* and in the command palette. On
-macOS and Linux it has to be executable. On Windows, its first line or the end of its name
-says what it is for: PowerShell, the command line, or Python, Node, Ruby, Perl and others
-that are installed. Scripts for `sh` work there with [Git](https://git-scm.com).
+Folder** makes it), and it is in the menu *Tools → Scripts* and in the command palette. Its
+first line or the end of its name says what it is for: a shell, Python, Node, Ruby, Perl,
+PowerShell and others that are installed. On Windows that can be the command line too, and
+scripts for `sh` work there with [Git](https://git-scm.com). On a Mac, programs from
+[Homebrew](https://brew.sh) are found.
 
 It gets the selected text on its standard input, or all of it if nothing is selected. What
 it writes to its standard output takes the place of that text, as one step to undo. What it
