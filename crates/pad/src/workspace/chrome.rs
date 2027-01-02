@@ -1866,7 +1866,7 @@ fn window_buttons(buttons: &[WindowButton], window: &Window, cx: &App) -> Option
     let buttons = buttons.iter().map(|kind| match kind {
         WindowButton::Minimize => button("window-minimize", Icon::Minus, "Minimize")
             .window_control_area(WindowControlArea::Min)
-            .on_press(|_, window, _| window.minimize_window()),
+            .on_press(|_, window, _| frame::on_screen(window, |window| window.minimize_window())),
         WindowButton::Maximize if is_full => {
             button("window-maximize", Icon::Copy, "Exit Full Screen").on_press(|_, window, cx| {
                 window.dispatch_action(Box::new(Do(AppCommand::FullScreen)), cx);
@@ -1879,7 +1879,7 @@ fn window_buttons(buttons: &[WindowButton], window: &Window, cx: &App) -> Option
             };
             button("window-maximize", icon, label)
                 .window_control_area(WindowControlArea::Max)
-                .on_press(|_, window, _| window.zoom_window())
+                .on_press(|_, window, _| frame::on_screen(window, |window| window.zoom_window()))
         }
         WindowButton::Close => button("window-close", Icon::Close, "Close")
             .window_control_area(WindowControlArea::Close)

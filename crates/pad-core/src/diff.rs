@@ -48,12 +48,27 @@ pub struct Ignore {
 /// The same as [`hunks`], leaving out lines that differ only in ways that are
 /// to be ignored.
 pub fn hunks_ignoring(base: &Text, current: &Text, ignore: Ignore) -> Vec<Hunk> {
-    if ignore == Ignore::default() {
-        return hunks(base, current);
+    let all = |text: &Text| 0..text.line_count();
+    hunks_between(base, all(base), current, all(current), usize::MAX, ignore)
+}
+
+/// The same for some of the lines.
+fn hunks_between(
+    base: &Text,
+    base_lines: Range<usize>,
+    current: &Text,
+    current_lines: Range<usize>,
+    limit: usize,
+    ignore: Ignore,
+) -> Vec<Hunk> {
+    let is_large = base_lines.len().max(current_lines.len()) > limit;
+    if ignore == Ignore::default() || is_large {
+        return hunks_within(base, base_lines, current, current_lines, limit);
     }
-    let plain = |text: &Text| -> Text {
-        let mut result = String::with_capacity(text.len());
-        for (index, line) in text.lines().enumerate() {
+    let plain = |text: &Text, lines: &Range<usize>| -> Text {
+        let mut result = String::new();
+        let lines = text.lines_from(lines.start).take(lines.len());
+        for (index, line) in lines.enumerate() {
             if index > 0 {
                 result.push('\n');
             }
@@ -68,7 +83,20 @@ pub fn hunks_ignoring(base: &Text, current: &Text, ignore: Ignore) -> Vec<Hunk> 
         }
         Text::from(result)
     };
-    hunks(&plain(base), &plain(current))
+    let (old, new) = (plain(base, &base_lines), plain(current, &current_lines));
+    let found = hunks_within(
+        &old,
+        0..base_lines.len(),
+        &new,
+        0..current_lines.len(),
+        limit,
+    );
+    let down = |lines: Range<usize>, by: usize| lines.start + by..lines.end + by;
+    let found = found.into_iter().map(|hunk| Hunk {
+        base: down(hunk.base, base_lines.start),
+        current: down(hunk.current, current_lines.start),
+    });
+    found.collect()
 }
 
 /// The edit that makes lines of one text the same as lines of another, as when
@@ -176,42 +204,40 @@ fn hunks_within(
         .collect()
 }
 
-/// Which lines differ from some earlier version, kept up to date while typing.
+/// Which lines differ between two texts, kept up to date while they are edited.
 ///
 /// Lines outside the hunks are known to be the same, so an edit only needs the
 /// hunk it falls in compared again.
 #[derive(Clone, Debug, Default)]
-pub struct DiffTracker {
-    base: Text,
+pub struct Differences {
     hunks: Vec<Hunk>,
     /// For every hunk, whether it was edited since it was compared. Some of its
     /// lines may be the same then.
     rough: Vec<bool>,
 }
 
-impl DiffTracker {
-    /// Starts from a text that is the same as its base.
-    pub fn same(base: Text) -> Self {
-        Self {
-            base,
-            hunks: Vec::new(),
-            rough: Vec::new(),
-        }
-    }
-
-    pub fn new(base: Text, current: &Text) -> Self {
-        let hunks = hunks(&base, current);
+impl Differences {
+    /// Starts from everything that differs.
+    pub fn new(hunks: Vec<Hunk>) -> Self {
         let rough = vec![false; hunks.len()];
-        Self { base, hunks, rough }
-    }
-
-    pub fn base(&self) -> &Text {
-        &self.base
+        Self { hunks, rough }
     }
 
     pub fn hunks(&self) -> &[Hunk] {
         debug_assert!(!self.rough.contains(&true), "nobody compared the texts");
         &self.hunks
+    }
+
+    /// Follows an edit of the base.
+    pub fn apply_change_to_base(&mut self, changes: &ChangeSet) {
+        let turn = |hunks: &mut Vec<Hunk>| {
+            for hunk in hunks {
+                std::mem::swap(&mut hunk.base, &mut hunk.current);
+            }
+        };
+        turn(&mut self.hunks);
+        self.apply_change(changes);
+        turn(&mut self.hunks);
     }
 
     /// Follows an edit, but leaves it to [`Self::compare`] to find out what
@@ -270,27 +296,81 @@ impl DiffTracker {
         self.rough.push(is_rough);
     }
 
-    /// Compares what was edited since the last time. `text` is the document as
-    /// it is now.
-    pub fn compare(&mut self, text: &Text) {
+    /// Compares what was edited since the last time, in the texts as they are
+    /// now. Returns where that was, from the end to the start, and what differs
+    /// there.
+    pub fn compare(
+        &mut self,
+        base: &Text,
+        current: &Text,
+        ignore: Ignore,
+    ) -> Vec<(Hunk, Vec<Hunk>)> {
+        let mut again = Vec::new();
         for index in (0..self.hunks.len()).rev() {
             if !self.rough[index] {
                 continue;
             }
-            let Hunk { base, current } = self.hunks[index].clone();
-            let found = hunks_within(&self.base, base, text, current, REFINE_LIMIT);
+            let place = self.hunks[index].clone();
+            let (old, new) = (place.base.clone(), place.current.clone());
+            let found = hunks_between(base, old, current, new, REFINE_LIMIT, ignore);
             self.rough
                 .splice(index..=index, found.iter().map(|_| false));
-            self.hunks.splice(index..=index, found);
+            self.hunks.splice(index..=index, found.iter().cloned());
+            again.push((place, found));
         }
+        again
+    }
+}
+
+/// Which lines differ from some earlier version, kept up to date while typing.
+#[derive(Clone, Debug, Default)]
+pub struct DiffTracker {
+    base: Text,
+    differences: Differences,
+}
+
+impl DiffTracker {
+    /// Starts from a text that is the same as its base.
+    pub fn same(base: Text) -> Self {
+        Self {
+            base,
+            differences: Differences::default(),
+        }
+    }
+
+    pub fn new(base: Text, current: &Text) -> Self {
+        let differences = Differences::new(hunks(&base, current));
+        Self { base, differences }
+    }
+
+    pub fn base(&self) -> &Text {
+        &self.base
+    }
+
+    pub fn hunks(&self) -> &[Hunk] {
+        self.differences.hunks()
+    }
+
+    /// Follows an edit, but leaves it to [`Self::compare`] to find out what
+    /// differs in the lines it touched.
+    pub fn apply_change(&mut self, changes: &ChangeSet) {
+        self.differences.apply_change(changes);
+    }
+
+    /// Compares what was edited since the last time. `text` is the document as
+    /// it is now.
+    pub fn compare(&mut self, text: &Text) {
+        self.differences
+            .compare(&self.base, text, Ignore::default());
     }
 
     /// The hunk covering a line, or a removal right above it.
     pub fn hunk_at(&self, line: usize) -> Option<&Hunk> {
-        let index = self.hunks.partition_point(|hunk| {
+        let hunks = self.hunks();
+        let index = hunks.partition_point(|hunk| {
             hunk.current.end < line || (hunk.current.end == line && !hunk.is_removal())
         });
-        self.hunks
+        hunks
             .get(index)
             .filter(|hunk| hunk.current.contains(&line) || hunk.current.start == line)
     }
@@ -434,16 +514,26 @@ mod tests {
         assert_eq!(tracker.hunks(), []);
     }
 
-    /// Hunks must always account for every difference, whatever was edited.
+    /// Hunks must always account for every difference, whatever was edited in
+    /// one text or the other.
     #[test]
     fn hunks_stay_true_through_random_edits() {
-        let pieces = ["a\n", "b\n", "c", "\n", "", "d\r\n", "\r", "a\nb\nc\n"];
+        let pieces = ["a\n", "b\n", "c", "\n", "", "D \r\n", "\r", "a\nB\nc\n"];
         let mut rng = Rng::new(5);
-        for round in 0..300 {
-            let base: String = (0..rng.below(30)).map(|_| *rng.pick(&pieces)).collect();
-            let mut text = Text::from(base.as_str());
-            let mut tracker = DiffTracker::same(text.clone());
+        for round in 0..600 {
+            let text: String = (0..rng.below(30)).map(|_| *rng.pick(&pieces)).collect();
+            let text = Text::from(text.as_str());
+            let mut texts = [text.clone(), text];
+            let mut differences = Differences::default();
+            // The change marks only know edits of one text, and ignore nothing.
+            let has_both = round % 2 == 0;
+            let ignore = Ignore {
+                blanks: has_both && rng.below(2) == 0,
+                case: has_both && rng.below(2) == 0,
+            };
             for step in 0..25 {
+                let side = if has_both { rng.below(2) } else { 1 };
+                let text = &mut texts[side];
                 let mut edits = Vec::new();
                 let mut position = 0;
                 for _ in 0..1 + rng.below(3) {
@@ -453,18 +543,21 @@ mod tests {
                     position = end;
                 }
                 edits.dedup_by(|b, a| b.range.start <= a.range.end);
-                let (_, changes) = Transaction::new(edits).apply(&mut text);
-                tracker.apply_change(&changes);
+                let (_, changes) = Transaction::new(edits).apply(text);
+                match side {
+                    0 => differences.apply_change_to_base(&changes),
+                    _ => differences.apply_change(&changes),
+                }
                 // Several changes may come before anybody looks.
                 if rng.below(3) == 0 {
                     continue;
                 }
-                tracker.compare(&text);
+                let [base, text] = &texts;
+                differences.compare(base, text, ignore);
 
-                let base = tracker.base();
                 let mut rebuilt: Vec<String> = Vec::new();
                 let mut line = 0;
-                for hunk in tracker.hunks() {
+                for hunk in differences.hunks() {
                     assert!(!(hunk.base.is_empty() && hunk.current.is_empty()));
                     while line < hunk.base.start {
                         rebuilt.push(base.line(line).into_owned());
@@ -478,8 +571,12 @@ mod tests {
                     rebuilt.push(base.line(line).into_owned());
                     line += 1;
                 }
-                let actual: Vec<String> = text.lines().map(|l| l.into_owned()).collect();
-                assert_eq!(rebuilt, actual, "round {round}, step {step}");
+                let rebuilt = Text::from(rebuilt.join("\n"));
+                let actual = text.lines().map(Cow::into_owned).collect::<Vec<_>>();
+                let actual = Text::from(actual.join("\n"));
+                assert_eq!(rebuilt.line_count(), actual.line_count());
+                let rest = hunks_ignoring(&rebuilt, &actual, ignore);
+                assert_eq!(rest, [], "round {round}, step {step}");
             }
         }
     }

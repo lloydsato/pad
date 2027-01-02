@@ -467,6 +467,70 @@ fn a_comparison_has_one_place(cx: &mut TestAppContext) {
     assert_eq!(bench.names(), [""; 0]);
 }
 
+/// Both texts of the comparison in front.
+fn compared(bench: &mut Bench) -> [String; 2] {
+    let texts = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let tab = workspace.active_tab().expect("nothing is open");
+        let Content::Compare(view) = &tab.content else {
+            panic!("it is no comparison");
+        };
+        let sides = view.read(cx).sides();
+        sides
+            .each_ref()
+            .map(|side| side.read(cx).text(cx).to_string())
+    };
+    bench.window.update(&mut bench.cx, texts).unwrap()
+}
+
+/// Whatever is done to one side or the other, and however quickly: lines that
+/// are the same are next to each other, and a difference that is carried over
+/// is the one that is there.
+#[gpui::test(iterations = 30)]
+fn differences_follow_every_edit(cx: &mut TestAppContext) {
+    const LINES: [&str; 6] = ["a\n", "b\n", "\n", "  c\n", "C\n", "d"];
+    let rng = cx.executor().rng();
+    let pick = move |count: usize| rng.random_range(0..count);
+    let mut bench = Bench::new(cx);
+    let folder = bench.files.path().to_owned();
+    for name in ["left.txt", "right.txt"] {
+        let text: String = (0..pick(30)).map(|_| LINES[pick(6)]).collect();
+        fs::write(folder.join(name), text).unwrap();
+        bench.open(name);
+    }
+    bench.run(A::CompareWithFile);
+    let left = folder.join("left.txt");
+    bench
+        .cx
+        .simulate_path_prompt_response(|_| Some(vec![left.clone()]));
+    bench.settle();
+    for _ in 0..60 {
+        match pick(10) {
+            0 => bench.run(A::OtherSide),
+            1 => bench.run(A::UseLeftSide),
+            2 => bench.run(A::UseRightSide),
+            3 => bench.wait(100 * pick(5) as u64),
+            4 => bench.edit(Command::Undo),
+            5 | 6 => {
+                let length = bench.text().len();
+                let (start, end) = (pick(length + 1), pick(length + 1));
+                bench.select(&[start.min(end)..start.max(end).min(start.min(end) + 9)]);
+            }
+            _ => bench.edit(Command::Insert(LINES[pick(6)].into())),
+        }
+        bench.check();
+    }
+    // One after the other, as quickly as a key can be pressed.
+    let before = compared(&mut bench);
+    for _ in 0..100 {
+        bench.edit(Command::Move(Motion::NextChange));
+        bench.run(A::UseLeftSide);
+        bench.check();
+    }
+    let [left, right] = compared(&mut bench);
+    assert_eq!(left, before[0]);
+    assert_eq!(right, left);
+}
+
 /// What the form for searching in files asks before it replaces.
 fn asked(bench: &mut Bench) -> (String, String) {
     bench.wait(300);
@@ -618,13 +682,29 @@ fn files_come_in_the_order_of_asking(cx: &mut TestAppContext) {
     assert_eq!(bench.active_name(), "main.rs");
     assert_eq!(bench.line_of_caret(), 3);
 
-    // Behind the active one, and one that is open already stays where it is.
+    // The new ones stay together behind the active one. Another is open already,
+    // and may have been asked for by way of a link.
+    let prose = other_name_of(prose);
     let wishes = [table, prose, empty].map(|path| wish(path, None));
     bench.cx.update(|cx| open_from_outside(wishes.into(), cx));
     bench.settle();
-    let order = ["main.rs", "table.csv", "data.json", "prose.md", "empty.txt"];
+    let order = ["main.rs", "table.csv", "empty.txt", "data.json", "prose.md"];
     assert_eq!(bench.names(), order);
     assert_eq!(bench.active_name(), "empty.txt");
+}
+
+/// The same file through a link to its folder.
+#[cfg(unix)]
+fn other_name_of(path: PathBuf) -> PathBuf {
+    let folder = path.parent().unwrap();
+    let link = folder.join("link");
+    std::os::unix::fs::symlink(folder, &link).unwrap();
+    link.join(path.file_name().unwrap())
+}
+
+#[cfg(not(unix))]
+fn other_name_of(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// Files that are only looked at, one after the other, faster than they can be

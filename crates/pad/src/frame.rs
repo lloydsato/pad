@@ -34,6 +34,14 @@ fn margin() -> f32 {
     *MARGIN.get().unwrap_or(&REACH)
 }
 
+/// Does what only a system with a screen can do to a window. The one for tests
+/// stops at that.
+pub fn on_screen(window: &mut Window, act: impl FnOnce(&mut Window)) {
+    if cfg!(not(test)) {
+        act(window);
+    }
+}
+
 /// Moves a window that is dragged by its title bar. A press alone does nothing:
 /// the system would take the mouse over, and a click would never end.
 #[derive(Clone, Default)]
@@ -48,12 +56,10 @@ impl Grip {
             .on_mouse_down(MouseButton::Right, |event, window, _| {
                 // Windows has the menu for its windows there by itself, and a
                 // Mac has none.
-                if cfg!(all(
-                    any(target_os = "linux", target_os = "freebsd"),
-                    not(test)
-                )) && window.window_controls().window_menu
+                if cfg!(any(target_os = "linux", target_os = "freebsd"))
+                    && window.window_controls().window_menu
                 {
-                    window.show_window_menu(event.position);
+                    on_screen(window, |window| window.show_window_menu(event.position));
                 }
             })
             .on_mouse_down(MouseButton::Left, move |event, window, _| {
@@ -61,10 +67,10 @@ impl Grip {
                 if event.click_count == 2 {
                     // What this does is a setting on macOS. Windows does it
                     // before the app hears of the press.
-                    match cfg!(target_os = "macos") {
+                    on_screen(window, |window| match cfg!(target_os = "macos") {
                         true => window.titlebar_double_click(),
                         false => window.zoom_window(),
-                    }
+                    });
                 }
             })
     }
@@ -78,7 +84,7 @@ impl Grip {
             move |_, (), window, _| {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                     if phase == DispatchPhase::Capture && moved.take() && event.dragging() {
-                        window.start_window_move();
+                        on_screen(window, |window| window.start_window_move());
                     }
                 });
                 window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| released.set(false));

@@ -34,7 +34,9 @@ const WORDS_LIMIT: usize = 400;
 pub struct CompareView {
     sides: [Entity<EditorView>; 2],
     active: usize,
-    hunks: Vec<Hunk>,
+    differences: diff::Differences,
+    /// The revisions of the two texts that they are about.
+    seen: [u64; 2],
     chosen: Option<usize>,
     ignore: Ignore,
     is_ready: bool,
@@ -76,7 +78,7 @@ impl CompareView {
             let buffer = side.read(cx).buffer.clone();
             subscriptions.push(cx.subscribe(&buffer, |this, _, event, cx| {
                 if matches!(event, crate::buffer::BufferEvent::Edited) {
-                    this.compare(Duration::from_millis(60), false, cx);
+                    this.follow(cx);
                 }
                 cx.notify();
             }));
@@ -84,7 +86,8 @@ impl CompareView {
         let mut view = Self {
             sides,
             active: 1,
-            hunks: Vec::new(),
+            differences: diff::Differences::default(),
+            seen: [0; 2],
             chosen: None,
             ignore: Ignore::default(),
             is_ready: false,
@@ -121,12 +124,13 @@ impl CompareView {
     /// Makes the other side like this one where the caret is, or else at the
     /// difference that was gone to last.
     pub fn take_side(&mut self, from: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.follow(cx);
         let line = {
             let side = self.sides[self.active].read(cx);
             let text = side.text(cx);
             text.line_of(side.selections().primary().head.min(text.len()))
         };
-        let here = self.hunks.iter().position(|hunk| {
+        let here = self.hunks().iter().position(|hunk| {
             let lines = match self.active {
                 0 => &hunk.base,
                 _ => &hunk.current,
@@ -157,12 +161,24 @@ impl CompareView {
         self._subscriptions.extend(subscriptions);
     }
 
-    fn texts(&self, cx: &App) -> [(Text, u64); 2] {
-        self.sides.each_ref().map(|side| {
+    fn hunks(&self) -> &[Hunk] {
+        self.differences.hunks()
+    }
+
+    fn texts(&self, cx: &App) -> [Text; 2] {
+        let document = |side: &Entity<EditorView>| {
             let side = side.read(cx);
-            let document = &side.buffer.read(cx).document;
-            (document.text().clone(), document.revision())
-        })
+            side.buffer.read(cx).document.text().clone()
+        };
+        self.sides.each_ref().map(document)
+    }
+
+    fn revisions(&self, cx: &App) -> [u64; 2] {
+        let revision = |side: &Entity<EditorView>| {
+            let side = side.read(cx);
+            side.buffer.read(cx).document.revision()
+        };
+        self.sides.each_ref().map(revision)
     }
 
     /// Looks for differences in the background.
@@ -172,32 +188,128 @@ impl CompareView {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let Ok([(left, left_revision), (right, right_revision)]) =
-                this.read_with(cx, |this, cx| this.texts(cx))
+            let Ok((revisions, [left, right])) =
+                this.read_with(cx, |this, cx| (this.revisions(cx), this.texts(cx)))
             else {
                 return;
             };
             let work = cx.background_spawn(async move { find(&left, &right, ignore) });
             let found = work.await;
             let _ = this.update(cx, |this, cx| {
-                let now = this.texts(cx).map(|(_, revision)| revision);
-                if now == [left_revision, right_revision] {
+                // There is more than one way to tell what differs. What is
+                // shown already stays, unless this way is shorter.
+                let length = |hunks: &[Hunk]| -> usize {
+                    let lines = hunks.iter().map(|it| it.base.len() + it.current.len());
+                    lines.sum()
+                };
+                let is_new = show_first || !this.is_ready;
+                let is_better = is_new || length(&found.hunks) < length(this.hunks());
+                if is_better && this.revisions(cx) == revisions {
+                    this.seen = revisions;
                     this.show(found, show_first, cx);
                 }
             });
         }));
     }
 
+    /// Follows edits of both texts, at once: an arrow carries over the lines
+    /// that it is beside, so what is known may never be behind.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let revisions = self.revisions(cx);
+        if self.seen == revisions && self.is_ready {
+            return;
+        }
+        let mut place = self.place_of_chosen();
+        let mut is_known = self.is_ready;
+        for (index, side) in self.sides.iter().enumerate() {
+            let side = side.read(cx);
+            let document = &side.buffer.read(cx).document;
+            let Some(list) = document.changes_since(self.seen[index]) else {
+                is_known = false;
+                break;
+            };
+            for applied in list {
+                if index == 0 {
+                    self.differences.apply_change_to_base(&applied.changes);
+                } else {
+                    self.differences.apply_change(&applied.changes);
+                    place = place.map(|line| applied.changes.map_line(line));
+                }
+            }
+        }
+        self.seen = revisions;
+        for side in &self.sides {
+            side.update(cx, |side, cx| side.catch_up(cx));
+        }
+        if !is_known {
+            self.is_ready = false;
+            self.differences = diff::Differences::default();
+            self.compare(Duration::from_millis(60), true, cx);
+            return;
+        }
+        let [left, right] = self.texts(cx);
+        let again = self.differences.compare(&left, &right, self.ignore);
+        self.choose_from(place);
+        self.align(cx);
+        let words = again
+            .iter()
+            .map(|(_, found)| words_within(found, &left, &right));
+        let words: Vec<_> = words.collect();
+        for (index, text) in [left, right].into_iter().enumerate() {
+            let lines = |hunk: &Hunk| [&hunk.base, &hunk.current][index].clone();
+            let places = again.iter().zip(&words).map(|((place, _), words)| {
+                let lines = lines(place);
+                let start = |line: usize| match line < text.line_count() {
+                    true => text.line_start(line),
+                    false => text.len(),
+                };
+                (start(lines.start)..start(lines.end), words[index].clone())
+            });
+            let all = self.hunks().iter().map(lines).collect();
+            self.sides[index].update(cx, |side, cx| side.update_differences(all, places, cx));
+        }
+        self.compare(Duration::from_millis(250), false, cx);
+    }
+
+    /// Where the chosen difference is, which stays the same as long as the texts
+    /// do.
+    fn place_of_chosen(&self) -> Option<usize> {
+        let hunk = self.hunks().get(self.chosen?)?;
+        Some(hunk.current.start)
+    }
+
+    /// Chooses the difference at a line, or else the next one.
+    fn choose_from(&mut self, place: Option<usize>) {
+        let is_from =
+            |line: usize, hunk: &Hunk| hunk.current.end.max(hunk.current.start + 1) > line;
+        self.chosen = place.and_then(|line| {
+            let mut hunks = self.hunks().iter();
+            hunks.position(|hunk| is_from(line, hunk))
+        });
+    }
+
     fn show(&mut self, found: Found, show_first: bool, cx: &mut Context<Self>) {
+        let place = self.place_of_chosen();
         self.is_ready = true;
-        self.hunks = found.hunks;
-        self.chosen = self
-            .chosen
-            .filter(|chosen| *chosen < self.hunks.len())
-            .or((show_first && !self.hunks.is_empty()).then_some(0));
+        self.differences = diff::Differences::new(found.hunks);
+        self.choose_from(place);
+        if show_first && !self.hunks().is_empty() {
+            self.chosen = self.chosen.or(Some(0));
+        }
+        self.align(cx);
+        self.words(found.words, cx);
+        if show_first {
+            self.reveal(cx);
+        }
+        cx.notify();
+    }
+
+    /// Puts lines that are the same next to each other, with empty rows where
+    /// one side has nothing.
+    fn align(&self, cx: &mut Context<Self>) {
         let [left, right] = &self.sides;
         let (mut above_left, mut above_right) = (Vec::new(), Vec::new());
-        for hunk in &self.hunks {
+        for hunk in self.hunks() {
             let (old, new) = (hunk.base.len(), hunk.current.len());
             if old < new {
                 above_left.push((hunk.base.end, (new - old) as u32));
@@ -211,18 +323,14 @@ impl CompareView {
                 side.editor.display_mut().set_fillers(&text, fillers);
             });
         }
-        self.words(found.words, cx);
-        if show_first {
-            self.reveal(cx);
-        }
-        cx.notify();
     }
 
     /// Tells both sides what to colour.
     fn words(&self, words: [Vec<Range<usize>>; 2], cx: &mut Context<Self>) {
+        let hunks = self.hunks().iter();
         let lines = [
-            self.hunks.iter().map(|hunk| hunk.base.clone()).collect(),
-            self.hunks.iter().map(|hunk| hunk.current.clone()).collect(),
+            hunks.clone().map(|hunk| hunk.base.clone()).collect(),
+            hunks.map(|hunk| hunk.current.clone()).collect(),
         ];
         let tints = [Tint::Removed, Tint::Added];
         let all = self.sides.iter().zip(lines).zip(words).zip(tints);
@@ -235,7 +343,7 @@ impl CompareView {
 
     /// The rows a difference takes up, which are the same on both sides.
     fn rows_of(&self, index: usize, cx: &App) -> Range<usize> {
-        let hunk = &self.hunks[index];
+        let hunk = &self.hunks()[index];
         let (side, lines) = if hunk.base.len() > hunk.current.len() {
             (&self.sides[0], &hunk.base)
         } else {
@@ -253,10 +361,11 @@ impl CompareView {
     }
 
     fn step(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.hunks.is_empty() {
+        self.follow(cx);
+        let count = self.hunks().len();
+        if count == 0 {
             return;
         }
-        let count = self.hunks.len();
         self.chosen = Some(match (self.chosen, back) {
             (None, _) => 0,
             (Some(at), false) => (at + 1) % count,
@@ -264,7 +373,7 @@ impl CompareView {
         });
         self.reveal(cx);
         // The caret comes along, for what is typed next.
-        if let Some(hunk) = self.chosen.map(|chosen| self.hunks[chosen].clone()) {
+        if let Some(hunk) = self.chosen.map(|chosen| self.hunks()[chosen].clone()) {
             let lines = if self.active == 0 {
                 hunk.base
             } else {
@@ -308,23 +417,17 @@ impl CompareView {
 
     /// Makes one side the same as the other, as far as one difference goes.
     fn carry_over(&mut self, index: usize, to: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(hunk) = self.hunks.get(index).cloned() else {
-            return;
-        };
-        let [(left, _), (right, _)] = self.texts(cx);
+        let hunk = self.hunks()[index].clone();
+        let [left, right] = self.texts(cx);
         let (from, lines, onto, place) = if to == 1 {
             (left, hunk.base, right, hunk.current)
         } else {
             (right, hunk.current, left, hunk.base)
         };
-        if lines.end > from.line_count() || place.end > onto.line_count() {
-            return;
-        }
         let edit = diff::carry_over(&from, lines, &onto, place);
-        self.sides[to].update(cx, |side, cx| side.edit(vec![edit], window, cx));
-        // The next one moves up to where this one was.
+        // The next one comes up to where this one was.
         self.chosen = Some(index);
-        self.compare(Duration::ZERO, false, cx);
+        self.sides[to].update(cx, |side, cx| side.edit(vec![edit], window, cx));
     }
 
     fn set_ignore(&mut self, change: impl FnOnce(&mut Ignore), cx: &mut Context<Self>) {
@@ -383,7 +486,7 @@ impl CompareView {
                     )
                 })
         };
-        let found = match self.hunks.len() {
+        let found = match self.hunks().len() {
             _ if !self.is_ready => String::new(),
             0 => "No differences".to_owned(),
             number => match self.chosen {
@@ -393,7 +496,7 @@ impl CompareView {
         };
         let tools_width = 4.0 * BUTTON + 4.0 * 2.0 + 6.0 + 8.0 + 12.0;
         let tools_width = tools_width + ui::text_width(&found, 13.0, window);
-        let can_step = !self.hunks.is_empty();
+        let can_step = !self.hunks().is_empty();
         let step = |id: &'static str, icon: Icon, label: &'static str, back: bool| {
             ui::icon_button(id, icon, label, BUTTON, false, cx)
                 .in_use(can_step)
@@ -538,7 +641,8 @@ impl CompareView {
             return all.into_any_element();
         };
         let mut differences: Vec<AnyElement> = Vec::new();
-        for index in 0..self.hunks.len() {
+        let seen = self.seen;
+        for (index, hunk) in self.hunks().iter().enumerate() {
             let rows = self.rows_of(index, cx);
             let top = frame.y_of(rows.start as f64) - lane.top();
             let height = frame.line_height * (rows.len().max(1) as f32);
@@ -555,9 +659,10 @@ impl CompareView {
             let arrows = arrows
                 .into_iter()
                 .filter(|(_, to, ..)| self.can_edit(*to, cx));
-            let line = self.hunks[index].current.start + 1;
+            let line = hunk.current.start + 1;
             let arrows = arrows.map(|(from, to, icon, label)| {
                 let id = ("carry-over", index * 2 + from);
+                let hunk = hunk.clone();
                 // Tab does not lead here from the text beside it. There are
                 // commands that do the same.
                 ui::small_button(id, icon.sized(14.0), skin.line, &skin)
@@ -566,7 +671,12 @@ impl CompareView {
                     .h(frame.line_height)
                     .tooltip(ui::tooltip(label, None))
                     .on_press(cx.listener(move |this, _, window, cx| {
-                        this.carry_over(index, to, window, cx);
+                        this.follow(cx);
+                        // Nothing but what was there to be seen.
+                        let now = this.hunks().iter().position(|it| *it == hunk);
+                        if let (Some(index), true) = (now, this.seen == seen) {
+                            this.carry_over(index, to, window, cx);
+                        }
                     }))
             });
             let arrows: Vec<_> = arrows.collect();
@@ -601,8 +711,14 @@ impl CompareView {
 /// Compares two texts line by line, and the lines that changed word by word.
 fn find(left: &Text, right: &Text, ignore: Ignore) -> Found {
     let hunks = diff::hunks_ignoring(left, right, ignore);
+    let words = words_within(&hunks, left, right);
+    Found { hunks, words }
+}
+
+/// The words that differ in lines that were changed, on both sides.
+fn words_within(hunks: &[Hunk], left: &Text, right: &Text) -> [Vec<Range<usize>>; 2] {
     let (mut old_words, mut new_words) = (Vec::new(), Vec::new());
-    for hunk in &hunks {
+    for hunk in hunks {
         if hunk.base.len().max(hunk.current.len()) > WORDS_LIMIT {
             continue;
         }
@@ -630,9 +746,39 @@ fn find(left: &Text, right: &Text, ignore: Ignore) -> Found {
             new_words.extend(shifted(added, right.line_start(new)));
         }
     }
-    Found {
-        hunks,
-        words: [old_words, new_words],
+    [old_words, new_words]
+}
+
+#[cfg(test)]
+impl CompareView {
+    /// What has to be true at any time: every difference is known, and lines
+    /// that are the same are next to each other.
+    pub fn check(&self, cx: &App) {
+        if !self.is_ready {
+            return;
+        }
+        assert_eq!(self.seen, self.revisions(cx), "the comparison is behind");
+        assert!(self.chosen.is_none_or(|chosen| chosen < self.hunks().len()));
+        let [left, right] = self.texts(cx);
+        let [old_rows, new_rows] = self.sides.each_ref().map(|side| {
+            let display = side.read(cx).editor.display();
+            move |line: usize| display.row_of_line(line)
+        });
+        let (mut old, mut new) = (0, 0);
+        let end = Hunk {
+            base: left.line_count()..left.line_count(),
+            current: right.line_count()..right.line_count(),
+        };
+        for hunk in self.hunks().iter().chain([&end]) {
+            for (old, new) in (old..hunk.base.start).zip(new..hunk.current.start) {
+                let (a, b) = (left.line(old), right.line(new));
+                let rest = diff::hunks_ignoring(&(*a).into(), &(*b).into(), self.ignore);
+                assert_eq!(rest, [], "{a:?} and {b:?} are not the same");
+                assert_eq!(old_rows(old), new_rows(new), "{a:?} is not beside itself");
+            }
+            assert_eq!(hunk.base.start - old, hunk.current.start - new);
+            (old, new) = (hunk.base.end, hunk.current.end);
+        }
     }
 }
 

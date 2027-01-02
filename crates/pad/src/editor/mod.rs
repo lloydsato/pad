@@ -176,7 +176,7 @@ impl EditorView {
         let editor = Editor::new(&buffer.read(cx).document, Arc::new(pad_core::CellMetrics));
         let seen = buffer.read(cx).document.revision();
         let subscriptions = vec![
-            cx.observe(&buffer, |this, _, cx| this.buffer_changed(cx)),
+            cx.observe(&buffer, |this, _, cx| this.catch_up(cx)),
             cx.on_focus(&focus, window, |this, window, cx| {
                 this.wake_caret(window, cx);
                 cx.emit(ViewEvent::Focused);
@@ -311,7 +311,8 @@ impl EditorView {
         is_short.then(|| text.slice(selection.range()).into_owned())
     }
 
-    fn buffer_changed(&mut self, cx: &mut Context<Self>) {
+    /// Follows what was changed from somewhere else.
+    pub fn catch_up(&mut self, cx: &mut Context<Self>) {
         let buffer = self.buffer.read(cx);
         self.editor.sync(&buffer.document);
         self.follow_changes(cx);
@@ -593,7 +594,9 @@ impl EditorView {
                 if matches!(kind, Kind::Field { .. }) {
                     (font, px(13.0), 1.6)
                 } else {
-                    let size = (settings.font_size * cx.state().zoom).clamp(6.0, 96.0);
+                    // Some systems have a size for all texts on top of it.
+                    let scale = cx.state().zoom * cx.text_scale_factor();
+                    let size = (settings.font_size * scale).clamp(6.0, 96.0);
                     (font, px(size), settings.line_height)
                 }
             }

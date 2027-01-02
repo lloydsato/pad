@@ -176,6 +176,7 @@ fn run(folder: PathBuf, claim: Claim, request: Request) {
         open_what_the_system_sends(opened, cx);
         answer_other_apps(asked, cx);
         system::listen(sender);
+        system::tell_where_the_keyboard_is();
         workspace::restore(wishes(&request, None), cx);
         if let Some(text) = request.text {
             workspace::open_text(text, None, cx);
@@ -203,6 +204,8 @@ fn start(folder: PathBuf, cx: &mut App) {
     state::watch_settings(cx);
     // Which key a shortcut is on depends on the keyboard.
     cx.on_keyboard_layout_change(state::bind_keys).detach();
+    cx.on_text_scale_factor_change(App::refresh_windows)
+        .detach();
 }
 
 /// What is to be opened, as the window wants it.

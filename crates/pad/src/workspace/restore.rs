@@ -628,12 +628,10 @@ impl Workspace {
             let Some(buffer) = buffers.get(&tab.document) else {
                 continue;
             };
-            let id = self.add_tab(Content::Page(buffer.clone()), window, cx);
-            // Added next to the active one otherwise.
-            if let Some(at) = self.tabs.iter().position(|other| other.id == id) {
-                let mut added = self.tabs.remove(at);
+            let end = self.tabs.len();
+            let id = self.insert_tab(end, Content::Page(buffer.clone()), window, cx);
+            if let Some(added) = self.tab_mut(id) {
                 added.is_pinned = tab.is_pinned;
-                self.tabs.push(added);
             }
             tabs.insert(tab.document, id);
             if tab.follows {

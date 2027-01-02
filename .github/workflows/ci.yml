@@ -41,7 +41,7 @@ jobs:
       - name: Lints
         run: cargo clippy --workspace --all-targets --locked ${{ matrix.features }} -- -D warnings
       - name: Tests
-        run: cargo test --workspace --locked ${{ matrix.features }}
+        run: cargo test --workspace --locked --no-fail-fast ${{ matrix.features }}
       - name: Every window at every width
         if: runner.os == 'Linux'
         run: cargo test -p pad --locked workspace::tests::sizes

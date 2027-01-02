@@ -43,8 +43,11 @@ check() {
 soon() {
 	local end=$(($(date +%s) + $1))
 	shift
-	until "$@" >/dev/null 2>&1; do
-		[ "$(date +%s)" -lt "$end" ] || return 1
+	until "$@" >"$work/tried" 2>&1; do
+		if [ "$(date +%s)" -ge "$end" ]; then
+			cat "$work/tried"
+			return 1
+		fi
 		sleep 0.2
 	done
 }
@@ -57,8 +60,13 @@ pic() { # name [seconds to wait before]
 keys() { for key in "$@"; do "$hands" press "$key"; done; }
 typed() { "$hands" type "$1"; }
 told() { "$hands" tell "$(pad_id)" 2>&1; }
-hears() { told | grep -q -F -- "$1"; }
-keyboard_in() { "$hands" focus "$(pad_id)" | grep -q "^$1 "; }
+hears() { grep -q -F -- "$1" <<<"$(told)"; }
+keyboard_in() { # the role it has for the system
+	local now
+	now=$("$hands" focus "$(pad_id)" 2>&1)
+	echo "$now"
+	[[ $now == "$1 "* ]]
+}
 window() { "$hands" windows "$(pad_id)" | awk '$6 == 0' | head -1; }
 has_window() { [ -n "$(window)" ]; }
 place() { # x y width height

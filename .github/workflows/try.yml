@@ -52,3 +52,22 @@ jobs:
         with:
           name: Pictures-windows
           path: dist/pictures
+
+  linux:
+    name: Pad on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: Pad-linux-x86_64
+          path: dist
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
+      - run: packaging/linux/try.sh dist/*.deb
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Pictures-linux
+          path: dist/pictures

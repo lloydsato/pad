@@ -347,15 +347,13 @@ impl Workspace {
         }
     }
 
-    /// Adds a tab after the active one, without showing it.
-    fn add_tab(&mut self, content: Content, window: &Window, cx: &mut Context<Self>) -> usize {
-        let index = self
-            .active_tab()
-            .and_then(|active| self.tabs.iter().position(|tab| tab.id == active.id))
-            .map_or(self.tabs.len(), |index| index + 1);
-        self.insert_tab(index, content, window, cx)
+    fn after_active(&self) -> usize {
+        let active = self.active_tab().map(|tab| tab.id);
+        let index = self.tabs.iter().position(|tab| Some(tab.id) == active);
+        index.map_or(self.tabs.len(), |index| index + 1)
     }
 
+    /// Adds a tab without showing it.
     fn insert_tab(
         &mut self,
         index: usize,
@@ -439,13 +437,14 @@ impl Workspace {
     fn show_preview(
         &mut self,
         buffer: Entity<Buffer>,
+        index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
         let is_open = self.tab_of(&buffer).is_some();
         let old = self.tabs.iter().find(|tab| tab.is_preview);
         let old = old.map(|tab| tab.id).filter(|_| !is_open);
-        let id = self.put_in_front(buffer, window, cx);
+        let id = self.put_in_front(buffer, index, window, cx);
         if is_open {
             return id;
         }
@@ -472,13 +471,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.put_in_front(buffer, window, cx);
+        let id = self.put_in_front(buffer, self.after_active(), window, cx);
         self.asked.for_tab(id);
     }
 
+    /// The index is for a document that has no tab yet.
     fn put_in_front(
         &mut self,
         buffer: Entity<Buffer>,
+        index: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> usize {
@@ -491,7 +492,7 @@ impl Workspace {
         let blank = self
             .blank_tab(cx)
             .filter(|_| !is_empty_note(buffer.read(cx)));
-        let id = self.add_tab(Content::Page(buffer), window, cx);
+        let id = self.insert_tab(index, Content::Page(buffer), window, cx);
         self.bring_to_front(id, window, cx);
         self.focus_text(window, cx);
         if let Some(blank) = blank {
@@ -524,7 +525,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let id = self.add_tab(Content::Compare(view), window, cx);
+        let id = self.insert_tab(self.after_active(), Content::Compare(view), window, cx);
         self.activate(id, window, cx);
     }
 
@@ -542,6 +543,8 @@ impl Workspace {
     fn keep_tab_in_view(&mut self, room: f32, cx: &App) {
         let mut hasher = rustc_hash::FxHasher::default();
         room.to_bits().hash(&mut hasher);
+        // The first tab is narrower where it is above the corner of the page.
+        self.sidebar_shown.is_some().hash(&mut hasher);
         self.active_tab().map(|tab| tab.id).hash(&mut hasher);
         for tab in &self.tabs {
             (tab.id, tab.name(cx), tab.is_preview).hash(&mut hasher);
@@ -1339,8 +1342,8 @@ impl Workspace {
                 }
                 self.open_path(path, None, window, cx);
             }
-            A::Minimize => window.minimize_window(),
-            A::Zoom => window.zoom_window(),
+            A::Minimize => crate::frame::on_screen(window, |window| window.minimize_window()),
+            A::Zoom => crate::frame::on_screen(window, |window| window.zoom_window()),
             // The rest is for the app, not for a window.
             _ => cx.propagate(),
         }

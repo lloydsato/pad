@@ -428,17 +428,11 @@ mod tests {
             ..Scope::default()
         };
         let (found, summary) = run(&scope);
-        let names: Vec<_> = found
+        let names = found
             .iter()
-            .map(|file| {
-                file.path
-                    .strip_prefix(folder.path())
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-            })
-            .collect();
-        assert_eq!(names, ["src/a.rs", "src/deep/b.txt", "src/latin.txt"]);
+            .map(|file| file.path.strip_prefix(folder.path()).unwrap());
+        let expected = ["src/a.rs", "src/deep/b.txt", "src/latin.txt"];
+        assert_eq!(names.collect::<Vec<_>>(), expected.map(Path::new));
         assert_eq!((summary.files_matched, summary.matches), (3, 5));
         let lines = &found[0].lines;
         assert_eq!((lines[0].line, lines[1].line), (0, 2));

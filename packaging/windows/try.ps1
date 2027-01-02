@@ -16,10 +16,6 @@ $script:problems = 0
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
 Add-Type -Namespace Pad -Name Hands -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
-[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
-[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-[DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
 "@
 
 function Step([string]$what) { Write-Host "`n== $what" }
@@ -31,8 +27,11 @@ function Check([string]$what, [scriptblock]$test) {
     if ($good) {
         Write-Host "ok      $what"
     } else {
-        Write-Host "NOT OK  $what`n        $said"
         $script:problems++
+        Write-Host "NOT OK  $what`n        $said"
+        $name = "not-ok-$($script:problems)"
+        Take-Picture $name 0
+        try { Told | Set-Content "$pictures\$name.txt" } catch { Write-Host "        $_" }
     }
 }
 
@@ -64,35 +63,57 @@ function Press([string[]]$keys) {
     }
 }
 
-function Click([int]$x, [int]$y) {
-    [Pad.Hands]::SetCursorPos($x, $y) | Out-Null
-    Start-Sleep -Milliseconds 60
-    [Pad.Hands]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    [Pad.Hands]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+# The windows of the app, the one in front first.
+function Get-PadWindow {
+    $ids = @((Get-Process pad -ErrorAction SilentlyContinue).Id)
+    $all = [System.Windows.Automation.Condition]::TrueCondition
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $root.FindAll("Children", $all) | Where-Object { $_.Current.ProcessId -in $ids -and $_.Current.NativeWindowHandle }
 }
 
-function Get-PadWindow { (Get-Process pad -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -ne 0 | Select-Object -First 1).MainWindowHandle }
+# Presses a button like a screen reader does.
+function Press-Button([string]$name) {
+    $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
+    $button = (Get-PadWindow | Select-Object -First 1).FindFirst("Descendants", $named)
+    if (-not $button) { throw "There is no button $name" }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
 
 # Writes down what screen readers are told about something and all that is in it.
 function Tell($element, [int]$depth = 0) {
     $now = $element.Current
-    $line = "  " * $depth + $now.ControlType.ProgrammaticName.Replace("ControlType.", "") + " “$($now.Name)”"
-    if ($now.HelpText) { $line += " help=“$($now.HelpText)”" }
+    $line = "  " * $depth + $now.ControlType.ProgrammaticName.Replace("ControlType.", "") + " '$($now.Name)'"
+    if ($now.HelpText) { $line += " help='$($now.HelpText)'" }
     if (-not $now.IsEnabled) { $line += " disabled" }
     if ($now.HasKeyboardFocus) { $line += " FOCUSED" }
     $pattern = $null
     if ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { $line += " toggle=$($pattern.Current.ToggleState)" }
     if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) { $line += " selected=$($pattern.Current.IsSelected)" }
     if ($element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) { $line += " $($pattern.Current.ExpandCollapseState)" }
-    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { $line += " value=“$($pattern.Current.Value)”" }
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { $line += " value='$($pattern.Current.Value)'" }
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern, [ref]$pattern)) {
+        $said = $pattern.DocumentRange.GetText(80) -replace "\s+", " "
+        $line += " text='$said'"
+    }
     $line
     if ($depth -gt 20) { return }
     $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
     for ($child = $walker.GetFirstChild($element); $child; $child = $walker.GetNextSibling($child)) { Tell $child ($depth + 1) }
 }
-function Told { Tell ([System.Windows.Automation.AutomationElement]::FromHandle((Get-PadWindow))) }
+function Told { Tell (Get-PadWindow | Select-Object -First 1) }
 function Hears([string]$what) { [bool](Told | Select-String -SimpleMatch $what) }
-function Focused { [System.Windows.Automation.AutomationElement]::FocusedElement.Current }
+
+# Where the keyboard is, asked like a screen reader does.
+function Test-Focus([string]$kind) {
+    $now = [System.Windows.Automation.AutomationElement]::FocusedElement.Current
+    $now.ProcessId -in @((Get-Process pad).Id) -and $now.ControlType.ProgrammaticName -match "\.($kind)$"
+}
+
+# The tabs in the title bar, and the same again in the sidebar.
+function Test-Tabs([string[]]$names) {
+    $closing = Told | Select-String "^ *Button 'Close (.+?)'" | ForEach-Object { $_.Matches[0].Groups[1].Value }
+    "$closing" -eq "$names $names"
+}
 
 Step "The computer"
 Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version | Format-List
@@ -119,24 +140,30 @@ Step "The first start"
 Check "a window opens" { Soon 30 { Get-PadWindow } }
 Take-Picture "10-first-start" 4
 Told | Set-Content "$pictures\10-first-start.txt"
-Check "the keyboard is in the text" { Soon 5 { (Focused).ControlType.ProgrammaticName -match "Document|Edit" } }
+Check "the keyboard is in the text" { Soon 5 { Test-Focus "Document|Edit" } }
 
 Step "Files, from a terminal"
 $env:Path += ";$folder"
 $notes = New-Item -ItemType Directory -Force "$work\notes"
 Copy-Item -Recurse docs, crates\pad-core\src\filter.rs, crates\pad-core\themes $notes
-Check "the version" { (pad --version) -eq "Pad $((Get-Item "$folder\pad.exe").VersionInfo.ProductVersion -replace '\.0$')" }
-pad --version
+$version = (Split-Path -Leaf $Installer) -replace "^Pad-(.+)-windows.*", '$1'
+Check "the version" { (pad --version) -eq "Pad $version" }
+Check "and the same in the properties" { (Get-Item "$folder\pad.exe").VersionInfo.ProductVersion -eq $version }
 pad "$notes" "$notes\docs\settings.md" "$notes\filter.rs"
-Check "they are open" { Soon 10 { Hears "Close filter.rs" } }
-[Pad.Hands]::MoveWindow((Get-PadWindow), 120, 60, 1280, 800, $true) | Out-Null
+Soon 10 { Hears "Close filter.rs" } | Out-Null
+Check "they are open, in the order of asking" { Soon 5 { Test-Tabs "settings.md", "filter.rs" } }
+$window = [IntPtr](Get-PadWindow | Select-Object -First 1).Current.NativeWindowHandle
+[Pad.Hands]::MoveWindow($window, 120, 60, 1280, 800, $true) | Out-Null
 Take-Picture "11-files" 2
 Told | Set-Content "$pictures\11-files.txt"
 "through a pipe" | pad -
 Check "what is piped in" { Soon 5 { Hears "through a pipe" } }
 Press "^w"
 Take-Picture "12-question" 1
-Press "{TAB}", "{ENTER}"
+Told | Set-Content "$pictures\12-question.txt"
+Check "a question can be answered" { Press-Button "Don’t Save"; Soon 5 { -not (Hears "Close through a pipe") } }
+Start-Process "$notes\docs\themes.md" -Verb OpenWithPad
+Check "the menu of files opens them" { Soon 10 { Hears "Close themes.md" } }
 "one" | Set-Content "$work\message.txt"
 $waiting = Start-Process "$folder\pad.com" "--wait", "$work\message.txt" -PassThru -WindowStyle Hidden
 Check "it is open" { Soon 5 { Hears "Close message.txt" } }
@@ -149,7 +176,6 @@ Take-Picture "13-terminal" 3
 Stop-Process $terminal
 
 Step "Writing and saving"
-[Pad.Hands]::SetForegroundWindow((Get-PadWindow)) | Out-Null
 pad "$notes\filter.rs"
 Start-Sleep 1
 Press "^{HOME}", "// written by hand", "{ENTER}"
@@ -160,13 +186,16 @@ Press "^f", "text"
 Take-Picture "15-find"
 Press "{ESC}", "^+p", "sort"
 Take-Picture "16-palette"
+Check "the keyboard is in the list of commands" { Soon 5 { Test-Focus "ListItem" } }
 Told | Set-Content "$pictures\16-palette.txt"
-Press "{ESC}", "{ESC}", "%"
-Press "{F10}"
+Press "{ESC}", "{ESC}", "{F10}"
 Take-Picture "17-menu"
+Check "the keyboard is in the menu" { Soon 5 { Test-Focus "MenuItem" } }
 Press "{ESC}", "^,"
-Check "the settings open" { Soon 5 { (Get-Process pad).MainWindowTitle -contains "Settings" -or (Hears "General") } }
+Check "the settings open" { Soon 5 { (Get-PadWindow).Current.Name -contains "Settings" } }
+Check "the keyboard is in the list of sections" { Soon 5 { Test-Focus "TabItem" } }
 Take-Picture "18-settings" 2
+Told | Set-Content "$pictures\18-settings.txt"
 Press "^w"
 
 Step "Themes"

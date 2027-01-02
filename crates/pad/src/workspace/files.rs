@@ -115,14 +115,23 @@ enum How {
 }
 
 /// What someone wanted to see, in this order. Files take a moment to be read,
-/// and one that was asked for later may well be quicker. The tabs are in the
+/// and one that was asked for later may well be quicker. New tabs are in the
 /// order of asking all the same, and what was asked for last is in front.
 #[derive(Default)]
 pub(super) struct Asked {
-    /// The tabs, as far as they are there. The first is where it all began.
-    tabs: Vec<Option<usize>>,
+    /// The first is where it all began.
+    steps: Vec<Step>,
     /// How many files are being read.
     reading: usize,
+}
+
+#[derive(Clone, Copy)]
+struct Step {
+    is_done: bool,
+    /// New tabs of later steps go behind this one. There is none for a file
+    /// that has a tab already, somewhere else: those that are opened together
+    /// stay together.
+    tab: Option<usize>,
 }
 
 impl Asked {
@@ -130,17 +139,26 @@ impl Asked {
     /// tab in front.
     fn for_file(&mut self, front: Option<usize>) -> usize {
         if self.reading == 0 {
-            self.tabs = vec![front];
+            self.steps = vec![Step {
+                is_done: true,
+                tab: front,
+            }];
         }
         self.reading += 1;
-        self.tabs.push(None);
-        self.tabs.len() - 1
+        self.steps.push(Step {
+            is_done: false,
+            tab: None,
+        });
+        self.steps.len() - 1
     }
 
     /// Someone went to a tab, which needs no reading.
     pub(super) fn for_tab(&mut self, id: usize) {
         if self.reading > 0 {
-            self.tabs.push(Some(id));
+            self.steps.push(Step {
+                is_done: true,
+                tab: Some(id),
+            });
         }
     }
 
@@ -150,7 +168,17 @@ impl Asked {
 
     /// Whether something that was asked for after a file is there already.
     fn is_late(&self, number: usize) -> bool {
-        self.tabs[number + 1..].iter().any(Option::is_some)
+        self.steps[number + 1..].iter().any(|step| step.is_done)
+    }
+
+    /// Where a new tab for a file goes among those that are there.
+    fn place(&self, number: usize, tabs: &[super::Tab]) -> Option<usize> {
+        let place = |step: &Step| tabs.iter().position(|tab| Some(tab.id) == step.tab);
+        let (before, after) = self.steps.split_at(number);
+        let before = before.iter().rev().find_map(place);
+        before
+            .map(|index| index + 1)
+            .or_else(|| after.iter().find_map(place))
     }
 }
 
@@ -340,14 +368,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let is_late = self.asked.is_late(number);
+        let is_new = self.tab_of(&buffer).is_none();
+        let index = self.asked.place(number, &self.tabs);
+        let index = index.unwrap_or_else(|| self.after_active());
         let id = match how {
-            How::Look => self.show_preview(buffer, window, cx),
-            _ if is_late => self
+            How::Look => self.show_preview(buffer, index, window, cx),
+            _ if !is_late => self.put_in_front(buffer, index, window, cx),
+            // Something else is in front by now.
+            _ => self
                 .tab_of(&buffer)
-                .unwrap_or_else(|| self.add_late_tab(number, buffer, window, cx)),
-            _ => self.put_in_front(buffer, window, cx),
+                .unwrap_or_else(|| self.insert_tab(index, Content::Page(buffer), window, cx)),
         };
-        self.asked.tabs[number] = Some(id);
+        self.asked.steps[number] = Step {
+            is_done: true,
+            tab: is_new.then_some(id),
+        };
         if how != How::Look {
             self.keep_tab(id, cx);
         }
@@ -361,26 +396,8 @@ impl Workspace {
                 view.go_to(range, window, cx);
             });
         }
-    }
-
-    /// Adds a tab where it would be if nothing had overtaken it, and leaves in
-    /// front what is there.
-    fn add_late_tab(
-        &mut self,
-        number: usize,
-        buffer: Entity<Buffer>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> usize {
-        let place = |id: &Option<usize>| self.tabs.iter().position(|tab| Some(tab.id) == *id);
-        let (before, after) = self.asked.tabs.split_at(number);
-        let index = before.iter().rev().find_map(place).map(|index| index + 1);
-        let index = index.or_else(|| after.iter().find_map(place));
-        let index = index.unwrap_or(self.tabs.len());
-        let id = self.insert_tab(index, Content::Page(buffer), window, cx);
         schedule_session_save(cx);
         cx.notify();
-        id
     }
 
     pub fn go_there(&mut self, then: Option<GoTo>, window: &mut Window, cx: &mut Context<Self>) {

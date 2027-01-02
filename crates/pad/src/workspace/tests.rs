@@ -4,8 +4,8 @@
 use std::{collections::HashMap, fs, time::Duration};
 
 use gpui::{
-    Action, AnyWindowHandle, Bounds, Modifiers, MouseButton, TestAppContext, WindowHandle, point,
-    px, size,
+    Action, AnyWindowHandle, Bounds, Decorations, Modifiers, MouseButton, TestAppContext, Tiling,
+    WindowButtonLayout, WindowHandle, point, px, size,
 };
 use pad_core::{command::Motion, editor::Times};
 use tempfile::TempDir;
@@ -36,6 +36,9 @@ struct Bench {
     /// What the strip of tabs in each window looked like when it was last
     /// looked at, how far it was scrolled, and whether that was done by hand.
     strips: HashMap<AnyWindowHandle, (u64, Pixels, bool)>,
+    /// The edges that touch something, where windows have a frame of the app's
+    /// own.
+    frame: Option<Tiling>,
 }
 
 impl Bench {
@@ -71,9 +74,64 @@ impl Bench {
             files,
             home,
             strips: HashMap::new(),
+            frame: None,
         };
         bench.bring_to_front(window.into());
         bench
+    }
+
+    /// Goes on as on one desktop or another.
+    fn pick_desktop(&mut self, pick: &dyn Fn(usize) -> usize) {
+        use gpui::WindowButton::{Close, Maximize, Minimize};
+        let (all, none) = ([Minimize, Maximize, Close].map(Some), [None; 3]);
+        let one = [Some(Close), None, None];
+        let layouts = [(none, all), (all, none), (none, one), (one, none)];
+        let (left, right) = layouts[pick(layouts.len())];
+        crate::frame::tests::LAYOUT.set(Some(WindowButtonLayout { left, right }));
+        let beside_another = Tiling {
+            right: true,
+            ..Tiling::default()
+        };
+        let frames = [
+            None,
+            Some(Tiling::default()),
+            Some(Tiling::tiled()),
+            Some(beside_another),
+        ];
+        self.frame = frames[pick(frames.len())];
+        println!("frame {:?} {left:?} {right:?}", self.frame);
+    }
+
+    /// Gives every window its frame, which the system does when it opens one.
+    fn dress(&mut self) {
+        let Some(tiling) = self.frame else {
+            return;
+        };
+        for window in self.cx.windows() {
+            let frame = |_: gpui::AnyView, window: &mut Window, _: &mut App| {
+                let decorations = window.window_decorations();
+                matches!(decorations, Decorations::Client { tiling: now } if now == tiling)
+            };
+            if !self.cx.update_window(window, frame).unwrap() {
+                let frame = Decorations::Client { tiling };
+                self.cx.simulate_window_decorations_change(window, frame);
+                self.settle();
+            }
+        }
+    }
+
+    fn somewhere(
+        &mut self,
+        window: AnyWindowHandle,
+        size: (usize, usize),
+        pick: &dyn Fn(usize) -> usize,
+    ) -> Point<Pixels> {
+        let inset = self
+            .cx
+            .update_window(window, |_, window, _| crate::frame::inset(window))
+            .unwrap();
+        let (width, height) = size;
+        inset + point(px(pick(width) as f32), px(pick(height) as f32))
     }
 
     /// The system does it for a new window and for one that is clicked, but the
@@ -197,9 +255,7 @@ impl Bench {
         let mut names = crate::ui::names::all();
         let first = pick(names.len().max(1));
         names.rotate_left(first);
-        // The test platform has no windows that can be made small or large.
-        let left_out = ["Quit Pad", "Minimize", "Maximize", "Restore"];
-        names.retain(|name| !left_out.contains(&&**name));
+        names.retain(|name| name != "Quit Pad");
         let shown = |name: &String| Some((self.place_of(name, window)?, name.clone()));
         if let Some((place, name)) = names.iter().find_map(shown) {
             println!("press {name}");
@@ -332,6 +388,11 @@ impl Bench {
                     let is_twice = paths[index + 1..].contains(path);
                     assert!(!is_twice, "{path:?} is open twice in one window");
                 }
+                for tab in &workspace.tabs {
+                    if let Content::Compare(view) = &tab.content {
+                        view.read(cx).check(cx);
+                    }
+                }
                 let pinned = workspace.tabs.iter().filter(|tab| tab.is_pinned).count();
                 assert!(workspace.tabs[..pinned].iter().all(|tab| tab.is_pinned));
                 assert!(workspace.tabs.iter().filter(|tab| tab.is_preview).count() <= 1);
@@ -412,8 +473,6 @@ fn commands() -> impl Iterator<Item = &'static commands::Entry> {
         A::HideOthers,
         A::ShowAll,
         A::Reveal,
-        A::Minimize,
-        A::Zoom,
         A::Quit,
         A::CloseWindow,
     ];
@@ -1473,7 +1532,8 @@ fn wander_in_settings(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> u
             continue;
         };
         let window = settings.into();
-        let position = point(px(pick(880) as f32), px(50.0 + pick(630) as f32));
+        bench.dress();
+        let position = bench.somewhere(window, (880, 680), pick);
         match pick(12) {
             0..=3 => bench.press_any(window, pick),
             4 => {
@@ -1550,9 +1610,11 @@ fn check_settings(bench: &mut Bench) {
 fn wandering_about_in_the_settings(cx: &mut TestAppContext) {
     let rng = cx.executor().rng();
     let mut bench = Bench::new(cx);
+    let pick = move |count| rng.random_range(0..count);
+    bench.pick_desktop(&pick);
     bench.open("main.rs");
     bench.run(A::SplitRight);
-    wander_in_settings(&mut bench, 120, &move |count| rng.random_range(0..count));
+    wander_in_settings(&mut bench, 120, &pick);
     check_settings(&mut bench);
     assert_eq!(bench.cx.update(|cx| cx.state().problems.clone()), []);
     let settings = bench.cx.update(|cx| cx.settings());
@@ -1601,8 +1663,7 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
         let window = bench.window.into();
         // Some commands open the settings in front of it.
         bench.bring_to_front(window);
-        // Not on the title bar, which the test platform cannot move windows by.
-        let somewhere = || point(px(pick(1200) as f32), px(45.0 + pick(750) as f32));
+        bench.dress();
         match pick(25) {
             0..=8 => {
                 let entry = all[pick(all.len())];
@@ -1626,7 +1687,7 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
                 bench.open(name);
             }
             15 => {
-                let place = somewhere();
+                let place = bench.somewhere(window, (1200, 800), pick);
                 let button = [MouseButton::Left, MouseButton::Right][pick(2)];
                 println!("click {place:?} {button:?}");
                 bench.click(place, button, 1 + pick(3));
@@ -1665,7 +1726,8 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
                 bench.cx.simulate_window_resize(window, size);
             }
             19 => {
-                let (from, to) = (somewhere(), somewhere());
+                let from = bench.somewhere(window, (1200, 800), pick);
+                let to = bench.somewhere(window, (1200, 800), pick);
                 println!("drag from {from:?} to {to:?}");
                 let (left, none) = (MouseButton::Left, Modifiers::none());
                 let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
@@ -1677,7 +1739,7 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
                 cx.simulate_mouse_up(to, left, none);
             }
             20 => {
-                let place = somewhere();
+                let place = bench.somewhere(window, (1200, 800), pick);
                 let delta = point(px(pick(200) as f32 - 100.0), px(pick(900) as f32 - 450.0));
                 println!("scroll {place:?} by {delta:?}");
                 let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
@@ -1760,7 +1822,9 @@ fn wandering_about(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     let folder = bench.files.path().to_owned();
     bench.run(A::OpenPath(folder));
-    wander(&mut bench, 150, &move |count| rng.random_range(0..count));
+    let pick = move |count| rng.random_range(0..count);
+    bench.pick_desktop(&pick);
+    wander(&mut bench, 150, &pick);
     check_restart(bench);
 }
 
@@ -1770,6 +1834,7 @@ fn wandering_about_with_other_settings(cx: &mut TestAppContext) {
     let rng = cx.executor().rng();
     let pick = move |count| rng.random_range(0..count);
     let mut bench = Bench::new(cx);
+    bench.pick_desktop(&pick);
     bench.open("main.rs");
     for _ in 0..3 {
         wander_in_settings(&mut bench, 40, &pick);

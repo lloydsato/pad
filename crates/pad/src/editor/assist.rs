@@ -167,10 +167,8 @@ impl EditorView {
                     if let Some(stops) = &mut self.stops {
                         stops.follow(changes);
                     }
+                    // The lines come from who compares the texts.
                     if let Some(differences) = &mut self.differences {
-                        for lines in &mut differences.lines {
-                            *lines = changes.map_line(lines.start)..changes.map_line(lines.end);
-                        }
                         let mut words: Arc<[Range<usize>]> =
                             std::mem::take(&mut differences.words).into();
                         follow(&mut words, changes);
@@ -208,6 +206,26 @@ impl EditorView {
     pub fn set_differences(&mut self, differences: Option<Differences>, cx: &mut Context<Self>) {
         if self.differences != differences {
             self.differences = differences;
+            cx.notify();
+        }
+    }
+
+    /// The lines that differ after an edit, and the words in those places that
+    /// were compared again.
+    pub fn update_differences(
+        &mut self,
+        lines: Vec<Range<usize>>,
+        again: impl IntoIterator<Item = (Range<usize>, Vec<Range<usize>>)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(differences) = &mut self.differences {
+            differences.lines = lines;
+            let words = &mut differences.words;
+            for (place, found) in again {
+                let first = words.partition_point(|word| word.start < place.start);
+                let last = words.partition_point(|word| word.end <= place.end);
+                words.splice(first..last.max(first), found);
+            }
             cx.notify();
         }
     }

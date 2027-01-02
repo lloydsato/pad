@@ -42,13 +42,14 @@ mod mac {
 
     use futures::channel::mpsc::UnboundedSender;
     use objc2::{
-        AnyThread, MainThreadMarker, define_class, msg_send,
+        AnyThread, MainThreadMarker, define_class, ffi, msg_send,
         rc::Retained,
-        runtime::{AnyObject, NSObject},
+        runtime::{AnyClass, AnyObject, Imp, NSObject, Sel},
+        sel,
     };
     use objc2_app_kit::{
         NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSPasteboard,
-        NSPasteboardTypeString,
+        NSPasteboardTypeString, NSView,
     };
 
     use super::Asked;
@@ -303,6 +304,39 @@ mod mac {
         }
     }
 
+    // ----- where the keyboard is ---------------------------------------------------
+
+    type Asking = extern "C-unwind" fn(&NSView, Sel) -> *mut AnyObject;
+
+    extern "C-unwind" fn focused_in(view: &NSView, _: Sel) -> *mut AnyObject {
+        // SAFETY: Every view can be asked this, and the system looks after the
+        // answer.
+        unsafe {
+            let around = view.superview();
+            around.map_or(null_mut(), |around| {
+                msg_send![&*around, accessibilityFocusedUIElement]
+            })
+        }
+    }
+
+    /// Lets VoiceOver follow the keyboard. The toolkit has two views in each
+    /// window: what is told about the window belongs to the outer one, but the
+    /// system asks the one that gets the keys, and that is the inner one.
+    pub fn tell_where_the_keyboard_is() {
+        let Some(class) = AnyClass::get(c"GPUIView") else {
+            return;
+        };
+        let class = std::ptr::from_ref(class).cast_mut();
+        let asked = sel!(accessibilityFocusedUIElement);
+        // SAFETY: The function is what the description says: it gets an object
+        // and a selector, and returns an object. Nothing is replaced, as the
+        // class has no such method itself.
+        unsafe {
+            let focused_in = std::mem::transmute::<Asking, Imp>(focused_in);
+            ffi::class_addMethod(class, asked, focused_in, c"@@:".as_ptr());
+        }
+    }
+
     // ----- the menu bar ------------------------------------------------------------
 
     fn menu_bar() -> Option<(
@@ -389,4 +423,6 @@ mod others {
     pub fn mark_menu_items(_: &[(&str, bool)]) {}
 
     pub fn finish_menu_bar() {}
+
+    pub fn tell_where_the_keyboard_is() {}
 }
