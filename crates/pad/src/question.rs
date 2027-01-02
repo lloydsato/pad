@@ -1,6 +1,6 @@
 //! Questions that are answered before the window behind them can be used again.
-//! macOS and Windows have dialogs of their own for them; where the system has
-//! none, they are drawn here.
+//! macOS has dialogs of its own for them. Elsewhere they are drawn here: there
+//! are none, or none that are dark at night and keep the window behind waiting.
 
 use futures::channel::oneshot;
 use gpui::{
@@ -78,9 +78,9 @@ pub fn guard<E: InteractiveElement>(element: E) -> E {
         })
 }
 
-/// Draws questions in the window where the system would not.
+/// Draws questions in the window where the system would not do it well.
 pub fn prepare(cx: &mut App) {
-    if cfg!(any(target_os = "linux", target_os = "freebsd")) {
+    if !cfg!(target_os = "macos") {
         draw_here(cx);
     }
 }
@@ -98,20 +98,38 @@ fn show(
     window: &mut Window,
     cx: &mut App,
 ) -> RenderablePromptHandle {
-    let question = cx.new(|cx| Question {
-        message: message.to_owned().into(),
-        detail: detail.map(|detail| detail.to_owned().into()),
-        answers: answers.to_vec(),
-        buttons: answers.iter().map(|_| cx.focus_handle()).collect(),
+    let question = cx.new(|cx| {
+        let answer = |(number, button): (usize, &PromptButton)| Answer {
+            number,
+            button: button.clone(),
+            focus: cx.focus_handle(),
+        };
+        let mut answers: Vec<Answer> = answers.iter().enumerate().map(answer).collect();
+        // The main answer is at the left on Windows, and at the right elsewhere.
+        if !cfg!(windows) {
+            answers.reverse();
+        }
+        Question {
+            message: message.to_owned().into(),
+            detail: detail.map(|detail| detail.to_owned().into()),
+            answers,
+        }
     });
     handle.with_view(question, window, cx)
+}
+
+struct Answer {
+    /// The first one is what most people want.
+    number: usize,
+    button: PromptButton,
+    focus: FocusHandle,
 }
 
 struct Question {
     message: SharedString,
     detail: Option<SharedString>,
-    answers: Vec<PromptButton>,
-    buttons: Vec<FocusHandle>,
+    /// From left to right.
+    answers: Vec<Answer>,
 }
 
 impl Question {
@@ -120,24 +138,28 @@ impl Question {
         if held.control || held.alt || held.platform {
             return;
         }
-        // The first answer is the last one in the row.
-        let last = self.answers.len() - 1;
-        let focused = self.buttons.iter().position(|it| it.is_focused(window));
+        let count = self.answers.len();
+        let focused = self
+            .answers
+            .iter()
+            .position(|it| it.focus.is_focused(window));
         let focused = focused.unwrap_or(0);
         let next = match event.keystroke.key.as_str() {
             "escape" => {
-                let cancel = self.answers.iter().position(PromptButton::is_cancel);
-                cx.emit(PromptResponse(cancel.unwrap_or(last)));
+                let cancel = self.answers.iter().find(|it| it.button.is_cancel());
+                // Without one, the last of them does the least.
+                let number = cancel.map_or(count - 1, |answer| answer.number);
+                cx.emit(PromptResponse(number));
                 cx.stop_propagation();
                 return;
             }
-            "tab" if held.shift => (focused + 1) % (last + 1),
-            "tab" => focused.checked_sub(1).unwrap_or(last),
-            "left" => (focused + 1).min(last),
-            "right" => focused.saturating_sub(1),
+            "tab" if held.shift => (focused + count - 1) % count,
+            "tab" => (focused + 1) % count,
+            "left" => focused.saturating_sub(1),
+            "right" => (focused + 1).min(count - 1),
             _ => return,
         };
-        window.focus(&self.buttons[next], cx);
+        window.focus(&self.answers[next].focus, cx);
         cx.stop_propagation();
     }
 }
@@ -146,17 +168,19 @@ impl EventEmitter<PromptResponse> for Question {}
 
 impl Focusable for Question {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.buttons[0].clone()
+        let main = self.answers.iter().find(|answer| answer.number == 0);
+        main.expect("there is always an answer").focus.clone()
     }
 }
 
 impl Render for Question {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let skin = cx.skin();
-        let answers = self.answers.iter().zip(&self.buttons).enumerate().rev();
-        let buttons = answers.map(|(number, (answer, focus))| {
-            ui::button(("answer", number), answer.label().clone(), number == 0, cx)
-                .track_focus(focus)
+        let buttons = self.answers.iter().map(|answer| {
+            let number = answer.number;
+            let label = answer.button.label().clone();
+            ui::button(("answer", number), label, number == 0, cx)
+                .track_focus(&answer.focus)
                 .on_press(cx.listener(move |_, _, _, cx| cx.emit(PromptResponse(number))))
         });
         let card = div()

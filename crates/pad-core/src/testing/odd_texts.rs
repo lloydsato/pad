@@ -564,7 +564,6 @@ fn differences_are_between_letters() {
         let ignore = Ignore {
             blanks: rng.below(2) == 0,
             case: rng.below(2) == 0,
-            ..Ignore::default()
         };
         let mut before = (0, 0);
         for hunk in hunks_ignoring(&base, &current, ignore) {

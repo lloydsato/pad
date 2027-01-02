@@ -7,7 +7,7 @@ use gpui::{
     Action, AnyWindowHandle, Bounds, Decorations, Modifiers, MouseButton, TestAppContext, Tiling,
     WindowButtonLayout, WindowHandle, point, px, size,
 };
-use pad_core::{command::Motion, editor::Times};
+use pad_core::{command::Motion, editor::Times, storage};
 use tempfile::TempDir;
 
 use super::{AppCommand as A, *};
@@ -827,12 +827,23 @@ fn questions_by_keyboard(cx: &mut TestAppContext) {
         };
         bench.window.update(&mut bench.cx, look).unwrap()
     };
-    for keys in [
-        "escape",
-        "tab enter",
-        "left left space",
-        "left left left enter",
-    ] {
+    // To cancel, from the answer most people want: that one is at the right,
+    // but on Windows at the left.
+    let ways = match cfg!(windows) {
+        true => [
+            "escape",
+            "shift-tab enter",
+            "right right space",
+            "right right right enter",
+        ],
+        false => [
+            "escape",
+            "tab enter",
+            "left left space",
+            "left left left enter",
+        ],
+    };
+    for keys in ways {
         bench.run(A::CloseTab);
         assert!(is_asking(&mut bench), "{keys}");
         bench.keys(keys);
@@ -1362,7 +1373,7 @@ fn a_comparison_goes_with_its_document(cx: &mut TestAppContext) {
 fn saving_does_not_undo_what_others_did(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     // Versions go by the real place of a file, and folders can be links.
-    let path = fs::canonicalize(bench.files.path().join("main.rs")).unwrap();
+    let path = storage::real_path(&bench.files.path().join("main.rs")).unwrap();
     let on_disk = || fs::read_to_string(&path).unwrap();
     bench.cx.update(|cx| {
         update_settings(cx, |settings| settings.check_for_changes = false);
@@ -1416,7 +1427,7 @@ fn saving_does_not_undo_what_others_did(cx: &mut TestAppContext) {
 #[gpui::test(iterations = 5)]
 fn a_file_has_one_document(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
-    let folder = fs::canonicalize(bench.files.path()).unwrap();
+    let folder = storage::real_path(bench.files.path()).unwrap();
     bench.open("prose.md");
     bench.open("main.rs");
     let taken = folder.join("prose.md");
@@ -1734,7 +1745,7 @@ fn check_files(bench: &mut Bench) {
                 continue;
             }
             let encoding = buffer.document.encoding();
-            let file = pad_core::storage::load(path, Some(encoding)).unwrap();
+            let file = storage::load(path, Some(encoding)).unwrap();
             let text = buffer.document.text();
             assert_eq!(file.text.to_string(), text.to_string(), "{path:?}");
         }

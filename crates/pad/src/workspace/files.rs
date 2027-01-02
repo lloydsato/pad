@@ -228,7 +228,7 @@ impl Workspace {
     }
 
     pub fn open_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let path = std::fs::canonicalize(&path).unwrap_or(path);
+        let path = real_path(path);
         if !self.folders.contains(&path) {
             self.folders.push(path.clone());
         }
@@ -754,7 +754,7 @@ impl Workspace {
         // Where capitals make no difference, changing only those finds the file
         // itself.
         let is_same = || {
-            let real = |path: &Path| std::fs::canonicalize(path).ok();
+            let real = |path: &Path| storage::real_path(path).ok();
             real(&new).is_some() && real(&new) == real(old)
         };
         if new.exists() && !is_same() {
@@ -1040,7 +1040,7 @@ impl Workspace {
 
     pub(super) fn check_files(&mut self, cx: &mut Context<Self>) {
         let checks_all = cx.settings().check_for_changes;
-        let own = std::fs::canonicalize(&cx.state().settings_path).ok();
+        let own = storage::real_path(&cx.state().settings_path).ok();
         for tab in &self.tabs {
             let Some(buffer) = tab.buffer() else {
                 continue;
@@ -1736,10 +1736,10 @@ pub fn open_buffer(path: &Path, cx: &App) -> Option<Entity<Buffer>> {
 
 /// Where a file really is, whatever links lead there. It need not exist yet.
 fn real_path(path: PathBuf) -> PathBuf {
-    if let Ok(path) = std::fs::canonicalize(&path) {
+    if let Ok(path) = storage::real_path(&path) {
         return path;
     }
-    let folder = path.parent().map(std::fs::canonicalize);
+    let folder = path.parent().map(storage::real_path);
     match (folder, path.file_name()) {
         (Some(Ok(folder)), Some(name)) => folder.join(name),
         _ => path,

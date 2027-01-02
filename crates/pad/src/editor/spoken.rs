@@ -73,7 +73,9 @@ impl Told {
             tree.push_child(self.names[index], node);
         }
         let chosen = self.chosen.take().map(|(node, count)| {
-            let name = tree.synthetic_node_id("chosen");
+            // Another entry has to be another node, or nobody hears that the
+            // keyboard is somewhere else now.
+            let name = tree.synthetic_node_id(("chosen", node.position_in_set(), node.label()));
             tree.push_child(name, node);
             (name, count)
         });

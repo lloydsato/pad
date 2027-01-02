@@ -172,7 +172,7 @@ pub fn hand_over_soon(folder: &Path, request: &Request, patience: Duration) -> i
 /// Starts the app on its own, so that the terminal is free again.
 pub fn launch() -> io::Result<()> {
     // Behind a link there is nothing around it that makes it an app.
-    let program = std::env::current_exe()?.canonicalize()?;
+    let program = pad_core::storage::real_path(&std::env::current_exe()?)?;
     let bundle = program
         .ancestors()
         .find(|above| above.extension().is_some_and(|ending| ending == "app"));

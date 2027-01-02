@@ -35,6 +35,7 @@ use std::{
 
 use futures::{StreamExt, channel::mpsc};
 use gpui::App;
+use pad_core::storage;
 
 use crate::{
     cli::{Request, Wanted},
@@ -130,14 +131,14 @@ fn folder() -> PathBuf {
 /// The licenses of everything that Pad is built with. They come with the app,
 /// but are not there when it is run from where it was built.
 fn licenses() -> Option<PathBuf> {
-    let program = std::env::current_exe().ok()?.canonicalize().ok()?;
+    let program = storage::real_path(&std::env::current_exe().ok()?).ok()?;
     let folder = program.parent()?;
     let places = [
         folder.join("../Resources/Licenses.txt"),
         folder.join("../share/doc/pad/Licenses.txt"),
         folder.join("Licenses.txt"),
     ];
-    places.into_iter().find_map(|file| file.canonicalize().ok())
+    places.iter().find_map(|file| storage::real_path(file).ok())
 }
 
 /// Whether a file came with Pad and is there to be read only. On a Mac, every

@@ -254,6 +254,31 @@ fn write_through(path: &Path, bytes: &[u8], create: bool) -> io::Result<()> {
     file.sync_all()
 }
 
+/// Where a file really is, whatever links lead there. It has to exist.
+pub fn real_path(path: &Path) -> io::Result<PathBuf> {
+    let real = fs::canonicalize(path)?;
+    // Some names only work the long way, such as those with a dot at the end.
+    #[cfg(windows)]
+    if let Some(short) = real.to_str().and_then(without_prefix)
+        && fs::canonicalize(&short).is_ok_and(|same| same == real)
+    {
+        return Ok(short.into());
+    }
+    Ok(real)
+}
+
+/// Windows answers with `\\?\C:\notes` when it is asked where `C:\notes` is.
+/// Nobody writes it like that, and not every program understands it.
+#[cfg(any(windows, test))]
+fn without_prefix(path: &str) -> Option<String> {
+    let path = path.strip_prefix(r"\\?\")?;
+    if let Some(share) = path.strip_prefix(r"UNC\") {
+        return Some(format!(r"\\{share}"));
+    }
+    path.as_bytes().get(1).filter(|&&byte| byte == b':')?;
+    Some(path.to_owned())
+}
+
 /// Replaces a file in one step, for Pad's own files: whoever reads it sees the
 /// old contents or the new, never half.
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -488,6 +513,28 @@ mod tests {
 
     fn write(path: &Path, text: &str) {
         fs::write(path, text).unwrap();
+    }
+
+    #[test]
+    fn paths_are_written_like_people_do() {
+        for (given, expected) in [
+            (r"\\?\C:\notes\a.txt", Some(r"C:\notes\a.txt")),
+            (r"\\?\UNC\server\share\a.txt", Some(r"\\server\share\a.txt")),
+            (r"\\?\Volume{26a21bda}\a.txt", None),
+            (r"\\?\é", None),
+            (r"C:\notes", None),
+            ("/home", None),
+        ] {
+            assert_eq!(without_prefix(given).as_deref(), expected);
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = real_path(folder.path()).unwrap();
+        assert!(!path.to_str().unwrap().starts_with(r"\\?\"));
+        assert!(real_path(&path.join("missing")).is_err());
+        // On Windows, this name only works the long way.
+        let odd = fs::canonicalize(&path).unwrap().join("odd.");
+        write(&odd, "a");
+        assert_eq!(fs::read_to_string(real_path(&odd).unwrap()).unwrap(), "a");
     }
 
     #[test]

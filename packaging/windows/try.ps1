@@ -106,13 +106,11 @@ function Told {
 }
 function Hears([string]$what) { [bool](Told | Select-String -SimpleMatch $what) }
 
-# Whether the installer shows a page with this title.
-function Test-Page([string]$title) {
-    $element = [System.Windows.Automation.AutomationElement]
-    $named = [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $title)
+# What the installer shows.
+function Read-Installer {
     $all = [System.Windows.Automation.Condition]::TrueCondition
-    $windows = $element::RootElement.FindAll("Children", $all) | Where-Object { $_.Current.Name -like "*Setup*" }
-    [bool]($windows | Where-Object { $_.FindFirst("Descendants", $named) })
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $root.FindAll("Children", $all) | Where-Object { $_.Current.Name -like "*Setup*" } | ForEach-Object { Tell $_ }
 }
 
 # Where the keyboard is, asked like a screen reader does.
@@ -137,8 +135,10 @@ Step "Installing it"
 Start-Process $Installer
 $pages = "Select install mode", "Select Destination Location", "Select Additional Tasks", "Ready to Install", "Completing the Pad Setup Wizard"
 foreach ($title in $pages) {
-    Check "the page: $title" { Soon 40 { Test-Page $title } }
-    Take-Picture "0$($pages.IndexOf($title) + 1)-installer"
+    Check "the page: $title" { Soon 40 { [bool](Read-Installer | Select-String -SimpleMatch $title) } }
+    $name = "0$($pages.IndexOf($title) + 1)-installer"
+    Take-Picture $name
+    Read-Installer | Set-Content "$pictures\$name.txt"
     Press "{ENTER}"
 }
 $folder = "$env:LOCALAPPDATA\Programs\Pad"
@@ -172,7 +172,7 @@ Check "what is piped in" { Soon 5 { Hears "through a pipe" } }
 Press "^w"
 Take-Picture "12-question" 1
 Told | Set-Content "$pictures\12-question.txt"
-Check "a question can be answered" { Press-Button "Don’t Save"; Soon 5 { -not (Hears "Close through a pipe") } }
+Check "a question can be answered" { Press-Button "Delete Note"; Soon 5 { -not (Hears "Close through a pipe") } }
 Start-Process "$notes\docs\themes.md" -Verb OpenWithPad
 Check "the menu of files opens them" { Soon 10 { Hears "Close themes.md" } }
 "one" | Set-Content "$work\message.txt"
