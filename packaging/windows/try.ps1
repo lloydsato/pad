@@ -92,9 +92,13 @@ function Get-PadWindow {
 
 function Get-Button([string]$name) {
     $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
-    $button = (Get-PadWindow | Select-Object -First 1).FindFirst("Descendants", $named)
-    if (-not $button) { throw "There is no button $name" }
-    $button
+    $all = @((Get-PadWindow | Select-Object -First 1).FindAll("Descendants", $named))
+    $seen = @($all | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty })
+    if ($all.Count -ne 1) {
+        foreach ($one in $all) { Write-Host "        $name`: $($one.Current.FrameworkId) '$($one.Current.AutomationId)' $($one.Current.ClassName) $($one.Current.BoundingRectangle)" }
+    }
+    if (-not $seen) { throw "There is no button $name" }
+    $seen[0]
 }
 
 # Presses a button like a screen reader does.
@@ -223,6 +227,7 @@ Take-Picture "13-maximized" 1
 Click-Button "Split Side by Side" -60 2
 Check "and another one gives it its size back" { Soon 5 { -not (Test-Filled) } }
 Start-Sleep 1
+Told | Set-Content "$pictures\13-restored.txt"
 Click-Button "Maximize"
 Check "so does the button" { Soon 5 { Test-Filled } }
 Start-Sleep 1
