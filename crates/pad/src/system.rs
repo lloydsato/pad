@@ -72,8 +72,8 @@ mod mac {
         sel,
     };
     use objc2_app_kit::{
-        NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSMenu, NSPasteboard,
-        NSPasteboardTypeString, NSView,
+        NSApplication, NSControlStateValueOff, NSControlStateValueOn, NSEvent, NSMenu,
+        NSPasteboard, NSPasteboardTypeString, NSView,
     };
     use objc2_foundation::NSString;
 
@@ -362,6 +362,30 @@ mod mac {
         }
     }
 
+    // ----- moving a window -----------------------------------------------------------
+
+    thread_local! {
+        static PRESS: RefCell<Option<Retained<NSEvent>>> = const { RefCell::new(None) };
+    }
+
+    /// To be called when a title bar is pressed, because it may be dragged.
+    pub fn hold_window() {
+        let main = MainThreadMarker::new();
+        PRESS.set(main.and_then(|main| NSApplication::sharedApplication(main).currentEvent()));
+    }
+
+    /// Lets the system move the window, from where it was pressed. The toolkit
+    /// begins with where the mouse is by then, and the window stays behind by
+    /// that much.
+    pub fn move_window(window: &gpui::Window) {
+        let pressed = PRESS.take().zip(MainThreadMarker::new());
+        let held = pressed.and_then(|(press, main)| Some((press.window(main)?, press)));
+        match held {
+            Some((held, press)) => held.performWindowDragWithEvent(&press),
+            None => window.start_window_move(),
+        }
+    }
+
     // ----- the menu bar ------------------------------------------------------------
 
     fn menu_bar() -> Option<(
@@ -467,4 +491,10 @@ mod others {
     pub fn finish_menu_bar() {}
 
     pub fn tell_where_the_keyboard_is() {}
+
+    pub fn hold_window() {}
+
+    pub fn move_window(window: &gpui::Window) {
+        window.start_window_move();
+    }
 }

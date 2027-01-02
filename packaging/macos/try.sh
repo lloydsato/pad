@@ -117,7 +117,13 @@ told >"$pictures/14-palette.txt"
 keys escape escape ctrl+return
 check "a key opens the menu of a right click" soon 5 keyboard_in AXMenuItem
 pic 15-right-click
-keys escape
+keys escape cmd+d ctrl+1
+pic 16-highlighted
+"$hands" use "$(pad_id)" "Bookmarks and Highlights"
+check "a highlighter has marked the selected word" soon 5 hears "Yellow"
+told >"$pictures/16-highlighted.txt"
+keys ctrl+1
+"$hands" use "$(pad_id)" "Files"
 
 step "Menus"
 n=0

@@ -50,7 +50,11 @@ pic() { # name [seconds to wait before]
 	sleep "${2:-0.6}"
 	screencapture -x "$pictures/$1.png"
 }
-keys() { for key in "$@"; do "$hands" press "$key"; done; }
+keys() {
+	for key in "$@"; do
+		"$hands" press "$key" || problems=$((problems + 1))
+	done
+}
 typed() { "$hands" type "$1"; }
 told() { "$hands" tell "$(pad_id)" 2>&1; }
 hears() { grep -q -F -- "$1" <<<"$(told)"; }

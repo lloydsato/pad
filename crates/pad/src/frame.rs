@@ -72,6 +72,7 @@ impl Grip {
             })
             .on_mouse_down(MouseButton::Left, move |event, window, _| {
                 is_held.set(event.click_count == 1);
+                system::hold_window();
                 // What this does is a setting on macOS. Windows does it by
                 // itself, after the app has heard of the press.
                 if event.click_count == 2 && cfg!(not(windows)) {
@@ -92,7 +93,7 @@ impl Grip {
             move |_, (), window, _| {
                 window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
                     if phase == DispatchPhase::Capture && moved.take() && event.dragging() {
-                        on_screen(window, |window| window.start_window_move());
+                        on_screen(window, |window| system::move_window(window));
                     }
                 });
                 window.on_mouse_event(move |_: &MouseUpEvent, _, _, _| released.set(false));

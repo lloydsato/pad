@@ -73,7 +73,6 @@ sleep 1
 keys cmd+shift+l ctrl+2 cmd+up cmd+alt+l
 typed "WARN|ERROR"
 for switch in "Match Case" "Regular Expression"; do "$hands" use "$(pad_id)" "$switch"; done
-keys cmd+up
 check "the lines are filtered" soon 5 hears "1 of 66"
 shot filter
 keys escape escape cmd+w
@@ -105,9 +104,7 @@ keys cmd+w
 step "The settings"
 theme light Paper
 keys cmd+,
-soon 5 hears "Appearance"
-sleep 1
-keys down
+check "the settings" soon 5 "$hands" use "$(pad_id)" "Appearance"
 shot settings
 keys cmd+w cmd+q
 
