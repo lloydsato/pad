@@ -1,232 +1,438 @@
 #!/usr/bin/env python3
-"""Draws the icon of Pad: a writing pad with a cursor in it.
+"""Draws the icon of Pad: the nib of a fountain pen between two braces.
 
-Writes `pad.svg`, two small ones that are drawn on the pixels of their size, and
-the logo that is shown inside of the app. `build.py` makes the files for each
-system out of them.
+Writes `pad.svg`, and the same as the logo that is shown inside of the app.
+`build.py` makes the files for each system out of `icon(..)`, which fits the
+drawing onto the pixels of small sizes.
 """
 
-from math import cos, radians, sin, sqrt, tan
 from pathlib import Path
 
 HERE = Path(__file__).parent
-SIZE = 1024
-# The shape of icons on macOS: this much margin, this much rounding, and corners
-# that begin to turn long before the quarter circle would.
-MARGIN, RADIUS, SMOOTHING = 100, 185.4, 0.6
+# Everything below is drawn on this many pixels, with as much room around the
+# body of the icon as macOS wants.
+SIZE, MARGIN = 1024, 100
+SIDE = SIZE - 2 * MARGIN
+
+WHITE, LIGHT, DEEP = "#FFFFFF", "#A6D8FD", "#90B2FD"
 
 
-def shape(x, y, width, height, radius=RADIUS, smoothing=SMOOTHING):
-    """A rectangle with continuous corners."""
-    reach = (1 + smoothing) * radius
-    arc = 90 * (1 - smoothing)
-    length = sin(radians(arc / 2)) * radius * sqrt(2)
-    angle = (90 - arc) / 2
-    near = radius * tan(radians(angle / 2))
-    beta = 45 * smoothing
-    c = near * cos(radians(beta))
-    d = c * tan(radians(beta))
-    b = (reach - length - c - d) / 3
-    a = 2 * b
-    r = radius
-    right, bottom = x + width, y + height
-    f = lambda *values: " ".join(f"{value:.2f}".rstrip("0").rstrip(".") for value in values)
-    return "".join(
-        [
-            f"M{f(right - reach, y)}",
-            f"c{f(a, 0, a + b, 0, a + b + c, d)}",
-            f"a{f(r, r)} 0 0 1 {f(length, length)}",
-            f"c{f(d, c, d, b + c, d, a + b + c)}",
-            f"L{f(right, bottom - reach)}",
-            f"c{f(0, a, 0, a + b, -d, a + b + c)}",
-            f"a{f(r, r)} 0 0 1 {f(-length, length)}",
-            f"c{f(-c, d, -(b + c), d, -(a + b + c), d)}",
-            f"L{f(x + reach, bottom)}",
-            f"c{f(-a, 0, -(a + b), 0, -(a + b + c), -d)}",
-            f"a{f(r, r)} 0 0 1 {f(-length, -length)}",
-            f"c{f(-d, -c, -d, -(b + c), -d, -(a + b + c))}",
-            f"L{f(x, y + reach)}",
-            f"c{f(0, -a, 0, -(a + b), d, -(a + b + c))}",
-            f"a{f(r, r)} 0 0 1 {f(length, -length)}",
-            f"c{f(c, -d, b + c, -d, a + b + c, -d)}",
-            "Z",
-        ]
-    )
+def numbers(*values):
+    return " ".join(f"{value:.2f}".rstrip("0").rstrip(".") for value in values)
 
 
-def gradient(name, *stops):
-    parts = "".join(
-        f'<stop offset="{at}" stop-color="{color}"'
-        + (f' stop-opacity="{opacity}"' if opacity != 1 else "")
-        + "/>"
-        for at, color, opacity in stops
-    )
-    return f'<linearGradient id="{name}" x1="0" y1="0" x2="0" y2="1">{parts}</linearGradient>'
+# Corners as on macOS: they begin to turn long before a quarter circle would, and
+# get tighter little by little. The places are this far from both of their sides.
+CORNER = [
+    (290, 0),
+    *((197.3, 0), (153.1, 0), (116.6, 12.7)),
+    *((69.3, 29.2), (29.2, 69.3), (12.7, 116.6)),
+    *((0, 153.1), (0, 197.3), (0, 290)),
+]
 
 
-def cursor(x, top, bottom, serif):
-    """A text cursor, whose ends bend towards the middle."""
-    bend = serif * 0.34
-    return (
-        f"M{x - serif} {top}C{x - serif * 0.45} {top} {x} {top + bend * 0.25} {x} {top + bend}"
-        f"C{x} {top + bend * 0.25} {x + serif * 0.45} {top} {x + serif} {top}"
-        f"M{x - serif} {bottom}C{x - serif * 0.45} {bottom} {x} {bottom - bend * 0.25} "
-        f"{x} {bottom - bend}"
-        f"C{x} {bottom - bend * 0.25} {x + serif * 0.45} {bottom} {x + serif} {bottom}"
-        f"M{x} {top + bend}V{bottom - bend}"
-    )
-
-
-def icon(shadow=True):
-    side = SIZE - 2 * MARGIN
-    left, top, right, bottom = MARGIN, MARGIN, MARGIN + side, MARGIN + side
-    binding = 258
-    whole = shape(left, top, side, side)
-    # How far the edges of the pages below the first one look out.
-    step, pages = 15, 3
-    first = shape(left, top - step * pages, side, side)
-    out = [
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{SIZE}" height="{SIZE}" '
-        f'viewBox="0 0 {SIZE} {SIZE}">',
-        "<defs>",
-        gradient("paper", (0, "#FFF3B8", 1), (0.45, "#FFE483", 1), (1, "#FFD24D", 1)),
-        gradient("binding", (0, "#4A7DFF", 1), (0.5, "#2A5BEB", 1), (1, "#1A45C4", 1)),
-        gradient("fall", (0, "#7A5200", 0.34), (1, "#7A5200", 0)),
-        gradient("shine", (0, "#FFFFFF", 0.55), (1, "#FFFFFF", 0)),
-        f'<clipPath id="pad"><path d="{whole}"/></clipPath>',
-        f'<clipPath id="page"><path d="{first}"/></clipPath>',
+def body(lower=0):
+    """The outline of the icon."""
+    near, far = MARGIN, SIZE - MARGIN
+    top, bottom = near + lower, far + lower
+    turns = [
+        lambda along, down: (far - along, top + down),
+        lambda along, down: (far - down, bottom - along),
+        lambda along, down: (near + along, bottom - down),
+        lambda along, down: (near + down, top + along),
     ]
-    if shadow:
-        out.append(
-            '<filter id="soft" x="-20%" y="-20%" width="140%" height="145%">'
-            '<feGaussianBlur stdDeviation="14"/></filter>'
+    out = []
+    for turn in turns:
+        start, *places = [turn(*place) for place in CORNER]
+        out += [start, *(tuple(places[index : index + 3]) for index in (0, 3, 6))]
+    return out
+
+
+# The symbol. Both braces are the same, and so are both halves of each, so that
+# only one quarter of them is written down, and one half of the nib.
+#
+# A line is a list of places. Three of them together are a curve: two handles,
+# and where it ends.
+
+MIDDLE, WAIST = 512, 512.75
+
+
+def mirrored(line, x=None, y=None):
+    """A line on the other side of the middle (x) or of the waist (y)."""
+
+    def other(part):
+        if isinstance(part[0], tuple):
+            return tuple(other(place) for place in part)
+        return (
+            part[0] if x is None else 2 * x - part[0],
+            part[1] if y is None else 2 * y - part[1],
         )
-    out.append("</defs>")
-    if shadow:
-        under = shape(left + 6, top + 16, side - 12, side - 4)
-        out.append(f'<path d="{under}" fill="#3A2A00" opacity=".38" filter="url(#soft)"/>')
-    out.append('<g clip-path="url(#pad)">')
-    shades = ["#E2A92B", "#EDB93A", "#F7C947", "url(#paper)"]
-    out.append(f'<path d="{whole}" fill="{shades[0]}"/>')
-    for index in range(1, pages + 1):
-        page = shape(left, top - step * index, side, side)
-        out.append(f'<path d="{page}" fill="#9A6A00" opacity=".30" transform="translate(0 3)"/>')
-        out.append(f'<path d="{page}" fill="{shades[index]}"/>')
-    out.append('<g clip-path="url(#page)">')
-    rows = "".join(f"M{left} {row}H{right}" for row in (456, 624, 792))
-    out.append(
-        f'<path d="{rows}" stroke="#5F92CC" stroke-opacity=".55" stroke-width="9"/>'
-        f'<path d="M258 {binding}V{bottom}M288 {binding}V{bottom}" stroke="#E4574F" '
-        'stroke-width="9"/>'
-    )
-    out.append("</g>")
-    # The binding, where pages are torn off.
-    dots = "".join(f"M{x} {binding + 38}h.01" for x in range(left + 26, right, 33))
-    out.append(
-        f'<path d="{dots}" stroke="#B07A00" stroke-opacity=".5" stroke-width="11" '
-        'stroke-linecap="round"/>'
-        f'<path d="M{left} {binding}H{right}v26H{left}z" fill="url(#fall)"/>'
-        f'<path d="M{left} {top}H{right}V{binding}H{left}z" fill="url(#binding)"/>'
-        f'<path d="M{left} {binding - 5}H{right}" stroke="#0F2F92" stroke-opacity=".55" '
-        'stroke-width="10"/>'
-        f'<path d="M{left} {binding - 42}H{right}" stroke="#FFFFFF" stroke-opacity=".34" '
-        'stroke-width="5" stroke-dasharray="20 15"/>'
-    )
-    # What is written, and where it goes on.
-    out.append(
-        '<path d="M394 398H744M394 566H548M394 734H486" stroke="#1D2A4A" stroke-width="56" '
-        'stroke-linecap="round"/>'
-    )
-    beam = cursor(690, 506, 814, 78)
-    common = 'fill="none" stroke-linecap="round" stroke-linejoin="round"'
-    out.append(
-        f'<path d="{beam}" {common} stroke="#7A5200" stroke-opacity=".28" stroke-width="60" '
-        'transform="translate(0 9)"/>'
-        f'<path d="{beam}" {common} stroke="#FFF7D6" stroke-width="60"/>'
-        f'<path d="{beam}" {common} stroke="#1F50DC" stroke-width="36"/>'
-    )
-    # Light from above.
-    inner = shape(left + 3, top + 3, side - 6, side - 6, RADIUS - 3)
-    out.append(f'<path d="{inner}" fill="none" stroke="url(#shine)" stroke-width="6"/>')
-    out.append("</g></svg>")
-    return "\n".join(out) + "\n"
+
+    return [other(part) for part in line]
 
 
-def grid(size, radius, parts):
-    """An icon drawn on the pixels of one size."""
-    inset = size // 16
-    side = size - 2 * inset
+def end(part):
+    return part[-1] if isinstance(part[0], tuple) else part
+
+
+def backwards(line):
+    """The same line, from its end to its beginning."""
+    out = [end(line[-1])]
+    for before, part in zip(line[-2::-1], line[:0:-1]):
+        is_curve = isinstance(part[0], tuple)
+        out.append((part[1], part[0], end(before)) if is_curve else end(before))
+    return out
+
+
+def path(places, *lines):
+    """What is inside of lines, each of which goes on where the last one ends."""
+    at, out = None, []
+    for part in (part for line in lines for part in line):
+        if end(part) == at:
+            continue
+        at = end(part)
+        if isinstance(part[0], tuple):
+            out.append("C" + " ".join(numbers(*places(*place)) for place in part))
+        else:
+            out.append(("L" if out else "M") + numbers(*places(*part)))
+    return "".join(out) + "Z"
+
+
+# The left brace, from the waist up to the end and back: its outside, the edge of
+# its front, and the edge of its side, which lies behind that.
+BRACE_BACK = [
+    (210.1, WAIST),
+    (210.1, 493.8),
+    ((210.1, 489.6), (213.5, 486.1), (217.7, 485.75)),
+    ((244.5, 483.5), (265.6, 468.6), (265.6, 425.4)),
+    (265.6, 377.3),
+    ((265.6, 290), (337.4, 284.4), (352.4, 284.4)),
+    (358.2, 284.4),
+    ((360.7, 284.4), (362.3, 285.1), (364, 286.9)),
+    (365.1, 288),
+]
+BRACE_FRONT = [
+    (365.1, 288),
+    (365.1, 322.9),
+    ((365.1, 327), (361.7, 330.4), (357.5, 330.4)),
+    ((312.8, 330.4), (312.5, 366.9), (312.5, 383.1)),
+    (312.5, 427.3),
+    ((312.5, 468), (299.6, 493.3), (272.6, 508.4)),
+    ((270.9, 509.4), (269.8, 511), (269.8, WAIST)),
+]
+BRACE_SIDE = [
+    (364.6, 287.5),
+    (370.3, 293.4),
+    ((372.2, 295.4), (373, 297.6), (373, 300.6)),
+    (373, 331.2),
+    ((373, 335.5), (369.5, 339), (365.2, 339)),
+    ((321.2, 339), (321.7, 374.7), (321.7, 391.3)),
+    (321.7, 430),
+    ((321.7, 466), (312.6, 491.1), (284.4, 509)),
+    ((282.8, 510), (282, 511.4), (282, WAIST)),
+]
+# A side goes on for a little below what is in front of it, which leaves no gap.
+BRACE_BELOW = [
+    (264, WAIST),
+    (287, 486),
+    (300, 460),
+    (305, 430),
+    (306, 362),
+    (316, 340),
+    (334, 326),
+    (352, 324),
+    (359, 318),
+    (359, 301),
+]
+
+# The left half of the nib, from the slit over the tip down to the bottom.
+NIB = [
+    (505.5, 292.6),
+    ((505.5, 288), (502.5, 284.6), (497.9, 284.6)),
+    (495.4, 284.6),
+    ((491.2, 284.6), (488.7, 287.6), (487.2, 294.2)),
+    ((465.1, 371.1), (441.9, 423.1), (394.3, 497)),
+    ((390.9, 502.4), (391.8, 508.2), (394.8, 513)),
+    ((430, 566), (447.5, 604), (456.9, 662.4)),
+    ((457.6, 667), (460.4, 669.6), (464.6, 669.6)),
+    (MIDDLE, 669.6),
+]
+NIB_SIDE = [
+    (393.4, 498.4),
+    (385.4, 510.9),
+    ((382.1, 516), (380.1, 520.8), (383, 526.8)),
+    ((426, 609), (425, 629), (430.8, 661)),
+    ((431.6, 666), (435, 669.6), (439.6, 669.6)),
+    (464.8, 669.6),
+    (468, 655),
+    (461, 625),
+    (446, 585),
+    (426, 548),
+    (406, 517),
+    (402, 503),
+]
+# The left half of the hole in it, from the slit down.
+HOLE = [
+    (505.5, 459.4),
+    ((505.5, 467.4), (502.1, 473.3), (497.3, 479.6)),
+    (482.4, 499.1),
+    ((474.8, 509), (474.8, 512.9), (481.8, 521.5)),
+    (502.4, 546.9),
+    ((505.5, 550.7), (508.2, 554.3), (MIDDLE, 554.3)),
+]
+HOLE_SIDE = [
+    (505.5, 456),
+    (505.5, 471.9),
+    ((505.5, 477.6), (503.6, 480.4), (500.2, 484.8)),
+    (486.5, 502.5),
+    ((476.6, 515.1), (476.6, 514.6), (482.4, 521.6)),
+    (474, 512),
+    (477, 497),
+    (492, 477),
+    (500, 460),
+]
+
+# What holds the nib.
+BAR_SIDE = [
+    (466, 684.3),
+    (438.6, 684.3),
+    ((434.6, 684.3), (431.3, 687.6), (431.3, 691.6)),
+    (431.3, 732.3),
+    ((431.3, 736.3), (434.6, 739.6), (438.6, 739.6)),
+    (466, 739.6),
+    (472, 712),
+]
+BAR = [
+    (MIDDLE, 684.3),
+    (464.5, 684.3),
+    ((460.6, 684.3), (457.5, 687.4), (457.5, 691.3)),
+    (457.5, 732.6),
+    ((457.5, 736.5), (460.6, 739.6), (464.5, 739.6)),
+    (MIDDLE, 739.6),
+]
+
+
+def symbol(places):
+    """The path of each color, the ones behind first."""
+    below = lambda line: mirrored(line, y=WAIST)
+    right = lambda line: mirrored(line, x=MIDDLE)
+    both = lambda *lines: path(places, *lines) + path(places, *(right(line) for line in lines))
+    side = (
+        BRACE_SIDE,
+        backwards(below(BRACE_SIDE)),
+        backwards(below(BRACE_BELOW)),
+        BRACE_BELOW,
+    )
+    front = (BRACE_BACK, BRACE_FRONT, backwards(below(BRACE_FRONT)), backwards(below(BRACE_BACK)))
+    nib = path(places, NIB, backwards(right(NIB)), right(HOLE), backwards(HOLE))
+    bar = path(places, BAR, backwards(right(BAR)))
+    return [
+        (LIGHT, both(*side) + both(NIB_SIDE) + both(BAR_SIDE)),
+        (DEEP, both(HOLE_SIDE)),
+        (WHITE, both(*front) + nib + bar),
+    ]
+
+
+# Small icons. Their symbol is a little larger, and its edges are moved to where
+# one pixel ends and the next one begins, which keeps them sharp.
+
+
+def scaled(pairs, value):
+    """Where a value goes, if it is known where some others go."""
+    index = 1
+    while index < len(pairs) - 1 and value > pairs[index][0]:
+        index += 1
+    (a, to_a), (b, to_b) = pairs[index - 1], pairs[index]
+    return to_a + (value - a) * (to_b - to_a) / (b - a)
+
+
+class Places:
+    """Where the places of the drawing are in an icon of some size, whose body
+    begins `margin` pixels from its edges."""
+
+    def __init__(self, size, margin):
+        self.size, self.margin = size, margin
+        self.scale = (size - 2 * margin) / SIDE
+        across, down = {}, {}
+        if size < 64:
+            across, down = self.tiny() if size == 16 else self.sharp()
+        ends = {MARGIN: margin, SIZE - MARGIN: size - margin}
+        others = {SIZE - value: size - to for value, to in across.items()}
+        self.across = sorted({**ends, **across, **others}.items())
+        self.down = sorted({**ends, **down}.items())
+
+    def __call__(self, x, y):
+        return (scaled(self.across, x), scaled(self.down, y))
+
+    def sharp(self):
+        middle = self.size / 2
+        scale = self.scale * (1 + 0.16 * min((64 - self.size) / 32, 1))
+        whole = lambda length: max(round(length * scale), 1)
+        # From the left to the middle: a brace, the nib, its slit.
+        stem = round(middle - 246.4 * scale)
+        inner = stem + whole(46.9)
+        slit = max(6.5 * scale, 0.5)
+        across = {
+            210.1: stem - max(55.5 * scale, 1),
+            265.6: stem,
+            312.5: inner,
+            321.7: inner + 11 * scale,
+            365.1: inner + 52.6 * scale,
+            373: inner + 62.1 * scale,
+            381: middle - 131 * scale,
+            392: middle - 120 * scale,
+            431.3: middle - 80.7 * scale,
+            457.5: middle - 54.5 * scale,
+            476.6: middle - max(35.4 * scale, slit + 0.8),
+            505.5: middle - slit,
+        }
+        # From the top down.
+        top = round(middle - 228.4 * scale)
+        bottom = self.size - top
+        bar = bottom - whole(55.3)
+        arm = max(whole(54.3) / 2, 1)
+        down = {
+            284.4: top,
+            330.4: top + whole(46),
+            339: top + whole(46) + 8.6 * scale,
+            459.4: middle - 53.4 * scale,
+            485.6: middle - arm,
+            512.75: middle,
+            539.9: middle + arm,
+            554.3: middle + max(41.5 * scale, 1.5),
+            669.6: bar - whole(14.7),
+            684.3: bar,
+            740.4: bottom,
+        }
+        return across, down
+
+    def tiny(self):
+        """Only for the braces. The nib has an outline of its own."""
+        top = self.margin + 3
+        across = {210.1: 2 if self.margin else 1.8, 265.6: 3, 312.5: 4, 365.1: 5}
+        down = {
+            284.4: top,
+            330.4: top + 1,
+            485.6: 7.3,
+            512.75: 8,
+            539.9: 8.7,
+            740.4: 16 - top,
+        }
+        return across, down
+
+
+# What is in the middle of the ground, and a little white.
+TINY_HOLE = "#6175A0"
+
+
+def tiny_symbol(places):
+    """Of the symbol, 16 pixels only show the braces, and a nib without a slit."""
+    below = lambda line: backwards(mirrored(line, y=WAIST))
+    brace = (BRACE_BACK, BRACE_FRONT, below(BRACE_FRONT), below(BRACE_BACK))
+    right = (mirrored(line, x=MIDDLE) for line in brace)
+    top = places.margin + 3
+    half = [
+        *((8, top - 0.8), (7.4, top - 0.8), (7, top + 0.7), (5.5, 7.6)),
+        ((5.43, 8.13), (5.47, 8.6), (5.6, 9)),
+        *((7, 16 - top), (8, 16 - top)),
+    ]
+    nib = path(lambda x, y: (x, y), half, backwards(mirrored(half, x=8)))
+    return [
+        (WHITE, path(places, *brace) + path(places, *right) + nib),
+        (TINY_HOLE, "M7 7H9V9H7Z"),
+    ]
+
+
+# The ground: blue that gets brighter to the right, the night that lies on it and
+# gets thinner from the top to the bottom, and a little light at the upper right.
+DAY = ["#3C3FCB", "#3847D1", "#2158D9", "#0870F6", "#0076FE"]
+NIGHT = ["#191E29", "#191E23", "#1B2637", "#34292E"]
+VEIL = [1, 0.996, 0.957, 0.887, 0.764, 0.616, 0.45, 0.269, 0.107, 0.023, 0]
+TOP, BOTTOM, TILT = 90, 900, 0.0106
+GLOW, GLOW_PLACE, GLOW_SIZE = "#5992FF", (930, 338), 501
+
+
+def between(values, at):
+    """A value on a smooth curve through others, from nought to one."""
+    last = len(values) - 1
+    index = min(int(at * last), last - 1)
+    t = at * last - index
+    a, b, c, d = (values[min(max(index + step, 0), last)] for step in (-1, 0, 1, 2))
+    return (
+        (2 * t**3 - 3 * t**2 + 1) * b
+        + (t**3 - 2 * t**2 + t) * (c - a) / 2
+        + (3 * t**2 - 2 * t**3) * c
+        + (t**3 - t**2) * (d - b) / 2
+    )
+
+
+def color(names, at):
+    parts = [[int(name[i : i + 2], 16) for name in names] for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(min(max(between(part, at), 0), 255)):02X}" for part in parts)
+
+
+def stops(number, color_at, much_at=lambda at: 1):
+    out = []
+    for index in range(number):
+        at = index / (number - 1)
+        much = min(max(much_at(at), 0), 1)
+        opacity = "" if much == 1 else f' stop-opacity="{much:.3g}"'
+        out.append(f'<stop offset="{at:.4g}" stop-color="{color_at(at)}"{opacity}/>')
+    return "".join(out)
+
+
+def ground(places):
+    """The gradients that lie on each other, the ones behind first."""
+    at = lambda value: f"{places.margin + (value - MARGIN) * places.scale:.5g}"
+    linear = lambda name, x1, y1, x2, y2, parts: (
+        f'<linearGradient id="{name}" gradientUnits="userSpaceOnUse" x1="{at(x1)}" y1="{at(y1)}" '
+        f'x2="{at(x2)}" y2="{at(y2)}">{parts}</linearGradient>'
+    )
+    across = lambda y: MIDDLE + (y - MIDDLE) * TILT
+    x, y = GLOW_PLACE
+    return [
+        linear("day", MARGIN, MARGIN, SIZE - MARGIN, MARGIN, stops(17, lambda at: color(DAY, at))),
+        linear(
+            "night",
+            *(across(TOP), TOP, across(BOTTOM), BOTTOM),
+            stops(31, lambda at: color(NIGHT, at), lambda at: between(VEIL, at)),
+        ),
+        f'<radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="{at(x)}" cy="{at(y)}" '
+        f'r="{GLOW_SIZE * places.scale:.5g}"><stop offset="0" stop-color="{GLOW}" stop-opacity=".09"/>'
+        f'<stop offset="1" stop-color="{GLOW}" stop-opacity="0"/></radialGradient>',
+    ]
+
+
+def icon(size=SIZE, margin=None, shadow=False):
+    """The icon for one size. Without a margin it gets as much as on macOS."""
+    places = Places(size, MARGIN * size / SIZE if margin is None else margin)
     out = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}" '
         f'viewBox="0 0 {size} {size}">',
         "<defs>",
-        gradient("paper", (0, "#FFF0A6", 1), (1, "#FFD24D", 1)),
-        gradient("binding", (0, "#4577FB", 1), (1, "#1D4ACB", 1)),
-        f'<clipPath id="pad"><rect x="{inset}" y="{inset}" width="{side}" height="{side}" '
-        f'rx="{radius}"/></clipPath>',
-        "</defs>",
-        f'<g clip-path="url(#pad)"><path d="M0 0h{size}v{size}H0z" fill="url(#paper)"/>',
+        *ground(places),
     ]
-    for color, x, y, width, height in parts:
-        out.append(f'<path d="M{x} {y}h{width}v{height}h{-width}z" fill="{color}"/>')
-    out.append("</g></svg>")
-    return "\n".join(out) + "\n"
+    if shadow:
+        out.append(
+            '<filter id="soft" x="-20%" y="-20%" width="140%" height="140%">'
+            f'<feGaussianBlur stdDeviation="{numbers(14 * places.scale)}"/></filter>'
+        )
+    out.append("</defs>")
+    if shadow:
+        under = path(places, body(lower=12))
+        out.append(f'<path d="{under}" opacity=".3" filter="url(#soft)"/>')
+    outline = path(places, body())
+    out += [f'<path d="{outline}" fill="url(#{name})"/>' for name in ("day", "night", "glow")]
+    parts = tiny_symbol(places) if size == 16 else symbol(places)
+    out += [f'<path d="{line}" fill="{paint}"/>' for paint, line in parts]
+    return "\n".join(out) + "\n</svg>\n"
 
 
-INK, BLUE, RED, RULE, LIGHT, EDGE = (
-    "#1D2A4A",
-    "#1F50DC",
-    "#EA6A5E",
-    "#A9BBA4",
-    "#FFF7D6",
-    "#DFA52A",
-)
-
-
-def icon_16():
-    return grid(
-        16,
-        3.4,
-        [
-            (EDGE, 1, 14, 14, 1),
-            (RED, 4, 5, 1, 9),
-            ("url(#binding)", 1, 1, 14, 4),
-            (INK, 6, 7, 6, 1),
-            (BLUE, 8, 9, 2, 1),
-            (BLUE, 11, 9, 2, 1),
-            (BLUE, 10, 9, 1, 4),
-            (BLUE, 8, 12, 5, 1),
-        ],
-    )
-
-
-def icon_32():
-    return grid(
-        32,
-        6.6,
-        [
-            (EDGE, 2, 29, 28, 1),
-            (RULE, 2, 16, 28, 1),
-            (RULE, 2, 22, 28, 1),
-            (RED, 7, 9, 1, 20),
-            (RED, 9, 9, 1, 20),
-            ("url(#binding)", 2, 2, 28, 7),
-            ("#163DAE", 2, 8, 28, 1),
-            (INK, 12, 12, 11, 2),
-            (INK, 12, 18, 4, 2),
-            (LIGHT, 17, 15, 9, 4),
-            (LIGHT, 20, 15, 3, 12),
-            (LIGHT, 17, 23, 9, 4),
-            (BLUE, 18, 16, 7, 2),
-            (BLUE, 20, 16, 3, 10),
-            (BLUE, 18, 24, 7, 2),
-        ],
-    )
+def main():
+    logo = HERE.parent.parent / "crates" / "pad" / "assets" / "logo.svg"
+    for file in (HERE / "pad.svg", logo):
+        file.write_text(icon())
 
 
 if __name__ == "__main__":
-    (HERE / "pad.svg").write_text(icon())
-    (HERE / "pad-16.svg").write_text(icon_16())
-    (HERE / "pad-32.svg").write_text(icon_32())
-    logo = HERE.parent.parent / "crates" / "pad" / "assets" / "logo.svg"
-    logo.write_text(icon(shadow=False))
+    main()

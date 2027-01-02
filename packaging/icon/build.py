@@ -8,20 +8,34 @@ kept in the repository, so that building Pad needs neither of them.
 import struct
 import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import draw
 
 HERE = Path(__file__).parent
-SIZES = [16, 32, 48, 64, 128, 256, 512, 1024]
+LINUX = [16, 24, 32, 48, 64, 128, 256, 512]
+# For the title bar, the taskbar, and lists of files, at each scale of a screen.
+WINDOWS = [16, 20, 24, 30, 32, 36, 40, 48, 60, 64, 72, 80, 96, 256]
 
 
-def source(size):
-    return HERE / (f"pad-{size}.svg" if size in (16, 32) else "pad.svg")
+def room(size):
+    """As many pixels around it as icons have on macOS and GNOME. Small ones
+    have a little less."""
+    return size // 12 if size < 64 else size * draw.MARGIN // draw.SIZE
+
+
+def picture(size, margin, shadow=False):
+    command = ["rsvg-convert", "-w", str(size), "-h", str(size)]
+    drawing = draw.icon(size, margin, shadow).encode()
+    return subprocess.run(command, input=drawing, check=True, capture_output=True).stdout
 
 
 def channels(size):
     """The pixels of an icon the way the small ones are stored on a Mac: first
     all of the opacity, then red, green and blue, in runs of up to 128 bytes."""
-    command = ["convert", HERE / f"{size}.png", "-depth", "8", "RGBA:-"]
-    pixels = subprocess.run(command, check=True, capture_output=True).stdout
+    command = ["convert", "PNG:-", "-depth", "8", "RGBA:-"]
+    source = picture(size, room(size))
+    pixels = subprocess.run(command, input=source, check=True, capture_output=True).stdout
     assert len(pixels) == size * size * 4
     packed = b"ARGB"
     for channel in (3, 0, 1, 2):
@@ -33,7 +47,7 @@ def channels(size):
 
 
 def icns():
-    png = lambda size: (HERE / f"{size}.png").read_bytes()
+    png = lambda size: picture(size, room(size), shadow=size >= 64)
     parts = [
         (b"ic04", channels(16)),
         (b"ic05", channels(32)),
@@ -50,15 +64,21 @@ def icns():
     return b"icns" + struct.pack(">I", len(body) + 8) + body
 
 
+def ico(target):
+    """Icons go nearly to the edge on Windows."""
+    with TemporaryDirectory() as folder:
+        images = [Path(folder) / f"{size}.png" for size in WINDOWS]
+        for size, image in zip(WINDOWS, images):
+            image.write_bytes(picture(size, size // 24))
+        subprocess.run(["convert", *images, target], check=True)
+
+
 def main():
-    subprocess.run(["python3", HERE / "draw.py"], check=True)
-    for size in SIZES:
-        target = HERE / f"{size}.png"
-        command = ["rsvg-convert", "-w", str(size), "-h", str(size), source(size), "-o", target]
-        subprocess.run(command, check=True)
+    draw.main()
+    for size in LINUX:
+        (HERE / f"{size}.png").write_bytes(picture(size, room(size)))
     (HERE / "pad.icns").write_bytes(icns())
-    images = [HERE / f"{size}.png" for size in (16, 32, 48, 64, 128, 256)]
-    subprocess.run(["convert", *images, HERE / "pad.ico"], check=True)
+    ico(HERE / "pad.ico")
 
 
 if __name__ == "__main__":

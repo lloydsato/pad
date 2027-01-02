@@ -21,7 +21,7 @@ rm -rf "$root"
 install -Dm755 "${CARGO_TARGET_DIR:-target}/release/pad" "$root/bin/pad"
 install -Dm644 "packaging/linux/$id.desktop" "$root/share/applications/$id.desktop"
 install -Dm644 "packaging/linux/$id.metainfo.xml" "$root/share/metainfo/$id.metainfo.xml"
-for size in 16 32 48 64 128 256 512; do
+for size in 16 24 32 48 64 128 256 512; do
 	install -Dm644 "packaging/icon/$size.png" \
 		"$root/share/icons/hicolor/${size}x$size/apps/$id.png"
 done
