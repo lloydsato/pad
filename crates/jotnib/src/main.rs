@@ -50,7 +50,7 @@ use crate::{
     workspace::{GoTo, Wish},
 };
 
-const WEBSITE: &str = "https://github.com/lloydsato/pad";
+const WEBSITE: &str = "https://github.com/lloydsato/jotnib";
 /// The name that systems know the app by.
 const APP_ID: &str = "io.github.lloydsato.jotnib";
 

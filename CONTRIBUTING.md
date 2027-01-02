@@ -5,7 +5,7 @@ missing, a theme, a better word somewhere, or code.
 
 ## Mistakes and ideas
 
-Open an [issue](https://github.com/lloydsato/pad/issues). For a mistake, say what you did,
+Open an [issue](https://github.com/lloydsato/jotnib/issues). For a mistake, say what you did,
 what happened and what you expected. *Settings → About Jotnib* has the version, and
 `jotnib --foreground` in a terminal shows what Jotnib says while it runs. A small picture of an
 ugly corner is worth a lot: nothing is too small to be fixed.

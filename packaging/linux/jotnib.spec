@@ -5,7 +5,7 @@ Version:        %{version_of_jotnib}
 Release:        1
 Summary:        Fast and friendly text editor
 License:        GPL-3.0-or-later
-URL:            https://github.com/lloydsato/pad
+URL:            https://github.com/lloydsato/jotnib
 Packager:       lloydsato
 Group:          Applications/Editors
 

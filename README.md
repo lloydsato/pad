@@ -17,6 +17,13 @@
   <a href="CONTRIBUTING.md">Help with it</a>
 </p>
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/ink.webp">
+    <img src="docs/pictures/paper.webp" width="860" alt="Jotnib with a small project: files in the sidebar, three tabs, and a program in which all places with the selected word are highlighted.">
+  </picture>
+</p>
+
 Jotnib is for everything that is only text. It opens at once, keeps what you write without
 being told to, and stays out of the way until you need it. Then it can do a lot.
 
@@ -29,12 +36,24 @@ time, in a file or not. Every time you save, the version before is kept as well.
 a few letters of what you want to do. Files, lines and symbols are in the same place, and
 you see where you would go before you choose it.
 
+<p align="center">
+  <img src="docs/pictures/palette.webp" width="860" alt="The command palette over the text, with all commands that sort lines.">
+</p>
+
 **It makes sense of logs.** Show only the lines with what you are looking for, mark things
 with five highlighters, and follow a file while it grows. A log of 100 MB feels like a small
 one.
 
+<p align="center">
+  <img src="docs/pictures/filter.webp" width="860" alt="A log of which only the lines with warnings and errors are shown, with a few words marked by highlighters.">
+</p>
+
 **It shows what has changed.** Compare a text with its saved file, with another one, with
 the clipboard or with an older version, and take over one change after the other.
+
+<p align="center">
+  <img src="docs/pictures/compare.webp" width="860" alt="Two versions of a file side by side. Changed lines are colored, and arrows between them take a change over.">
+</p>
 
 And what you would expect of a good editor, without setting up anything:
 
@@ -56,6 +75,10 @@ And what you would expect of a good editor, without setting up anything:
 
 ## Six themes
 
+<p align="center">
+  <img src="docs/pictures/themes.webp" width="860" alt="The same window in the six themes: Paper, Legal Pad, Steno, Ink, Graphite and Blueprint.">
+</p>
+
 Paper, Legal Pad and Steno are light. Ink, Graphite and Blueprint are dark. Jotnib follows the
 system from one to the other, and everything can be read well in all of them.
 
@@ -71,10 +94,10 @@ the internet, not even to look for a new version.
 ## Get it
 
 Jotnib is a young app, and this is its first version. What is ready to use is on the page of
-[releases](https://github.com/lloydsato/pad/releases). If there is nothing there yet, or you
+[releases](https://github.com/lloydsato/jotnib/releases). If there is nothing there yet, or you
 want the very latest: everyone with an account at GitHub can download what was built last.
 Choose the newest run with a green check mark in
-[Actions](https://github.com/lloydsato/pad/actions/workflows/ci.yml), and look for
+[Actions](https://github.com/lloydsato/jotnib/actions/workflows/ci.yml), and look for
 *Artifacts* at the bottom of its page.
 
 ### macOS 12 or newer
@@ -144,7 +167,7 @@ Jotnib is not a development environment. It has no plugins, no terminal and noth
 explains your code to you. There are better apps for that, and Jotnib gets along with them.
 
 Something is wrong, ugly or missing? Please
-[tell us](https://github.com/lloydsato/pad/issues). [Everyone can help](CONTRIBUTING.md),
+[tell us](https://github.com/lloydsato/jotnib/issues). [Everyone can help](CONTRIBUTING.md),
 also without writing code.
 
 ## Thanks

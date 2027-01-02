@@ -72,4 +72,4 @@ switch on.
   the system is set to show less movement.
 
 If something cannot be reached, heard or seen, that is a mistake in Jotnib. Please
-[tell us](https://github.com/lloydsato/pad/issues).
+[tell us](https://github.com/lloydsato/jotnib/issues).

@@ -49,13 +49,13 @@ if command -v dpkg-shlibdeps >/dev/null; then
 		Package: jotnib
 		Version: $version
 		Architecture: $architecture
-		Maintainer: lloydsato <https://github.com/lloydsato/pad/issues>
+		Maintainer: lloydsato <https://github.com/lloydsato/jotnib/issues>
 		Installed-Size: $(du -sk "$package/usr" | cut -f1)
 		Depends: $linked, libwayland-client0, libvulkan1
 		Recommends: mesa-vulkan-drivers, xdg-desktop-portal
 		Section: editors
 		Priority: optional
-		Homepage: https://github.com/lloydsato/pad
+		Homepage: https://github.com/lloydsato/jotnib
 		Description: Fast and friendly text editor
 		 Jotnib looks like a real writing pad, opens at once, stays light with very
 		 large files, and never loses what you write. It has several cursors, a

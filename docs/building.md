@@ -3,8 +3,8 @@
 Jotnib is written in [Rust](https://rustup.rs). With a recent version of it:
 
 ```bash
-git clone https://github.com/lloydsato/pad
-cd pad
+git clone https://github.com/lloydsato/jotnib
+cd jotnib
 cargo run --release -p jotnib -- --foreground
 ```
 

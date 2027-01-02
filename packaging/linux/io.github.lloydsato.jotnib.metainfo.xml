@@ -28,9 +28,31 @@
     <p>Jotnib never connects to the internet, has no accounts and sends nothing to anyone.</p>
   </description>
   <launchable type="desktop-id">io.github.lloydsato.jotnib.desktop</launchable>
-  <url type="homepage">https://github.com/lloydsato/pad</url>
-  <url type="bugtracker">https://github.com/lloydsato/pad/issues</url>
-  <url type="vcs-browser">https://github.com/lloydsato/pad</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>Files in the sidebar, and every place with the selected word highlighted</caption>
+      <image>https://raw.githubusercontent.com/lloydsato/jotnib/HEAD/docs/pictures/paper.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Every command by its name</caption>
+      <image>https://raw.githubusercontent.com/lloydsato/jotnib/HEAD/docs/pictures/palette.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Only the lines of a log that matter</caption>
+      <image>https://raw.githubusercontent.com/lloydsato/jotnib/HEAD/docs/pictures/filter.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>Two versions of a file side by side</caption>
+      <image>https://raw.githubusercontent.com/lloydsato/jotnib/HEAD/docs/pictures/compare.webp</image>
+    </screenshot>
+    <screenshot>
+      <caption>One of three dark themes</caption>
+      <image>https://raw.githubusercontent.com/lloydsato/jotnib/HEAD/docs/pictures/ink.webp</image>
+    </screenshot>
+  </screenshots>
+  <url type="homepage">https://github.com/lloydsato/jotnib</url>
+  <url type="bugtracker">https://github.com/lloydsato/jotnib/issues</url>
+  <url type="vcs-browser">https://github.com/lloydsato/jotnib</url>
   <branding>
     <color type="primary" scheme_preference="light">#ffe483</color>
     <color type="primary" scheme_preference="dark">#1a45c4</color>
