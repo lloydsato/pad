@@ -1,19 +1,19 @@
 #!/bin/bash
-# Builds dist/Pad.app and dist/Pad-<version>.dmg, for Macs with Apple chips and
+# Builds dist/Inkr.app and dist/Inkr-<version>.dmg, for Macs with Apple chips and
 # with Intel ones.
 #
 #   packaging/macos/build.sh            both kinds of Macs, with a disk image
 #   packaging/macos/build.sh --here     only for this Mac, and without the image
 #
-# Set PAD_SIGN_IDENTITY to the name of a “Developer ID Application” certificate
-# to sign with it. Otherwise Pad is signed for no one in particular, and the
+# Set INKR_SIGN_IDENTITY to the name of a “Developer ID Application” certificate
+# to sign with it. Otherwise Inkr is signed for no one in particular, and the
 # system asks before it opens a copy that was downloaded.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
 export MACOSX_DEPLOYMENT_TARGET=12.0
-identity=${PAD_SIGN_IDENTITY:--}
+identity=${INKR_SIGN_IDENTITY:--}
 if [ "${1:-}" = --here ]; then
 	targets=("$(rustc -vV | sed -n 's/^host: //p')")
 else
@@ -24,26 +24,26 @@ fi
 # the app starts, which takes a moment longer.
 features=()
 if ! xcrun metal --version >/dev/null 2>&1; then
-	echo "There is no Metal compiler, so the shaders are made when Pad starts."
+	echo "There is no Metal compiler, so the shaders are made when Inkr starts."
 	features=(--features runtime-shaders)
 fi
 
 programs=()
 for target in "${targets[@]}"; do
 	rustup target add "$target" >/dev/null 2>&1 || true
-	cargo build --release --locked -p pad --target "$target" ${features[@]+"${features[@]}"}
-	programs+=("${CARGO_TARGET_DIR:-target}/$target/release/pad")
+	cargo build --release --locked -p inkr --target "$target" ${features[@]+"${features[@]}"}
+	programs+=("${CARGO_TARGET_DIR:-target}/$target/release/inkr")
 done
 
-app=dist/Pad.app
+app=dist/Inkr.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-lipo -create "${programs[@]}" -output "$app/Contents/MacOS/pad"
+lipo -create "${programs[@]}" -output "$app/Contents/MacOS/inkr"
 sed -e "s/@VERSION@/$version/" -e "s/@MINIMUM@/$MACOSX_DEPLOYMENT_TARGET/" \
 	packaging/macos/Info.plist >"$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
 printf 'APPL????' >"$app/Contents/PkgInfo"
-cp packaging/icon/pad.icns "$app/Contents/Resources/pad.icns"
+cp packaging/icon/inkr.icns "$app/Contents/Resources/inkr.icns"
 cp LICENSE "$app/Contents/Resources/LICENSE.txt"
 python3 packaging/licenses.py "$app/Contents/Resources/Licenses.txt" "${targets[@]}"
 
@@ -56,16 +56,16 @@ codesign "${signing[@]}" "$app"
 codesign --verify --strict --verbose=2 "$app"
 
 if [ "${1:-}" != --here ]; then
-	image="dist/Pad-$version.dmg"
+	image="dist/Inkr-$version.dmg"
 	rm -f "$image"
 	if python3 -c 'import dmgbuild' 2>/dev/null; then
-		python3 -m dmgbuild -s packaging/macos/image.py -D app="$app" Pad "$image"
+		python3 -m dmgbuild -s packaging/macos/image.py -D app="$app" Inkr "$image"
 	else
 		echo "There is no dmgbuild (pip install dmgbuild), so the image is a plain one."
 		folder=$(mktemp -d)
 		cp -R "$app" "$folder/"
 		ln -s /Applications "$folder/Applications"
-		hdiutil create -volname Pad -srcfolder "$folder" -format ULFO -ov "$image"
+		hdiutil create -volname Inkr -srcfolder "$folder" -format ULFO -ov "$image"
 		rm -rf "$folder"
 	fi
 	if [ "$identity" != - ]; then

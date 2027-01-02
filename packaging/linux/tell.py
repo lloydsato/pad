@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes down what screen readers are told about a running app.
 
-    packaging/linux/tell.py pad
+    packaging/linux/tell.py inkr
 
 Needs `python3-gi` and `gir1.2-atspi-2.0`. Only try.sh uses it.
 """

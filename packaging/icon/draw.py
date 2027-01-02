@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Draws the icon of Pad: the nib of a fountain pen between two braces.
+"""Draws the icon of Inkr: the nib of a fountain pen between two braces.
 
-Writes `pad.svg`, and the same as the logo that is shown inside of the app.
+Writes `inkr.svg`, and the same as the logo that is shown inside of the app.
 `build.py` makes the files for each system out of `icon(..)`, which fits the
 drawing onto the pixels of small sizes.
 """
@@ -429,8 +429,8 @@ def icon(size=SIZE, margin=None, shadow=False):
 
 
 def main():
-    logo = HERE.parent.parent / "crates" / "pad" / "assets" / "logo.svg"
-    for file in (HERE / "pad.svg", logo):
+    logo = HERE.parent.parent / "crates" / "inkr" / "assets" / "logo.svg"
+    for file in (HERE / "inkr.svg", logo):
         file.write_text(icon())
 
 

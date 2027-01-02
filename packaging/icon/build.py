@@ -2,7 +2,7 @@
 """Makes the icon files for every system out of what `draw.py` draws.
 
 Needs `rsvg-convert` (librsvg) and `convert` (ImageMagick). What it makes is
-kept in the repository, so that building Pad needs neither of them.
+kept in the repository, so that building Inkr needs neither of them.
 """
 
 import struct
@@ -77,8 +77,8 @@ def main():
     draw.main()
     for size in LINUX:
         (HERE / f"{size}.png").write_bytes(picture(size, room(size)))
-    (HERE / "pad.icns").write_bytes(icns())
-    ico(HERE / "pad.ico")
+    (HERE / "inkr.icns").write_bytes(icns())
+    ico(HERE / "inkr.ico")
 
 
 if __name__ == "__main__":

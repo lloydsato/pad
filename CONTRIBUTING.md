@@ -1,4 +1,4 @@
-# Helping with Pad
+# Helping with Inkr
 
 Thank you for wanting to! Everything helps: telling about a mistake, a language that is
 missing, a theme, a better word somewhere, or code.
@@ -6,20 +6,20 @@ missing, a theme, a better word somewhere, or code.
 ## Mistakes and ideas
 
 Open an [issue](https://github.com/lloydsato/pad/issues). For a mistake, say what you did,
-what happened and what you expected. *Settings → About Pad* has the version, and
-`pad --foreground` in a terminal shows what Pad says while it runs. A small picture of an
+what happened and what you expected. *Settings → About Inkr* has the version, and
+`inkr --foreground` in a terminal shows what Inkr says while it runs. A small picture of an
 ugly corner is worth a lot: nothing is too small to be fixed.
 
 ## Code
 
-[Building Pad](docs/building.md) and [How Pad is made](docs/architecture.md) tell where to
+[Building Inkr](docs/building.md) and [How Inkr is made](docs/architecture.md) tell where to
 start. Before you send something:
 
 ```bash
 cargo fmt --all && cargo clippy --workspace --all-targets && cargo test --workspace
 ```
 
-- **Keep it light.** Pad starts in a moment, and a file of 100 MB has to feel like a small
+- **Keep it light.** Inkr starts in a moment, and a file of 100 MB has to feel like a small
   one. Whatever could take long goes into the background.
 - **Keep it calm.** One more button makes all others harder to find. New commands go into
   the table in `commands.rs`, which puts them into the palette and the settings; a place in
@@ -35,5 +35,5 @@ New languages and themes are only a file: see [Languages](docs/languages.md) and
 
 ## License
 
-Pad is free software under the [GNU General Public License 3 or later](LICENSE), and so is
+Inkr is free software under the [GNU General Public License 3 or later](LICENSE), and so is
 everything you add to it.

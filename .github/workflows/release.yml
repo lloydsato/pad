@@ -27,6 +27,6 @@ jobs:
           path: dist
           merge-multiple: true
       - run: cd dist && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes --title "Pad ${GITHUB_REF_NAME#v}"
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag --generate-notes --title "Inkr ${GITHUB_REF_NAME#v}"
         env:
           GH_TOKEN: ${{ github.token }}

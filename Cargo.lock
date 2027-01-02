@@ -2802,6 +2802,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "inkr"
+version = "0.1.0"
+dependencies = [
+ "accesskit",
+ "anyhow",
+ "dirs 7.0.0",
+ "futures",
+ "gpui",
+ "gpui_platform",
+ "inkr-core",
+ "interprocess",
+ "jiff 1.2.0",
+ "lexopt",
+ "memchr",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "raw-window-handle",
+ "rustc-hash 2.1.5",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "trash",
+ "unicode-segmentation",
+ "winresource",
+]
+
+[[package]]
+name = "inkr-command"
+version = "0.1.0"
+
+[[package]]
+name = "inkr-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "chardetng",
+ "encoding_rs",
+ "fancy-regex",
+ "ignore",
+ "md-5",
+ "memchr",
+ "regex",
+ "regex-automata",
+ "ropey",
+ "rustc-hash 2.1.5",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "similar",
+ "smallvec",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "toml_edit 0.25.22+spec-1.1.0",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "unicode-width",
+]
+
+[[package]]
 name = "inout"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3937,68 +3999,6 @@ checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
-]
-
-[[package]]
-name = "pad"
-version = "0.1.0"
-dependencies = [
- "accesskit",
- "anyhow",
- "dirs 7.0.0",
- "futures",
- "gpui",
- "gpui_platform",
- "interprocess",
- "jiff 1.2.0",
- "lexopt",
- "memchr",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "pad-core",
- "raw-window-handle",
- "rustc-hash 2.1.5",
- "rustix",
- "serde",
- "serde_json",
- "tempfile",
- "trash",
- "unicode-segmentation",
- "winresource",
-]
-
-[[package]]
-name = "pad-command"
-version = "0.1.0"
-
-[[package]]
-name = "pad-core"
-version = "0.1.0"
-dependencies = [
- "base64",
- "chardetng",
- "encoding_rs",
- "fancy-regex",
- "ignore",
- "md-5",
- "memchr",
- "regex",
- "regex-automata",
- "ropey",
- "rustc-hash 2.1.5",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "similar",
- "smallvec",
- "tempfile",
- "toml 1.2.3+spec-1.1.0",
- "toml_edit 0.25.22+spec-1.1.0",
- "unicode-normalization",
- "unicode-segmentation",
- "unicode-width",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/pad", "crates/pad-command", "crates/pad-core"]
+members = ["crates/inkr", "crates/inkr-command", "crates/inkr-core"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,10 +8,10 @@ edition = "2024"
 rust-version = "1.96"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/lloydsato/pad"
-authors = ["The Pad contributors"]
+authors = ["The Inkr contributors"]
 
 [workspace.dependencies]
-pad-core = { path = "crates/pad-core" }
+inkr-core = { path = "crates/inkr-core" }
 
 # UI
 # The one that the toolkit uses.

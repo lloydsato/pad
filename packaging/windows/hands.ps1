@@ -1,15 +1,15 @@
-# What the scripts that use Pad on a Windows computer have in common: hands for
+# What the scripts that use Inkr on a Windows computer have in common: hands for
 # the mouse and the keyboard, and ears for what screen readers are told. To be
 # sourced in the folder of the project.
 $ErrorActionPreference = "Stop"
 if (-not $env:CI) { throw "This is for computers that nobody uses. Set CI=1 if this is one." }
 $pictures = New-Item -ItemType Directory -Force "dist\pictures"
-$work = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "pad-$PID")
-$settings = "$env:APPDATA\Pad\settings.toml"
+$work = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP "inkr-$PID")
+$settings = "$env:APPDATA\Inkr\settings.toml"
 $script:problems = 0
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing, UIAutomationClient, UIAutomationTypes
-Add-Type -Namespace Pad -Name Hands -MemberDefinition @"
+Add-Type -Namespace Inkr -Name Hands -MemberDefinition @"
 [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr window, int x, int y, int width, int height, bool redraw);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr window);
 [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -63,13 +63,13 @@ function Press([string[]]$keys) {
 
 function Move-Mouse([int]$x, [int]$y) {
     # Nothing notices a mouse that is suddenly somewhere else.
-    [Pad.Hands]::SetCursorPos($x - 3, $y + 2) | Out-Null
+    [Inkr.Hands]::SetCursorPos($x - 3, $y + 2) | Out-Null
     Start-Sleep -Milliseconds 100
-    [Pad.Hands]::SetCursorPos($x, $y) | Out-Null
+    [Inkr.Hands]::SetCursorPos($x, $y) | Out-Null
     Start-Sleep -Milliseconds 200
 }
 function Use-Mouse([uint32]$what) {
-    [Pad.Hands]::mouse_event($what, 0, 0, 0, [UIntPtr]::Zero)
+    [Inkr.Hands]::mouse_event($what, 0, 0, 0, [UIntPtr]::Zero)
     Start-Sleep -Milliseconds 40
 }
 function Click([int]$x, [int]$y, [int]$times = 1) {
@@ -81,15 +81,15 @@ function Drag([int]$x, [int]$y, [int]$toX, [int]$toY) {
     Move-Mouse $x $y
     Use-Mouse 2
     foreach ($step in 1..10) {
-        [Pad.Hands]::SetCursorPos($x + ($toX - $x) * $step / 10, $y + ($toY - $y) * $step / 10) | Out-Null
+        [Inkr.Hands]::SetCursorPos($x + ($toX - $x) * $step / 10, $y + ($toY - $y) * $step / 10) | Out-Null
         Start-Sleep -Milliseconds 30
     }
     Use-Mouse 4
 }
 
 # The windows of the app, the one in front first.
-function Get-PadWindow {
-    $ids = @((Get-Process pad -ErrorAction SilentlyContinue).Id)
+function Get-InkrWindow {
+    $ids = @((Get-Process inkr -ErrorAction SilentlyContinue).Id)
     $all = [System.Windows.Automation.Condition]::TrueCondition
     $root = [System.Windows.Automation.AutomationElement]::RootElement
     $root.FindAll("Children", $all) | Where-Object { $_.Current.ProcessId -in $ids -and $_.Current.NativeWindowHandle }
@@ -99,7 +99,7 @@ function Get-PadWindow {
 # window, with the name of the window and with buttons.
 function Get-Button([string]$name) {
     $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
-    $all = (Get-PadWindow | Select-Object -First 1).FindAll("Descendants", $named)
+    $all = (Get-InkrWindow | Select-Object -First 1).FindAll("Descendants", $named)
     $seen = $all | Where-Object {
         -not $_.Current.BoundingRectangle.IsEmpty -and $_.Current.ControlType -ne [System.Windows.Automation.ControlType]::TitleBar
     } | Select-Object -First 1
@@ -140,7 +140,7 @@ function Tell($element, [int]$depth = 0) {
     for ($child = $walker.GetFirstChild($element); $child; $child = $walker.GetNextSibling($child)) { Tell $child ($depth + 1) }
 }
 function Told {
-    $window = Get-PadWindow | Select-Object -First 1
+    $window = Get-InkrWindow | Select-Object -First 1
     if ($window) { Tell $window } else { "There is no window" }
 }
 function Hears([string]$what) { [bool](Told | Select-String -SimpleMatch $what) }
@@ -155,7 +155,7 @@ function Read-Installer {
 # Where the keyboard is, asked like a screen reader does.
 function Test-Focus([string]$kind) {
     $now = [System.Windows.Automation.AutomationElement]::FocusedElement.Current
-    $now.ProcessId -in @((Get-Process pad).Id) -and $now.ControlType.ProgrammaticName -match "\.($kind)$"
+    $now.ProcessId -in @((Get-Process inkr).Id) -and $now.ControlType.ProgrammaticName -match "\.($kind)$"
 }
 
 # The tabs in the title bar, and the same again in the sidebar.

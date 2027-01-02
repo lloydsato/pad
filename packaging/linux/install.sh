@@ -1,12 +1,12 @@
 #!/bin/sh
-# Installs Pad for you alone, or for everyone with PREFIX=/usr/local (as root).
+# Installs Inkr for you alone, or for everyone with PREFIX=/usr/local (as root).
 #
 #   ./install.sh            installs
 #   ./install.sh --remove   takes all of it away again. Settings and notes stay.
 set -eu
 cd "$(dirname "$0")"
 prefix=${PREFIX:-$HOME/.local}
-id=io.github.lloydsato.pad
+id=io.github.lloydsato.inkr
 
 find bin share -type f | while read -r file; do
 	if [ "${1:-}" = --remove ]; then
@@ -20,17 +20,17 @@ find bin share -type f | while read -r file; do
 done
 
 if [ "${1:-}" = --remove ]; then
-	rmdir "$prefix/share/doc/pad" 2>/dev/null || true
-	echo "Pad was removed from $prefix."
+	rmdir "$prefix/share/doc/inkr" 2>/dev/null || true
+	echo "Inkr was removed from $prefix."
 else
 	# Started from a menu, it is found wherever it is.
 	entry="$prefix/share/applications/$id.desktop"
-	sed "s|^Exec=pad|Exec=\"$prefix/bin/pad\"|" "$entry" >"$entry.new"
+	sed "s|^Exec=inkr|Exec=\"$prefix/bin/inkr\"|" "$entry" >"$entry.new"
 	mv "$entry.new" "$entry"
-	echo "Pad was installed in $prefix."
+	echo "Inkr was installed in $prefix."
 	case ":$PATH:" in
 	*":$prefix/bin:"*) ;;
-	*) echo "For the command pad in a terminal, add $prefix/bin to your PATH." ;;
+	*) echo "For the command inkr in a terminal, add $prefix/bin to your PATH." ;;
 	esac
 fi
 if command -v update-desktop-database >/dev/null; then

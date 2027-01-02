@@ -1,10 +1,10 @@
-# How Pad is made
+# How Inkr is made
 
 There are two crates, and a tiny third one for terminals on Windows:
 
-- **`pad-core`** is everything about text. It knows nothing about windows, has no threads
+- **`inkr-core`** is everything about text. It knows nothing about windows, has no threads
   and no clock, and its tests run in seconds. It could be the engine of another editor.
-- **`pad`** is the app: windows, drawing, keys, files. It is drawn with
+- **`inkr`** is the app: windows, drawing, keys, files. It is drawn with
   [GPUI](https://www.gpui.rs), which uses the graphics card and what each system offers:
   Metal on a Mac, Direct3D on Windows, and Vulkan on Linux, with Wayland or X11.
 
@@ -32,12 +32,12 @@ columns of shortcuts in `commands.rs`.
   after it was typed. Files are saved to a new file that then takes the place of the old one,
   and never over what another program wrote in the meantime without asking.
 - **Settings are text files.** Languages, themes, snippets and macros too. Each can be
-  changed while Pad is running. A mistake in one is told in plain words, with its line, and
+  changed while Inkr is running. A mistake in one is told in plain words, with its line, and
   costs as little as possible.
 
 ## Where to find things
 
-| In `crates/pad-core/src`        |                                                      |
+| In `crates/inkr-core/src`       |                                                      |
 | ------------------------------- | ---------------------------------------------------- |
 | `text.rs`, `change.rs`, `history.rs` | The text, changes to it, and undoing them       |
 | `editor/`                       | What commands do with the text and the cursors       |
@@ -48,7 +48,7 @@ columns of shortcuts in `commands.rs`.
 | `transform/`, `table.rs`, `outline.rs` | Sorting, converting, columns, paths in data   |
 | `settings.rs`, `theme.rs`, `snippets.rs`, `handwritten.rs` | Files that people write themselves, and what is wrong in them |
 
-| In `crates/pad/src`             |                                                      |
+| In `crates/inkr/src`            |                                                      |
 | ------------------------------- | ---------------------------------------------------- |
 | `workspace/`                    | A window: tabs, splits, sidebar, search, files       |
 | `editor/`                       | The view of a text: drawing, typing, the mouse       |

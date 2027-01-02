@@ -4,7 +4,7 @@
 
 A snippet is text that is inserted after a few letters and <kbd>Tab</kbd>. Type `uuid` and
 press <kbd>Tab</kbd> to see one, or choose **Insert Snippet…**. Your own are in files such
-as `snippets/mine.toml` next to your [settings](settings.md#where-pad-keeps-things), and can
+as `snippets/mine.toml` next to your [settings](settings.md#where-inkr-keeps-things), and can
 be used as soon as the file is saved:
 
 ```toml
@@ -44,7 +44,7 @@ file in the folder `macros`, where it can be read and changed:
 
 ## Scripts
 
-Any program can be a command of Pad. Put it into the folder `scripts` (**Open Scripts
+Any program can be a command of Inkr. Put it into the folder `scripts` (**Open Scripts
 Folder** makes it), and it is in the menu *Tools → Scripts* and in the command palette. On
 macOS and Linux it has to be executable. On Windows, its first line or the end of its name
 says what it is for: PowerShell, the command line, or Python, Node, Ruby, Perl and others
@@ -64,35 +64,35 @@ lines = sys.stdin.read().splitlines()
 print("\n".join(sorted(lines, key=lambda line: line.split()[-1:])))
 ```
 
-The first comment is shown next to the name. `PAD_FILE` is the path of the file, if there is
-one, and `PAD_LINE` the number of the line with the cursor.
+The first comment is shown next to the name. `INKR_FILE` is the path of the file, if there is
+one, and `INKR_LINE` the number of the line with the cursor.
 
 ## The command line
 
 ```
-pad notes.txt                  opens a file, or starts one
-pad main.rs:120:8              goes to line 120, column 8
-pad folder                     opens a folder in the sidebar
-git diff | pad -               makes a note of what is piped in
-pad --note                     starts a new note
-pad --new-window notes.txt     opens it in a window of its own
-pad --wait message.txt         waits until the file is closed again
-pad --help                     tells all of this
+inkr notes.txt                  opens a file, or starts one
+inkr main.rs:120:8              goes to line 120, column 8
+inkr folder                     opens a folder in the sidebar
+git diff | inkr -               makes a note of what is piped in
+inkr --note                     starts a new note
+inkr --new-window notes.txt     opens it in a window of its own
+inkr --wait message.txt         waits until the file is closed again
+inkr --help                     tells all of this
 ```
 
-On Linux the command is there when Pad is installed. On Windows the installer offers it, and
-next to an unpacked `pad.exe` there is a `pad.com` for terminals. On a Mac, *Settings →
-General* installs it. Pad is then an editor for Git, and for everything else that uses
+On Linux the command is there when Inkr is installed. On Windows the installer offers it, and
+next to an unpacked `inkr.exe` there is a `inkr.com` for terminals. On a Mac, *Settings →
+General* installs it. Inkr is then an editor for Git, and for everything else that uses
 `$EDITOR`:
 
 ```
-git config --global core.editor "pad --wait"
+git config --global core.editor "inkr --wait"
 ```
 
 ## Notes from any other app
 
 On a Mac, give **New Note from Any App** a shortcut in *Settings → Shortcuts*, and it
 brings up an empty note whatever app is in front. Select text in another app and choose
-*Services → New Pad Note with Selection* to keep it.
+*Services → New Inkr Note with Selection* to keep it.
 
-On Linux, let a shortcut of your desktop run `pad --note`.
+On Linux, let a shortcut of your desktop run `inkr --note`.

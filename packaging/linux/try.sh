@@ -1,9 +1,9 @@
 #!/bin/bash
-# Installs Pad from its package on a computer with Debian or Ubuntu that nobody
+# Installs Inkr from its package on a computer with Debian or Ubuntu that nobody
 # sits at, uses it like a person would, and removes it again. Leaves pictures
 # of everything, and what a screen reader is told, in dist/pictures.
 #
-#   CI=1 packaging/linux/try.sh dist/pad-editor_0.1.0_amd64.deb
+#   CI=1 packaging/linux/try.sh dist/inkr_0.1.0_amd64.deb
 set -uo pipefail
 if [ -z "${CI:-}" ]; then
 	echo "This is for computers that nobody uses. Set CI=1 if this is one." >&2
@@ -30,7 +30,7 @@ export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" DISPLAY=:97
 unset WAYLAND_DISPLAY
 # As on a screen with a high resolution.
 export GPUI_X11_SCALE_FACTOR=2
-home=$XDG_CONFIG_HOME/pad
+home=$XDG_CONFIG_HOME/inkr
 mkdir -p "$home"
 problems=0
 
@@ -71,10 +71,10 @@ keys() { for key in "$@"; do xdotool key --delay 30 "$key" && sleep 0.15; done; 
 # keyboards have newer descriptions.
 F10=76
 typed() { xdotool type --delay 15 "$1"; }
-window() { xdotool search --onlyvisible --class pad | tail -1; }
+window() { xdotool search --onlyvisible --class inkr | tail -1; }
 has_window() { [ -n "$(window)" ]; }
 has_settings() { [ -n "$(xdotool search --onlyvisible --name '^Settings$')" ]; }
-told() { python3 packaging/linux/tell.py pad; }
+told() { python3 packaging/linux/tell.py inkr; }
 hears() { grep -q -F -- "$1" <<<"$(told)"; }
 keyboard_in() { grep -q "^ *$1 .*focused" <<<"$(told)"; }
 # The tabs in the title bar, and the same again in the sidebar.
@@ -104,8 +104,8 @@ drag_to() { # what, and on what
 }
 
 step "The package"
-id=io.github.lloydsato.pad
-check "the version" test "$(pad --version)" = "Pad $(dpkg-query -W -f '${Version}' pad-editor)"
+id=io.github.lloydsato.inkr
+check "the version" test "$(inkr --version)" = "Inkr $(dpkg-query -W -f '${Version}' inkr)"
 check "the entry for menus is valid" desktop-file-validate "/usr/share/applications/$id.desktop"
 check "the entry for software centers is valid" appstreamcli validate --no-net "/usr/share/metainfo/$id.metainfo.xml"
 check "it is offered for texts" bash -c "gio mime text/plain | grep -q $id"
@@ -128,7 +128,7 @@ for what in IsEnabled ScreenReaderEnabled; do
 done
 
 step "The first start"
-check "the terminal is free again at once" timeout 20 script -qec pad /dev/null
+check "the terminal is free again at once" timeout 20 script -qec inkr /dev/null
 check "a window opens" soon 20 has_window
 pic 10-first-start 2
 told >"$pictures/10-first-start.txt"
@@ -136,8 +136,8 @@ check "the keyboard is in the text" soon 5 keyboard_in entry
 
 step "Files"
 mkdir -p "$work/notes"
-cp -R docs crates/pad-core/src/filter.rs crates/pad-core/themes "$work/notes/"
-pad "$work/notes" "$work/notes/docs/settings.md" "$work/notes/filter.rs"
+cp -R docs crates/inkr-core/src/filter.rs crates/inkr-core/themes "$work/notes/"
+inkr "$work/notes" "$work/notes/docs/settings.md" "$work/notes/filter.rs"
 soon 10 hears "Close filter.rs"
 check "they are open, in the order of asking" soon 5 are_tabs settings.md filter.rs
 xdotool windowsize "$(window)" 2448 1608 windowmove "$(window)" 200 90
@@ -147,7 +147,7 @@ drag_to settings.md filter.rs
 check "tabs can be dragged" soon 5 are_tabs filter.rs settings.md
 drag_to settings.md filter.rs
 check "and back again" soon 5 are_tabs settings.md filter.rs
-pad "$work/notes/filter.rs"
+inkr "$work/notes/filter.rs"
 
 step "The title bar"
 is_maximized() { xprop -id "$(window)" _NET_WM_STATE | grep -q MAXIMIZED; }
@@ -197,7 +197,7 @@ printf '#!/bin/sh\n# Puts brackets around every line.\nsed "s/.*/<&>/"\n' >"$hom
 printf '#!/bin/sh\n# Takes its time.\nsleep 600\n' >"$home/scripts/Slow.sh"
 chmod +x "$home/scripts/"*.sh
 printf 'über\r\nzwei\r\n' >"$work/notes/lines.txt"
-pad "$work/notes/lines.txt"
+inkr "$work/notes/lines.txt"
 soon 5 hears "Close lines.txt"
 lines_are() { [ "$(od -c "$work/notes/lines.txt")" = "$(printf '%b' "$1" | od -c)" ]; }
 is_stopped() { ! pgrep -f Slow.sh; }
@@ -228,10 +228,10 @@ for theme in "light Paper" "light Legal Pad" "light Steno" "dark Ink" "dark Grap
 done
 
 step "From the terminal"
-echo "through a pipe" | pad -
+echo "through a pipe" | inkr -
 check "what is piped in" soon 5 hears "through a pipe"
 echo "one" >"$work/message.txt"
-pad --wait "$work/message.txt" &
+inkr --wait "$work/message.txt" &
 waiting=$!
 check "another file opens" soon 5 hears "Close message.txt"
 check "it waits" kill -0 "$waiting"
@@ -241,9 +241,9 @@ check "and ends with the tab" soon 5 is_over
 
 step "Quitting and coming back"
 keys ctrl+q
-is_gone() { ! pgrep -x pad; }
+is_gone() { ! pgrep -x inkr; }
 check "it ends at once, without a question" soon 5 is_gone
-script -qec pad /dev/null
+script -qec inkr /dev/null
 check "it comes back" soon 20 has_window
 check "with the note that is in no file" soon 5 hears "through a pipe"
 pic 30-back 2
@@ -271,12 +271,12 @@ END
 export XDG_RUNTIME_DIR=$work/run
 mkdir -m 700 "$XDG_RUNTIME_DIR"
 weston --backend=x11 --renderer=pixman --config="$work/weston.ini" \
-	--socket=wayland-pad --log="$pictures/40-weston.txt" >/dev/null 2>&1 &
-is_up() { [ -S "$XDG_RUNTIME_DIR/wayland-pad" ]; }
+	--socket=wayland-inkr --log="$pictures/40-weston.txt" >/dev/null 2>&1 &
+is_up() { [ -S "$XDG_RUNTIME_DIR/wayland-inkr" ]; }
 check "there is a screen" soon 10 is_up
 sleep 1
 rm "$home/session.json"
-env -u DISPLAY WAYLAND_DISPLAY=wayland-pad script -qec "pad '$work/notes/docs/themes.md'" /dev/null
+env -u DISPLAY WAYLAND_DISPLAY=wayland-inkr script -qec "inkr '$work/notes/docs/themes.md'" /dev/null
 check "a window opens" soon 20 hears "Close themes.md"
 sleep 1
 xdotool mousemove 1440 900 click 1
@@ -292,8 +292,8 @@ keys Escape ctrl+q
 check "it ends" soon 5 is_gone
 
 step "Removing it"
-check "it goes" root apt-get remove -y pad-editor
-check "and leaves nothing behind" test -z "$(ls -d /usr/bin/pad /usr/share/doc/pad* /usr/share/*/$id* 2>/dev/null)"
+check "it goes" root apt-get remove -y inkr
+check "and leaves nothing behind" test -z "$(ls -d /usr/bin/inkr /usr/share/doc/inkr* /usr/share/*/$id* 2>/dev/null)"
 check "but the settings" test -s "$home/settings.toml"
 
 echo

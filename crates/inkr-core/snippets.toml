@@ -1,0 +1,100 @@
+# The snippets that come with Inkr. Your own go into the folder "snippets" next
+# to your settings, in files like this one.
+
+[Date]
+trigger = "date"
+text = "$DATE"
+
+["Date and time"]
+trigger = "now"
+text = "$DATE $TIME"
+
+["Lorem ipsum"]
+trigger = "lorem"
+text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat."
+
+["Random identifier"]
+trigger = "uuid"
+text = "$UUID"
+
+["HTML page"]
+trigger = "html"
+languages = ["html"]
+text = """
+<!doctype html>
+<html lang="${1:en}">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>${2:Title}</title>
+</head>
+<body>
+	$0
+</body>
+</html>
+"""
+
+["HTML link"]
+trigger = "a"
+languages = ["html", "markdown"]
+text = "<a href=\"${1:https://}\">${2:$SELECTION}</a>"
+
+["CSS rule for narrow screens"]
+trigger = "media"
+languages = ["css", "scss", "less"]
+text = "@media (max-width: ${1:600px}) {\n\t$0\n}"
+
+[Function]
+trigger = "fn"
+languages = ["javascript", "typescript", "tsx"]
+text = "function ${1:name}($2) {\n\t$0\n}"
+
+["Rust function"]
+trigger = "fn"
+languages = ["rust"]
+text = "fn ${1:name}($2) {\n\t$0\n}"
+
+["Rust tests"]
+trigger = "tests"
+languages = ["rust"]
+text = "#[cfg(test)]\nmod tests {\n\tuse super::*;\n\n\t#[test]\n\tfn ${1:works}() {\n\t\t$0\n\t}\n}"
+
+["Python function"]
+trigger = "def"
+languages = ["python"]
+text = "def ${1:name}($2):\n\t${0:pass}"
+
+["Python main"]
+trigger = "main"
+languages = ["python"]
+text = "if __name__ == \"__main__\":\n\t${0:main()}"
+
+["C include guard"]
+trigger = "guard"
+languages = ["c", "cpp"]
+text = "#ifndef ${1:NAME_H}\n#define $1\n\n$0\n\n#endif"
+
+["Shell script"]
+trigger = "bash"
+languages = ["shell"]
+text = "#!/usr/bin/env bash\nset -euo pipefail\n\n$0"
+
+["If in shell"]
+trigger = "if"
+languages = ["shell"]
+text = "if [[ ${1:condition} ]]; then\n\t$0\nfi"
+
+["Markdown table"]
+trigger = "table"
+languages = ["markdown"]
+text = "| ${1:One} | ${2:Two} |\n| --- | --- |\n| $3 | $0 |"
+
+["Code block"]
+trigger = "code"
+languages = ["markdown"]
+text = "```${1:text}\n$0\n```"
+
+["SQL query"]
+trigger = "sel"
+languages = ["sql"]
+text = "SELECT ${1:*}\nFROM ${2:table}\nWHERE ${0:1 = 1};"
