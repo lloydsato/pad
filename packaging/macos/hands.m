@@ -263,7 +263,8 @@ static AXUIElementRef app(const char *pid) {
 	return app;
 }
 
-static void heard(AXObserverRef observer, AXUIElementRef element, CFStringRef what, void *start) {
+static void heard(AXObserverRef observer, AXUIElementRef element, CFStringRef what, CFDictionaryRef info,
+                  void *start) {
 	NSString *range = @"";
 	AXValueRef selected = (__bridge AXValueRef)valueOf(element, kAXSelectedTextRangeAttribute);
 	CFRange place;
@@ -273,6 +274,31 @@ static void heard(AXObserverRef observer, AXUIElementRef element, CFStringRef wh
 	}
 	say([NSString stringWithFormat:@"%.3f %@%@ %@", CFAbsoluteTimeGetCurrent() - *(double *)start, what,
 	                               range, described(element)]);
+	for (id key in (__bridge NSDictionary *)info) {
+		id value = ((__bridge NSDictionary *)info)[key];
+		say([NSString stringWithFormat:@"        %@ = %@", key, shortened(value)]);
+	}
+}
+
+/// Everything that can be asked about what has the keyboard.
+static void listNames(const char *pid) {
+	id focus = valueOf(app(pid), kAXFocusedUIElementAttribute);
+	if (!focus) fail(@"Nothing has the keyboard");
+	AXUIElementRef element = (__bridge AXUIElementRef)focus;
+	CFArrayRef names = NULL;
+	AXUIElementCopyAttributeNames(element, &names);
+	for (NSString *name in [CFBridgingRelease(names) sortedArrayUsingSelector:@selector(compare:)]) {
+		Boolean canBeSet = NO;
+		AXUIElementIsAttributeSettable(element, (__bridge CFStringRef)name, &canBeSet);
+		id value = valueOf(element, (__bridge CFStringRef)name);
+		say([NSString stringWithFormat:@"%@%@ = %@", name, canBeSet ? @" (can be set)" : @"", shortened(value)]);
+	}
+	AXUIElementCopyParameterizedAttributeNames(element, &names);
+	for (NSString *name in [CFBridgingRelease(names) sortedArrayUsingSelector:@selector(compare:)]) {
+		say([@"? " stringByAppendingString:name]);
+	}
+	AXUIElementCopyActionNames(element, &names);
+	for (NSString *name in CFBridgingRelease(names)) say([@"! " stringByAppendingString:name]);
 }
 
 /// Writes down what an app tells for some seconds, as VoiceOver would hear it.
@@ -280,7 +306,7 @@ static void watch(const char *pid, double seconds) {
 	double start = CFAbsoluteTimeGetCurrent();
 	AXUIElementRef element = app(pid);
 	AXObserverRef observer = NULL;
-	AXError error = AXObserverCreate(atoi(pid), heard, &observer);
+	AXError error = AXObserverCreateWithInfoCallback(atoi(pid), heard, &observer);
 	if (error) fail([NSString stringWithFormat:@"The app cannot be listened to: %d", error]);
 	NSArray *all = @[
 		@"AXSelectedTextChanged", @"AXValueChanged", @"AXTitleChanged", @"AXFocusedUIElementChanged",
@@ -349,6 +375,7 @@ int main(int count, const char *given[]) {
 		else if ([what isEqual:@"windows"] && more == 1) listWindows(atoi(rest[0]));
 		else if ([what isEqual:@"tell"] && more == 1) tell(app(rest[0]), 0);
 		else if ([what isEqual:@"watch"] && more == 2) watch(rest[0], atof(rest[1]));
+		else if ([what isEqual:@"names"] && more == 1) listNames(rest[0]);
 		else if ([what isEqual:@"menu"] && more == 2) openMenu(app(rest[0]), @(rest[1]));
 		else if ([what isEqual:@"focus"] && more == 1) {
 			id focus = valueOf(app(rest[0]), kAXFocusedUIElementAttribute);
@@ -361,7 +388,7 @@ int main(int count, const char *given[]) {
 			AXError error = AXUIElementPerformAction(found, kAXPressAction);
 			if (error) fail([NSString stringWithFormat:@"%s cannot be pressed: %d", rest[1], error]);
 		} else if ([what isEqual:@"service"] && more == 2) service(@(rest[0]), @(rest[1]));
-		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|watch|menu|use|service …");
+		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|names|watch|menu|use|service …");
 	}
 	return 0;
 }

@@ -32,6 +32,22 @@ for _ in $(seq 40); do
 	sleep 1
 done
 keys=(down right right shift+right shift+right right type:x type:y delete up)
+step() { # a program that is running
+	echo "-- what can be asked"
+	"$work/hands" names "$1" 2>&1 | sed 's/^/  /'
+	echo "-- what it tells"
+	"$work/hands" watch "$1" 6 2>&1 | sed 's/^/  /' &
+	local watching=$!
+	sleep 1
+	for key in down right shift+right alt+right up; do
+		"$work/hands" press "$key"
+		sleep 0.3
+	done
+	"$work/hands" type x
+	sleep 0.3
+	"$work/hands" press delete
+	wait "$watching"
+}
 for kind in "$@"; do
 	echo "== $kind"
 	"$work/voice" "$kind" &
@@ -39,6 +55,7 @@ for kind in "$@"; do
 	sleep 2.5
 	echo "  at first     $(says | tr '\n' '|')"
 	listen "${keys[@]}"
+	step "$app"
 	kill "$app"
 	wait "$app" 2>/dev/null
 	sleep 0.5
@@ -48,3 +65,4 @@ printf 'first line\nsecond one\nthird here\nfourth and last\n' >"$work/notes.txt
 open -a TextEdit "$work/notes.txt"
 sleep 3
 listen cmd+up "${keys[@]}"
+step "$(pgrep -x TextEdit)"

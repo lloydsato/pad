@@ -16,7 +16,7 @@ if [ "${1:-}" != --with-a-screen ]; then
 	root apt-get update >/dev/null
 	root apt-get install -y --no-install-recommends "$package" mesa-vulkan-drivers \
 		appstream at-spi2-core dbus desktop-file-utils gir1.2-atspi-2.0 \
-		imagemagick libglib2.0-bin python3-gi weston x11-xserver-utils xdotool \
+		hsetroot imagemagick libglib2.0-bin python3-gi weston x11-utils xdotool \
 		xfwm4 xvfb >dist/apt.log || exit 1
 	exec dbus-run-session -- "$PWD/packaging/linux/try.sh" --with-a-screen
 fi
@@ -92,12 +92,15 @@ check "it is offered for texts" bash -c "gio mime text/plain | grep -q $id"
 step "The screen"
 Xvfb "$DISPLAY" -screen 0 2880x1800x24 >/dev/null 2>&1 &
 screen=$!
-sleep 1
-xsetroot -solid '#7a9aa8'
+trap 'kill $screen $(jobs -p) 2>/dev/null' EXIT
+soon 10 xprop -root
+hsetroot -solid '#7a9aa8'
 xfwm4 --compositor=on >/dev/null 2>&1 &
 /usr/libexec/at-spi-bus-launcher --launch-immediately >/dev/null 2>&1 &
-trap 'kill $screen $(jobs -p) 2>/dev/null' EXIT
-sleep 2
+# An app that is there before them has no keyboard and another border.
+is_managed() { xprop -root _NET_SUPPORTED | grep -q _GTK_FRAME_EXTENTS; }
+check "it has a window manager" soon 20 is_managed
+sleep 1
 for what in IsEnabled ScreenReaderEnabled; do
 	gdbus call --session --dest org.a11y.Bus --object-path /org/a11y/bus \
 		--method org.freedesktop.DBus.Properties.Set org.a11y.Status "$what" "<true>" >/dev/null
