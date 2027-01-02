@@ -71,6 +71,25 @@ check "and the other" soon 10 hears "Close filter.rs"
 place 120 60 1200 780
 pic 11-files 2
 told >"$pictures/11-files.txt"
+# The tabs in the title bar, and the same again in the sidebar.
+are_tabs() {
+	local names
+	names=$(told | sed -n 's/^.*AXButton .*Title=“Close \([^”]*\)”.*$/\1/p' | paste -sd' ' -)
+	echo "$names"
+	[ "$names" = "$* $*" ]
+}
+drag_to() {
+	local from to
+	read -ra from <<<"$("$hands" where "$(pad_id)" "$1")"
+	read -ra to <<<"$("$hands" where "$(pad_id)" "$2")"
+	"$hands" drag "${from[@]}" "${to[@]}"
+}
+check "they are in the order of asking" soon 5 are_tabs settings.md filter.rs
+drag_to settings.md filter.rs
+check "tabs can be dragged" soon 5 are_tabs filter.rs settings.md
+drag_to settings.md filter.rs
+check "and back again" soon 5 are_tabs settings.md filter.rs
+"$hands" use "$(pad_id)" filter.rs
 
 step "The title bar"
 size() { window | awk '{ print $4 " " $5 }'; }
@@ -120,7 +139,7 @@ pic 15-right-click
 keys escape cmd+d ctrl+1
 pic 16-highlighted
 "$hands" use "$(pad_id)" "Bookmarks and Highlights"
-check "a highlighter has marked the selected word" soon 5 hears "Yellow"
+check "a highlighter has marked the selected word" soon 5 hears ", yellow: "
 told >"$pictures/16-highlighted.txt"
 keys ctrl+1
 "$hands" use "$(pad_id)" "Files"

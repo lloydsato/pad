@@ -34,6 +34,9 @@ def about(node):
         parts.append(f"{length} letters, caret at {caret}: {begin!r}")
     if value := node.get_value_iface():
         parts.append(f"value {Atspi.Value.get_current_value(value):g}")
+    if component := node.get_component_iface():
+        place = component.get_extents(Atspi.CoordType.WINDOW)
+        parts.append(f"({place.x}, {place.y}, {place.width} x {place.height})")
     return " ".join(parts)
 
 

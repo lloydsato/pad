@@ -77,9 +77,27 @@ keyboard_in() { grep -q "^ *$1 .*focused" <<<"$(told)"; }
 # The tabs in the title bar, and the same again in the sidebar.
 are_tabs() {
 	local names
-	names=$(told | sed -n 's/^ *\(push \)\?button “Close \(..*\)”$/\2/p' | paste -sd' ')
+	names=$(told | sed -n 's/^ *\(push \)\?button “Close \([^”]*\)”.*$/\2/p' | paste -sd' ')
 	echo "$names"
 	[ "$names" = "$* $*" ]
+}
+# Where the middle of the first thing with a name is on the screen.
+where() {
+	local X Y
+	eval "$(xdotool getwindowgeometry --shell "$(window)" | grep -E '^(X|Y)=')"
+	# shellcheck disable=SC1111
+	told | sed -n "s/^.* “$1”.* (\([0-9]*\), \([0-9]*\), \([0-9]*\) x \([0-9]*\))$/\1 \2 \3 \4/p" |
+		awk -v x="$X" -v y="$Y" 'NR == 1 { printf "%d %d", x + $1 + $3 / 2, y + $2 + $4 / 2 }'
+}
+drag_to() { # what, and on what
+	local from to step
+	read -ra from <<<"$(where "$1")"
+	read -ra to <<<"$(where "$2")"
+	xdotool mousemove "${from[@]}" sleep 0.2 mousedown 1
+	for step in 1 2 3 4 5 6 7 8; do
+		xdotool mousemove $((from[0] + (to[0] - from[0]) * step / 8)) $((from[1] + (to[1] - from[1]) * step / 8)) sleep 0.03
+	done
+	xdotool mouseup 1
 }
 
 step "The package"
@@ -90,7 +108,7 @@ check "the entry for software centers is valid" appstreamcli validate --no-net "
 check "it is offered for texts" bash -c "gio mime text/plain | grep -q $id"
 
 step "The screen"
-Xvfb "$DISPLAY" -screen 0 2880x1800x24 >/dev/null 2>&1 &
+Xvfb "$DISPLAY" -noreset -screen 0 2880x1800x24 >/dev/null 2>&1 &
 screen=$!
 trap 'kill $screen $(jobs -p) 2>/dev/null' EXIT
 soon 10 xprop -root
@@ -122,6 +140,11 @@ check "they are open, in the order of asking" soon 5 are_tabs settings.md filter
 xdotool windowsize "$(window)" 2448 1608 windowmove "$(window)" 200 90
 pic 11-files 2
 told >"$pictures/11-files.txt"
+drag_to settings.md filter.rs
+check "tabs can be dragged" soon 5 are_tabs filter.rs settings.md
+drag_to settings.md filter.rs
+check "and back again" soon 5 are_tabs settings.md filter.rs
+pad "$work/notes/filter.rs"
 
 step "The title bar"
 is_maximized() { xprop -id "$(window)" _NET_WM_STATE | grep -q MAXIMIZED; }

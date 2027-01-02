@@ -74,8 +74,10 @@ pad --note                     starts a new note
 pad --wait message.txt         waits until the file is closed again
 ```
 
-On a Mac, *Settings → General* installs the command. Pad is then an editor for Git, and for
-everything else that uses `$EDITOR`:
+On Linux the command is there when Pad is installed. On Windows the installer offers it, and
+next to an unpacked `pad.exe` there is a `pad.com` for terminals. On a Mac, *Settings →
+General* installs it. Pad is then an editor for Git, and for everything else that uses
+`$EDITOR`:
 
 ```
 git config --global core.editor "pad --wait"

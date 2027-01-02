@@ -39,6 +39,13 @@ After every step a check goes over the whole window: nothing may be cut off, lie
 something else, be squeezed, or be out of reach. `EVERY_WIDTH=1 cargo test sizes` does that
 with every window at every single width.
 
+On GitHub, every change is also tried on real systems. The scripts `try` in
+`packaging/macos`, `packaging/linux` and `packaging/windows` install what people would
+download, and use it with a mouse, a keyboard and a screen reader. They keep pictures of
+what they see. They are made for computers that are thrown away afterwards, so do not run
+them on your own. In *Actions*, **Try** does it again with the packages of an earlier run,
+and **Pictures** takes the pictures for the README.
+
 ## What people download
 
 | System  | Command                       | What comes out in `dist/`                        |

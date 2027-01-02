@@ -330,8 +330,13 @@ int main(int count, const char *given[]) {
 			if (!found) fail([NSString stringWithFormat:@"There is no %s", rest[1]]);
 			AXError error = AXUIElementPerformAction(found, kAXPressAction);
 			if (error) fail([NSString stringWithFormat:@"%s cannot be pressed: %d", rest[1], error]);
+		} else if ([what isEqual:@"where"] && more == 2) {
+			AXUIElementRef found = find(app(rest[0]), @(rest[1]));
+			if (!found) fail([NSString stringWithFormat:@"There is no %s", rest[1]]);
+			CGRect place = placeOf(found);
+			say([NSString stringWithFormat:@"%.0f %.0f", CGRectGetMidX(place), CGRectGetMidY(place)]);
 		} else if ([what isEqual:@"service"] && more == 2) service(@(rest[0]), @(rest[1]));
-		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|menu|use|service …");
+		else fail(@"hands screen|screens|move|click|drag|press|type|windows|tell|focus|menu|use|where|service …");
 	}
 	return 0;
 }

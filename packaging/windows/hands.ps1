@@ -76,6 +76,16 @@ function Click([int]$x, [int]$y, [int]$times = 1) {
     Move-Mouse $x $y
     for ($n = 0; $n -lt $times; $n++) { Use-Mouse 2; Use-Mouse 4 }
 }
+# Pulls something somewhere else, no faster than a hand would.
+function Drag([int]$x, [int]$y, [int]$toX, [int]$toY) {
+    Move-Mouse $x $y
+    Use-Mouse 2
+    foreach ($step in 1..10) {
+        [Pad.Hands]::SetCursorPos($x + ($toX - $x) * $step / 10, $y + ($toY - $y) * $step / 10) | Out-Null
+        Start-Sleep -Milliseconds 30
+    }
+    Use-Mouse 4
+}
 
 # The windows of the app, the one in front first.
 function Get-PadWindow {
@@ -85,15 +95,13 @@ function Get-PadWindow {
     $root.FindAll("Children", $all) | Where-Object { $_.Current.ProcessId -in $ids -and $_.Current.NativeWindowHandle }
 }
 
+# Something by its name. Windows has invisible buttons of its own for every window.
 function Get-Button([string]$name) {
     $named = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $name)
-    $all = @((Get-PadWindow | Select-Object -First 1).FindAll("Descendants", $named))
-    $seen = @($all | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty })
-    if ($all.Count -ne 1) {
-        foreach ($one in $all) { Write-Host "        $name`: $($one.Current.FrameworkId) '$($one.Current.AutomationId)' $($one.Current.ClassName) $($one.Current.BoundingRectangle)" }
-    }
-    if (-not $seen) { throw "There is no button $name" }
-    $seen[0]
+    $all = (Get-PadWindow | Select-Object -First 1).FindAll("Descendants", $named)
+    $seen = $all | Where-Object { -not $_.Current.BoundingRectangle.IsEmpty } | Select-Object -First 1
+    if (-not $seen) { throw "There is no $name" }
+    $seen
 }
 
 # Presses a button like a screen reader does.

@@ -105,6 +105,8 @@ print = ""
 
 Shortcuts are made of `cmd`, `ctrl`, `alt`, `shift` and a key, with a minus between
 them. Two with a space between them are pressed one after the other: `cmd-k cmd-u`.
+What a command has here takes the place of its usual shortcuts, and `""` takes them
+away. If another command usually has the same one, yours goes first.
 The easiest way to find the name of a command is to change its shortcut in the
 settings window, and to look into the file.
 

@@ -50,6 +50,15 @@ $window = [IntPtr](Get-PadWindow | Select-Object -First 1).Current.NativeWindowH
 [Pad.Hands]::MoveWindow($window, 120, 60, 1280, 800, $true) | Out-Null
 Take-Picture "11-files" 2
 Told | Set-Content "$pictures\11-files.txt"
+function Drag-To([string]$name, [string]$to) {
+    $from = (Get-Button $name).Current.BoundingRectangle
+    $place = (Get-Button $to).Current.BoundingRectangle
+    Drag ($from.Left + 30) ($from.Top + 18) ($place.Left + 30) ($place.Top + 18)
+}
+Drag-To "settings.md" "filter.rs"
+Check "tabs can be dragged" { Soon 5 { Test-Tabs "filter.rs", "settings.md" } }
+Drag-To "settings.md" "filter.rs"
+Check "and back again" { Soon 5 { Test-Tabs "settings.md", "filter.rs" } }
 "through a pipe" | pad -
 Check "what is piped in" { Soon 5 { Hears "through a pipe" } }
 Press "^w"
@@ -89,10 +98,7 @@ Press-Button "Restore"
 Check "in both directions" { Soon 5 { -not (Test-Filled) } }
 $before = (Get-PadWindow | Select-Object -First 1).Current.BoundingRectangle
 $place = (Get-Button "Split Side by Side").Current.BoundingRectangle
-Move-Mouse ($place.Left - 60) ($place.Top + 10)
-Use-Mouse 2
-foreach ($step in 1..10) { [Pad.Hands]::SetCursorPos($place.Left - 60 + 6 * $step, $place.Top + 10 + 4 * $step) | Out-Null; Start-Sleep -Milliseconds 30 }
-Use-Mouse 4
+Drag ($place.Left - 60) ($place.Top + 10) $place.Left ($place.Top + 50)
 Check "it moves the window" {
     Soon 5 {
         $now = (Get-PadWindow | Select-Object -First 1).Current.BoundingRectangle
