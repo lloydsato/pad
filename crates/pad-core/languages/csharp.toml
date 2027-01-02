@@ -55,7 +55,7 @@ rules = [
 
 [states.value]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 line = true
 include = ["root"]
 

@@ -10,12 +10,15 @@ use std::{
 use regex::bytes::Regex;
 use serde::Deserialize;
 
-use super::grammar::Grammar;
-use crate::chars::WordChars;
+use super::{SymbolKind, grammar::Grammar};
+use crate::{
+    chars::WordChars,
+    handwritten::{self, Mistake, did_you_mean, line_of, pattern_problem},
+};
 
 /// A language definition as written in TOML.
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct LanguageFile {
     pub name: String,
     /// Start from another definition and change only what differs.
@@ -80,7 +83,7 @@ pub struct LanguageFile {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected text in quotes, or a list of it")]
 pub enum OneOrMany {
     One(String),
     Many(Vec<String>),
@@ -96,8 +99,11 @@ impl OneOrMany {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct RuleFile {
+    /// Where it is in its file, see [`line_of`].
+    #[serde(skip)]
+    pub place: Vec<String>,
     #[serde(rename = "match")]
     pub pattern: String,
     pub style: Option<String>,
@@ -135,8 +141,11 @@ pub enum When {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
+#[serde(deny_unknown_fields, default, rename_all = "kebab-case")]
 pub struct StateFile {
+    /// Where it is in its file, see [`line_of`].
+    #[serde(skip)]
+    pub place: Vec<String>,
     /// Style of text no rule matches.
     pub style: Option<String>,
     /// A pattern that ends the state.
@@ -157,7 +166,7 @@ pub struct StateFile {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct SymbolFile {
     pub kind: String,
     #[serde(rename = "match")]
@@ -214,28 +223,71 @@ pub(super) struct SymbolRule {
     pub level_group: Option<usize>,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LanguageError {
     pub language: String,
-    pub message: String,
+    pub mistake: Mistake,
 }
 
 impl fmt::Display for LanguageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.language, self.message)
+        write!(f, "{}: {}", self.language, self.mistake)
     }
 }
 
 impl std::error::Error for LanguageError {}
 
+/// What is wrong in a definition.
+#[derive(Debug)]
+pub(super) struct Fault {
+    /// What it is in, see [`line_of`].
+    place: Vec<String>,
+    what: String,
+}
+
+impl Fault {
+    pub fn new(place: &[&str], what: String) -> Self {
+        Self {
+            place: place.iter().map(|&name| name.to_owned()).collect(),
+            what,
+        }
+    }
+
+    /// The same, if its place is one within another.
+    pub fn within(mut self, outer: &[String]) -> Self {
+        self.place.splice(0..0, outer.iter().cloned());
+        self
+    }
+
+    pub fn in_file(self, source: &str) -> Mistake {
+        Mistake {
+            line: line_of(source, &self.place),
+            what: self.what,
+        }
+    }
+}
+
 impl LanguageFile {
     pub fn parse(id: &str, source: &str) -> Result<Self, LanguageError> {
-        let mut file: Self = toml::from_str(source).map_err(|error| LanguageError {
+        let mut file: Self = handwritten::read(source).map_err(|mistake| LanguageError {
             language: id.to_owned(),
-            message: error.to_string(),
+            mistake,
         })?;
         if file.name.is_empty() {
             file.name = id.to_owned();
+        }
+        let place = |path: &[&str]| path.iter().map(|&name| name.to_owned()).collect();
+        for (nth, rule) in file.rules.iter_mut().enumerate() {
+            rule.place = place(&["rules", &nth.to_string()]);
+        }
+        for (name, state) in &mut file.states {
+            state.place = place(&["states", name]);
+            for (nth, rule) in state.rules.iter_mut().enumerate() {
+                rule.place = place(&["states", name, "rules", &nth.to_string()]);
+            }
+        }
+        for (nth, rule) in file.everywhere.iter_mut().enumerate() {
+            rule.place = place(&["everywhere", &nth.to_string()]);
         }
         Ok(file)
     }
@@ -293,18 +345,25 @@ impl LanguageFile {
 }
 
 impl Language {
-    pub fn compile(id: &str, file: LanguageFile) -> Result<Self, LanguageError> {
-        let fail = |message: String| LanguageError {
-            language: id.to_owned(),
-            message,
-        };
-        let regex = |pattern: &str| {
+    pub(super) fn compile(id: &str, file: LanguageFile) -> Result<Self, Fault> {
+        let regex = |pattern: &str, place: &[&str]| {
             regex::bytes::RegexBuilder::new(&super::grammar::expand(pattern))
                 .unicode(false)
                 .case_insensitive(file.ignore_case.unwrap_or(false))
                 .build()
-                .map_err(|error| fail(error.to_string()))
+                .map_err(|error| Fault::new(place, not_a_pattern(pattern, &error.to_string())))
         };
+        let regex_of = |name: &str, pattern: &Option<String>| {
+            let pattern = pattern.as_deref();
+            pattern.map(|pattern| regex(pattern, &[name])).transpose()
+        };
+
+        if let Some(pattern) = &file.first_line
+            && let Err(error) = Regex::new(pattern)
+        {
+            let what = not_a_pattern(pattern, &error.to_string());
+            return Err(Fault::new(&["first-line"], what));
+        }
 
         let mut auto_close = Vec::new();
         let default_pairs = ["()", "[]", "{}", "\"\"", "''", "``"].map(String::from);
@@ -313,9 +372,9 @@ impl Language {
             match (chars.next(), chars.next(), chars.next()) {
                 (Some(open), Some(close), None) => auto_close.push((open, close)),
                 _ => {
-                    return Err(fail(format!(
-                        "auto_close takes pairs like \"()\", not {pair:?}"
-                    )));
+                    let what =
+                        format!("“auto-close” takes pairs like “()”, and “{pair}” is not one");
+                    return Err(Fault::new(&["auto-close"], what));
                 }
             }
         }
@@ -323,15 +382,21 @@ impl Language {
         let symbols = file
             .symbols
             .iter()
-            .map(|symbol| {
-                let kind = super::SymbolKind::parse(&symbol.kind)
-                    .ok_or_else(|| fail(format!("unknown symbol kind {:?}", symbol.kind)))?;
-                let pattern = regex(&symbol.pattern)?;
+            .enumerate()
+            .map(|(nth, symbol)| {
+                let nth = nth.to_string();
+                let kind = SymbolKind::parse(&symbol.kind).ok_or_else(|| {
+                    let names = SymbolKind::ALL.iter().map(|kind| kind.name());
+                    let guess = did_you_mean(&symbol.kind, names);
+                    let what =
+                        format!("There is no kind of symbol called “{}”{guess}", symbol.kind);
+                    Fault::new(&["symbols", &nth, "kind"], what)
+                })?;
+                let place = ["symbols", &nth, "match"];
+                let pattern = regex(&symbol.pattern, &place)?;
                 if !pattern.capture_names().flatten().any(|name| name == "name") {
-                    return Err(fail(format!(
-                        "a symbol needs a group called name: {}",
-                        symbol.pattern
-                    )));
+                    let what = "The pattern of a symbol needs a group called “name”";
+                    return Err(Fault::new(&place, what.to_owned()));
                 }
                 Ok(SymbolRule {
                     kind,
@@ -369,15 +434,15 @@ impl Language {
             word_chars: WordChars::new(file.word_chars.clone().unwrap_or_default()),
             ignore_case: file.ignore_case.unwrap_or(false),
             auto_close,
-            indent_after: file.indent_after.as_deref().map(regex).transpose()?,
-            outdent: file.outdent.as_deref().map(regex).transpose()?,
+            indent_after: regex_of("indent-after", &file.indent_after)?,
+            outdent: regex_of("outdent", &file.outdent)?,
             folding: file.folding.unwrap_or_default(),
-            tab_size: file.tab_size,
+            tab_size: file.tab_size.map(|size| size.clamp(1, 32)),
             insert_tabs: file.insert_tabs,
             vocabulary,
             symbols,
             embedded_symbols: file.embedded_symbols.unwrap_or(false),
-            grammar: Grammar::compile(&file).map_err(fail)?,
+            grammar: Grammar::compile(&file)?,
         })
     }
 
@@ -400,6 +465,14 @@ impl Language {
     pub fn is_plain(&self) -> bool {
         self.id == "text"
     }
+}
+
+/// What is wrong with a pattern in a language file.
+pub(super) fn not_a_pattern(pattern: &str, error: &str) -> String {
+    format!(
+        "The pattern “{pattern}” is not right. {}",
+        pattern_problem(error)
+    )
 }
 
 impl fmt::Debug for Language {

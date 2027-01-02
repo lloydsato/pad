@@ -6,4 +6,4 @@ match = '(\{)([#/:@][a-z]+)?'
 styles = ["punctuation", "keyword"]
 embed = "typescript"
 until = '\}'
-until_style = "punctuation"
+until-style = "punctuation"

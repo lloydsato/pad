@@ -1,13 +1,13 @@
 name = "Gherkin"
 extensions = ["feature", "story"]
 aliases = ["cucumber"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"']
-multiline_strings = ['"""']
-standard_rules = false
+multiline-strings = ['"""']
+standard-rules = false
 folding = "indent"
-tab_size = 2
-indent_after = '^\s*(?:Feature|Rule|Background|Scenario|Scenario Outline|Examples):'
+tab-size = 2
+indent-after = '^\s*(?:Feature|Rule|Background|Scenario|Scenario Outline|Examples):'
 [[rules]]
 match = '^(\s*)(Feature|Rule|Background|Scenario(?: Outline| Template)?|Examples|Example)(:)(.*)'
 styles = ["", "keyword", "punctuation", "heading"]

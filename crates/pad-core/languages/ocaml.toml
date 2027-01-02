@@ -1,11 +1,11 @@
 name = "OCaml"
 extensions = ["ml", "mli", "mll", "mly", "re", "rei", "eliom"]
 aliases = ["reason", "ocamllex"]
-block_comment = ["(*", "*)"]
-nested_comments = true
+block-comment = ["(*", "*)"]
+nested-comments = true
 strings = []
-multiline_strings = ['"']
-word_chars = "'"
+multiline-strings = ['"']
+word-chars = "'"
 capitalized = "type"
 folding = "indent"
 [words]
@@ -32,7 +32,7 @@ match = '[~?]{id}:?'
 style = "attribute"
 [states.quoted]
 style = "string"
-end_literal = '|{}}'
+end-literal = '|{}}'
 [[symbols]]
 kind = "function"
 match = "^\\s*(?:let|and)\\s+(?:rec\\s+)?(?P<name>[a-z_][0-9A-Za-z_']*)"

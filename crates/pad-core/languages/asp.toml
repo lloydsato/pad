@@ -11,7 +11,7 @@ match = '<%[@=#!:]?'
 style = "preprocessor"
 embed = "csharp"
 until = '%>'
-until_style = "preprocessor"
+until-style = "preprocessor"
 [states.asp-comment]
 style = "comment"
 end = '--%>'

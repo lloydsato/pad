@@ -10,7 +10,7 @@ match = '\{\{|\{!!'
 style = "preprocessor"
 embed = "php-code"
 until = '\}\}|!!\}'
-until_style = "preprocessor"
+until-style = "preprocessor"
 [[everywhere]]
 match = '@[a-z][A-Za-z]*'
 style = "keyword"

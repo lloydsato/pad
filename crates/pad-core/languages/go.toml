@@ -1,14 +1,14 @@
 name = "Go"
 extensions = ["go"]
 aliases = ["golang"]
-line_comment = "//"
-block_comment = ["/*", "*/"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
 strings = ['"', "'"]
 calls = "function"
 members = "property"
 folding = "brackets"
-insert_tabs = true
-tab_size = 4
+insert-tabs = true
+tab-size = 4
 
 [words]
 keyword = "break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var"

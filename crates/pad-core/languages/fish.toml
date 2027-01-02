@@ -2,7 +2,7 @@ name = "Fish"
 extends = "shell"
 extensions = ["fish"]
 outdent = '^\s*(?:end|else|case\b.*)\s*$'
-indent_after = '^\s*(?:if|for|while|function|switch|case|else|begin)\b'
+indent-after = '^\s*(?:if|for|while|function|switch|case|else|begin)\b'
 [words]
 keyword = "and begin end not or switch"
 function = "string math set_color contains count status argparse"

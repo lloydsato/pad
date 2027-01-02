@@ -1,7 +1,7 @@
 name = "Template code"
 hidden = true
 strings = ['"', "'"]
-word_chars = ""
+word-chars = ""
 calls = "function"
 members = "property"
 [words]

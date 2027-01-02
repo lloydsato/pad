@@ -4,7 +4,11 @@ use std::{collections::BTreeMap, fmt, str::FromStr};
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-use crate::{marks::PENS, syntax::Style};
+use crate::{
+    handwritten::{self, Mistake, did_you_mean, line_of},
+    marks::PENS,
+    syntax::Style,
+};
 
 /// The contrast that the accessibility guidelines (WCAG 2.2, level AA) ask for
 /// between text and what is behind it.
@@ -93,7 +97,7 @@ impl FromStr for Color {
     type Err = String;
 
     fn from_str(text: &str) -> Result<Self, String> {
-        let error = || format!("“{text}” is not a colour. Write it like #1F4FD8");
+        let error = || format!("“{text}” is not a color. Write it like #1F4FD8");
         let digits = text.strip_prefix('#').ok_or_else(error)?;
         if !digits.is_ascii() {
             return Err(error());
@@ -150,7 +154,11 @@ pub struct Look {
 }
 
 #[derive(Clone, Debug, Deserialize)]
-#[serde(untagged)]
+#[serde(
+    untagged,
+    deny_unknown_fields,
+    expecting = "expected a color like \"#1F4FD8\", or { color = \"#1F4FD8\", bold = true }"
+)]
 enum LookFile {
     Color(Color),
     Full {
@@ -190,7 +198,13 @@ macro_rules! colors {
             }
 
             fn finish(self) -> Result<Colors, String> {
-                let missing = |name: &str| format!("The colour “{}” is missing", name.replace('_', "-"));
+                let missing = |name: &str| {
+                    let name = name.replace('_', "-");
+                    format!(
+                        "The color “{name}” is missing. \
+                         With “based-on”, a theme needs only what is different"
+                    )
+                };
                 Ok(Colors {
                     $($name: self.$name.ok_or_else(|| missing(stringify!($name)))?,)*
                     pens: self.pens.ok_or_else(|| missing("pens"))?,
@@ -289,11 +303,14 @@ impl ThemeFile {
         }
     }
 
-    fn finish(self) -> Result<Theme, String> {
+    /// Makes the theme that is described in a file.
+    fn finish(self, source: &str) -> Result<Theme, Mistake> {
         let mut looks = vec![None; Style::ALL.len()];
         for (name, look) in &self.syntax {
-            let style =
-                Style::parse(name).ok_or_else(|| format!("“{name}” is not a kind of text"))?;
+            let style = Style::parse(name).ok_or_else(|| Mistake {
+                line: line_of(source, &["syntax", name]),
+                what: Style::unknown(name),
+            })?;
             looks[style as usize] = Some(match *look {
                 LookFile::Color(color) => Look {
                     color: Some(color),
@@ -364,22 +381,30 @@ impl Default for Themes {
 
 impl Themes {
     /// Adds a theme, or replaces the one with its name.
-    pub fn add(&mut self, source: &str) -> Result<(), String> {
-        let file: ThemeFile = toml::from_str(source).map_err(|error| error.message().to_owned())?;
+    pub fn add(&mut self, source: &str) -> Result<(), Mistake> {
+        let file: ThemeFile = handwritten::read(source)?;
         let file = match &file.based_on {
             Some(name) => {
                 let base = self
                     .files
                     .iter()
                     .find(|base| base.name.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("There is no theme called “{name}” to start from"))?
+                    .ok_or_else(|| {
+                        let names = self.files.iter().map(|base| base.name.as_str());
+                        let guess = did_you_mean(name, names);
+                        Mistake {
+                            line: line_of(source, &["based-on"]),
+                            what: format!("There is no theme “{name}” to start from{guess}"),
+                        }
+                    })?
                     .clone();
                 file.over(&base)
             }
             None => file,
         };
-        let theme = file.clone().finish()?;
-        match self.themes.iter().position(|old| old.name == theme.name) {
+        let theme = file.clone().finish(source)?;
+        let is_same = |old: &Theme| old.name.eq_ignore_ascii_case(&theme.name);
+        match self.themes.iter().position(is_same) {
             Some(index) => {
                 self.files[index] = file;
                 self.themes[index] = theme;
@@ -408,6 +433,47 @@ impl Themes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mistakes_are_told_in_plain_words() {
+        for (source, expected) in [
+            ("", "“name” is missing"),
+            (
+                "name = 'A'",
+                "The color “desk” is missing. With “based-on”, a theme needs only what is different",
+            ),
+            (
+                "name = 'A'\nbased-on = 'Papre'",
+                "Line 2: There is no theme “Papre” to start from. Did you mean “Paper”?",
+            ),
+            (
+                "name = 'A'\n[colors]\nsheet = 'red'",
+                "Line 3: “red” is not a color. Write it like #1F4FD8",
+            ),
+            (
+                "name = 'A'\n[colors]\nink_soft = '#123'",
+                "Line 3: There is nothing called “ink_soft”. Did you mean “ink-soft”?",
+            ),
+            (
+                "name = 'A'\nbased-on = 'Ink'\n[syntax]\nkeywodr = '#123'",
+                "Line 4: There is no kind of text called “keywodr”. Did you mean “keyword”?",
+            ),
+            (
+                "name = 'A'\n[syntax]\nkeyword = 3",
+                "Line 3: “keyword” has to be a color like \"#1F4FD8\", or { color = \"#1F4FD8\", bold = true }",
+            ),
+            (
+                "name = 'A'\ndark = 'yes'",
+                "Line 2: “dark” has to be true or false",
+            ),
+        ] {
+            assert_eq!(
+                Themes::default().add(source).unwrap_err().to_string(),
+                expected,
+                "{source}"
+            );
+        }
+    }
 
     #[test]
     fn colours_are_read_and_written() {
@@ -543,18 +609,21 @@ mod tests {
             themes
                 .add("name = 'X'\n[colors]\n")
                 .unwrap_err()
+                .what
                 .contains("desk")
         );
         assert!(
             themes
                 .add("name = 'X'\nbased-on = 'Y'")
                 .unwrap_err()
+                .what
                 .contains("Y")
         );
         assert!(
             themes
                 .add("name = 'X'\nbased-on = 'Ink'\n[syntax]\nfoo = '#fff'")
                 .unwrap_err()
+                .what
                 .contains("foo")
         );
     }

@@ -11,8 +11,9 @@ use rustc_hash::FxHashMap;
 
 use super::{
     Style,
-    language::{LanguageFile, OneOrMany, RuleFile, StateFile, When},
+    language::{Fault, LanguageFile, OneOrMany, RuleFile, StateFile, When, not_a_pattern},
 };
+use crate::handwritten::did_you_mean;
 
 pub(super) struct Grammar {
     /// The first state is where a document starts.
@@ -95,7 +96,8 @@ pub(super) fn expand(pattern: &str) -> String {
         .replace("{w}", r"[0-9A-Za-z_\x80-\xff]")
 }
 
-fn regex(patterns: &[String], ignore_case: bool) -> Result<meta::Regex, String> {
+/// One automaton for several patterns. Says which of them is wrong, and why.
+fn regexes(patterns: &[String], ignore_case: bool) -> Result<meta::Regex, (usize, String)> {
     let expanded: Vec<String> = patterns.iter().map(|pattern| expand(pattern)).collect();
     meta::Regex::builder()
         .configure(
@@ -111,39 +113,46 @@ fn regex(patterns: &[String], ignore_case: bool) -> Result<meta::Regex, String> 
                 .case_insensitive(ignore_case),
         )
         .build_many(&expanded)
-        .map_err(|error| match error.pattern() {
-            Some(pattern) => format!(
-                "{}: {}",
-                patterns[pattern.as_usize()],
-                std::error::Error::source(&error).map_or(error.to_string(), |e| e.to_string())
-            ),
-            None => error.to_string(),
+        .map_err(|error| {
+            let reason = std::error::Error::source(&error).map(ToString::to_string);
+            let reason = reason.unwrap_or_else(|| error.to_string());
+            let which = error.pattern().map_or(0, |pattern| pattern.as_usize());
+            let pattern = patterns.get(which).map_or("", String::as_str);
+            (which, not_a_pattern(pattern, &reason))
         })
 }
 
-fn style(name: &str) -> Result<Style, String> {
-    Style::parse(name).ok_or_else(|| format!("unknown style {name:?}"))
+/// The pattern that is called `place` in the file.
+fn regex(place: &str, pattern: &str, ignore_case: bool) -> Result<meta::Regex, Fault> {
+    let regex = regexes(&[pattern.to_owned()], ignore_case);
+    regex.map_err(|(_, what)| Fault::new(&[place], what))
 }
 
-fn style_option(name: &Option<String>) -> Result<Option<Style>, String> {
-    name.as_deref().map(style).transpose()
+/// The look that is called `name`, where something called `place` asks for it.
+fn style(place: &[&str], name: &str) -> Result<Style, Fault> {
+    Style::parse(name).ok_or_else(|| Fault::new(place, Style::unknown(name)))
 }
 
-fn group_styles(names: &[String]) -> Result<Vec<Option<Style>>, String> {
+fn style_option(place: &str, name: &Option<String>) -> Result<Option<Style>, Fault> {
+    let name = name.as_deref();
+    name.map(|name| style(&[place], name)).transpose()
+}
+
+fn group_styles(place: &str, names: &[String]) -> Result<Vec<Option<Style>>, Fault> {
     names
         .iter()
         .map(|name| {
             if name.is_empty() {
                 Ok(None)
             } else {
-                style(name).map(Some)
+                style(&[place], name).map(Some)
             }
         })
         .collect()
 }
 
 impl Grammar {
-    pub fn compile(file: &LanguageFile) -> Result<Self, String> {
+    pub fn compile(file: &LanguageFile) -> Result<Self, Fault> {
         let ignore_case = file.ignore_case.unwrap_or(false);
         let fold = |word: &str| -> Box<str> {
             if ignore_case {
@@ -155,14 +164,14 @@ impl Grammar {
 
         let mut words = FxHashMap::default();
         for (name, list) in &file.words {
-            let style = style(name)?;
+            let style = style(&["words", name], name)?;
             for word in list.split_whitespace() {
                 words.entry(fold(word)).or_insert(style);
             }
         }
         let mut declares = FxHashMap::default();
         for (word, name) in &file.declares {
-            declares.insert(fold(word), style(name)?);
+            declares.insert(fold(word), style(&["declares", word], name)?);
         }
 
         let mut builder = Builder {
@@ -179,11 +188,7 @@ impl Grammar {
             builder.add(name, state.clone());
         }
         let states = (0..builder.sources.len())
-            .map(|index| {
-                builder
-                    .state(index)
-                    .map_err(|error| format!("state {}: {error}", builder.names[index]))
-            })
+            .map(|index| builder.state(index))
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(Self {
@@ -191,10 +196,10 @@ impl Grammar {
             words,
             declares,
             ignore_case,
-            calls: style_option(&file.calls)?,
-            capitalized: style_option(&file.capitalized)?,
-            uppercase: style_option(&file.uppercase)?,
-            members: style_option(&file.members)?,
+            calls: style_option("calls", &file.calls)?,
+            capitalized: style_option("capitalized", &file.capitalized)?,
+            uppercase: style_option("uppercase", &file.uppercase)?,
+            members: style_option("members", &file.members)?,
             untils: builder.untils,
         })
     }
@@ -215,7 +220,7 @@ impl Builder<'_> {
     }
 
     /// The root state: the file's own rules, then what its summary fields
-    /// (`line_comment`, `strings`, …) stand for.
+    /// (`line-comment`, `strings`, …) stand for.
     fn root(&mut self) -> StateFile {
         let mut rules = self.file.rules.clone();
         rules.extend(self.implied_rules());
@@ -370,21 +375,33 @@ impl Builder<'_> {
         rules
     }
 
-    fn index_of(&self, name: &str) -> Result<u16, String> {
+    /// Which state is called `name`, where something called `place` asks for it.
+    fn index_of(&self, place: &str, name: &str) -> Result<u16, Fault> {
         self.names
             .iter()
             .position(|known| known == name)
             .map(|index| index as u16)
-            .ok_or_else(|| format!("there is no state {name:?}"))
+            .ok_or_else(|| {
+                let guess = did_you_mean(name, self.file.states.keys().map(String::as_str));
+                let what = format!("There is no state called “{name}”{guess}");
+                Fault::new(&[place], what)
+            })
     }
 
-    fn state(&mut self, index: usize) -> Result<State, String> {
+    fn state(&mut self, index: usize) -> Result<State, Fault> {
         let source = self.sources[index].clone();
-        let own_style = style_option(&source.style)?.unwrap_or_default();
-        let end_style = style_option(&source.end_style)?.unwrap_or(own_style);
+        let within = |fault: Fault| fault.within(&source.place);
+        let own_style = style_option("style", &source.style).map_err(within)?;
+        let own_style = own_style.unwrap_or_default();
+        let end_style = style_option("end-style", &source.end_style).map_err(within)?;
+        let end_style = end_style.unwrap_or(own_style);
+        let continued = source.continued.as_deref();
+        let continued = continued.map(|pattern| regex("continued", pattern, self.ignore_case));
+        let continued = continued.transpose().map_err(within)?;
 
         let mut rules = self.file.everywhere.clone();
         if let Some(end) = &source.end {
+            regex("end", end, self.ignore_case).map_err(within)?;
             rules.push(RuleFile {
                 pattern: end.clone(),
                 style: Some(end_style.name().into()),
@@ -394,7 +411,7 @@ impl Builder<'_> {
         }
         rules.extend(source.rules.iter().cloned());
         let mut included = vec![index];
-        self.include(&source.include, &mut included, &mut rules)?;
+        self.include(&source, &mut included, &mut rules)?;
 
         // Escapes have to win over the end of a string, and both start at
         // different characters, so the order above only matters for doubled
@@ -421,28 +438,27 @@ impl Builder<'_> {
             end_line: source.end_line,
             end_style,
             line: source.line,
-            continued: source
-                .continued
-                .map(|pattern| regex(&[pattern], self.ignore_case))
-                .transpose()?,
+            continued,
         })
     }
 
+    /// Adds the rules of the states that `state` includes.
     fn include(
         &self,
-        names: &[String],
+        state: &StateFile,
         included: &mut Vec<usize>,
         rules: &mut Vec<RuleFile>,
-    ) -> Result<(), String> {
-        for name in names {
-            let index = self.index_of(name)? as usize;
+    ) -> Result<(), Fault> {
+        for name in &state.include {
+            let index = self.index_of("include", name);
+            let index = index.map_err(|fault| fault.within(&state.place))? as usize;
             if included.contains(&index) {
                 continue;
             }
             included.push(index);
             let source = &self.sources[index];
             rules.extend(source.rules.iter().cloned());
-            self.include(&source.include, included, rules)?;
+            self.include(source, included, rules)?;
         }
         Ok(())
     }
@@ -451,7 +467,7 @@ impl Builder<'_> {
         &mut self,
         rules: &[RuleFile],
         after: After,
-    ) -> Result<Option<Arc<RuleSet>>, String> {
+    ) -> Result<Option<Arc<RuleSet>>, Fault> {
         let applicable: Vec<&RuleFile> = rules
             .iter()
             .filter(|rule| match rule.when {
@@ -466,31 +482,33 @@ impl Builder<'_> {
         let patterns: Vec<String> = applicable.iter().map(|rule| rule.pattern.clone()).collect();
         let compiled = applicable
             .iter()
-            .map(|rule| {
-                self.rule(rule)
-                    .map_err(|e| format!("{}: {e}", rule.pattern))
-            })
+            .map(|rule| self.rule(rule).map_err(|fault| fault.within(&rule.place)))
             .collect::<Result<Vec<_>, _>>()?;
+        let regex = regexes(&patterns, self.ignore_case)
+            .map_err(|(nth, what)| Fault::new(&["match"], what).within(&applicable[nth].place))?;
         Ok(Some(Arc::new(RuleSet {
-            regex: regex(&patterns, self.ignore_case)?,
+            regex,
             rules: compiled,
         })))
     }
 
-    fn rule(&mut self, rule: &RuleFile) -> Result<Rule, String> {
+    fn rule(&mut self, rule: &RuleFile) -> Result<Rule, Fault> {
+        if rule.pattern.is_empty() {
+            return Err(Fault::new(&[], "This rule has no “match”".to_owned()));
+        }
         let action = if let Some(target) = &rule.push {
-            Action::Push(self.index_of(target)?)
+            Action::Push(self.index_of("push", target)?)
         } else if let Some(target) = &rule.set {
-            Action::Set(self.index_of(target)?)
+            Action::Set(self.index_of("set", target)?)
         } else if rule.embed.is_some() || rule.embed_group.is_some() {
-            let until = rule
-                .until
-                .clone()
-                .ok_or("an embedded language needs `until`")?;
+            let until = rule.until.as_deref().ok_or_else(|| {
+                let what = "“embed” needs an “until” for where it ends";
+                Fault::new(&["embed"], what.to_owned())
+            })?;
             self.untils.push(Until {
-                regex: regex(&[until], self.ignore_case)?,
-                style: style_option(&rule.until_style)?,
-                groups: group_styles(&rule.until_styles)?,
+                regex: regex("until", until, self.ignore_case)?,
+                style: style_option("until-style", &rule.until_style)?,
+                groups: group_styles("until-styles", &rule.until_styles)?,
             });
             Action::Embed {
                 language: match (&rule.embed, rule.embed_group) {
@@ -509,17 +527,19 @@ impl Builder<'_> {
 
         // An opening quote looks like the string it opens unless told
         // otherwise.
-        let mut own_style = style_option(&rule.style)?;
+        let mut own_style = style_option("style", &rule.style)?;
         if own_style.is_none()
             && rule.styles.is_empty()
             && let Some(target) = &rule.push
         {
-            let target = self.index_of(target)? as usize;
-            own_style = style_option(&self.sources[target].style)?;
+            let target = self.index_of("push", target)? as usize;
+            let state = &self.sources[target];
+            let style = style_option("style", &state.style);
+            own_style = style.map_err(|fault| fault.within(&state.place))?;
         }
         Ok(Rule {
             style: own_style,
-            groups: group_styles(&rule.styles)?,
+            groups: group_styles("styles", &rule.styles)?,
             words: rule.words,
             action,
             remember: rule.remember,

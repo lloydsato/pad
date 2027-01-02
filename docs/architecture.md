@@ -1,6 +1,6 @@
 # How Pad is made
 
-There are two crates:
+There are two crates, and a tiny third one for terminals on Windows:
 
 - **`pad-core`** is everything about text. It knows nothing about windows, has no threads
   and no clock, and its tests run in seconds. It could be the engine of another editor.
@@ -16,7 +16,7 @@ columns of shortcuts in `commands.rs`.
 
 - Positions are bytes of UTF-8. Line endings stay exactly as they are in the file.
 - Text is a rope, so a copy of it costs nothing. Whatever takes long, such as searching,
-  colouring or comparing, gets a copy, works in the background, and its result is refused
+  coloring or comparing, gets a copy, works in the background, and its result is refused
   if the text has changed since.
 - Very long lines are looked at only where they can be seen. A file with everything in one
   line has to feel like any other.
@@ -32,7 +32,8 @@ columns of shortcuts in `commands.rs`.
   after it was typed. Files are saved to a new file that then takes the place of the old one,
   and never over what another program wrote in the meantime without asking.
 - **Settings are text files.** Languages, themes, snippets and macros too. Each can be
-  changed while Pad is running.
+  changed while Pad is running. A mistake in one is told in plain words, with its line, and
+  costs as little as possible.
 
 ## Where to find things
 
@@ -41,10 +42,11 @@ columns of shortcuts in `commands.rs`.
 | `text.rs`, `change.rs`, `history.rs` | The text, changes to it, and undoing them       |
 | `editor/`                       | What commands do with the text and the cursors       |
 | `display.rs`                    | Wrapped lines, folded lines, and filtered ones       |
-| `syntax/`                       | Languages, colours, folding, symbols                 |
+| `syntax/`                       | Languages, colors, folding, symbols                  |
 | `search.rs`, `files.rs`         | Finding things, in a text and in folders             |
 | `storage.rs`, `session.rs`      | Files, backups, older versions, and what was open    |
 | `transform/`, `table.rs`, `outline.rs` | Sorting, converting, columns, paths in data   |
+| `settings.rs`, `theme.rs`, `snippets.rs`, `handwritten.rs` | Files that people write themselves, and what is wrong in them |
 
 | In `crates/pad/src`             |                                                      |
 | ------------------------------- | ---------------------------------------------------- |
@@ -53,4 +55,5 @@ columns of shortcuts in `commands.rs`.
 | `palette.rs`, `picker.rs`, `menu.rs` | The command palette, lists and menus            |
 | `preferences/`                  | The settings window                                  |
 | `buffer.rs`                     | A document with its file: loading, saving, backups   |
+| `own.rs`, `scripts.rs`, `macros.rs` | What people add: themes, languages, snippets, scripts, macros |
 | `ui.rs`, `skin.rs`              | The parts that everything is made of, and their look |

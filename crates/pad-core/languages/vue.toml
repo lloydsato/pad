@@ -6,4 +6,4 @@ match = '\{\{'
 style = "punctuation"
 embed = "javascript"
 until = '\}\}'
-until_style = "punctuation"
+until-style = "punctuation"

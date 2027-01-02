@@ -1,8 +1,8 @@
 name = "Graphviz"
 extensions = ["dot", "gv"]
 aliases = ["dot"]
-line_comment = ["//", "#"]
-block_comment = ["/*", "*/"]
+line-comment = ["//", "#"]
+block-comment = ["/*", "*/"]
 strings = ['"']
 folding = "brackets"
 [words]

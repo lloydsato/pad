@@ -367,6 +367,23 @@ mod tests {
     use pad_core::command::Motion;
 
     #[test]
+    fn the_documentation_shows_a_macro_that_works() {
+        let page = include_str!("../../../docs/automation.md").replace("\r\n", "\n");
+        let example = page.split("```json\n").nth(1).unwrap();
+        let example = example.split("\n```").next().unwrap();
+        let file: MacroFile = serde_json::from_str(example).unwrap();
+        assert_eq!(
+            file.steps,
+            [
+                Step::Edit(Command::SelectAll),
+                Step::Edit(Command::Type("x".into())),
+                Step::App("save".into()),
+            ]
+        );
+        assert!(crate::commands::find("save").is_some());
+    }
+
+    #[test]
     fn typing_becomes_one_step() {
         let typed = |text: &str| Step::Edit(Command::Type(text.into()));
         let mut recording = Recording::default();

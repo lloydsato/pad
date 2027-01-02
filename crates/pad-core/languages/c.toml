@@ -1,7 +1,7 @@
 name = "C"
 extensions = ["c", "h"]
-line_comment = "//"
-block_comment = ["/*", "*/"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
 calls = "function"
 uppercase = "constant"
 members = "property"
@@ -42,12 +42,12 @@ push = 'string "'
 [[rules]]
 match = '^(\s*)(default|public|private|protected|signals|slots)(\s*:)(?:[^:]|$)'
 styles = ["", "keyword", "punctuation"]
-stop_after = 3
+stop-after = 3
 
 [[rules]]
 match = '^(\s*)({id})(:)(?:[^:]|$)'
 styles = ["", "label", "punctuation"]
-stop_after = 3
+stop-after = 3
 
 [states.doc-block]
 style = "doc"

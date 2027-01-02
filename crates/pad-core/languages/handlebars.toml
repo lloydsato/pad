@@ -14,7 +14,7 @@ match = '\{\{\{?[#/^>&~]?'
 style = "preprocessor"
 embed = "template-code"
 until = '~?\}\}\}?'
-until_style = "preprocessor"
+until-style = "preprocessor"
 [states.template-comment]
 style = "comment"
 end = '--\}\}'

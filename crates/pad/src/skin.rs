@@ -1,6 +1,9 @@
 //! The theme in use, as the toolkit wants it.
 
-use std::rc::Rc;
+use std::{
+    rc::Rc,
+    sync::atomic::{AtomicU64, Ordering},
+};
 
 use gpui::{App, Global, Hsla, Rgba, SharedString};
 use pad_core::{
@@ -21,6 +24,8 @@ pub struct Look {
 #[derive(Clone, Debug)]
 pub struct Skin {
     pub name: SharedString,
+    /// Another one each time a theme is put on. It may have changed meanwhile.
+    pub number: u64,
     pub is_dark: bool,
     pub is_ruled: bool,
     pub margin_style: Margin,
@@ -69,6 +74,7 @@ pub fn hsla(color: Color) -> Hsla {
 impl Skin {
     /// `is_ruled` is for lines on themes that have none of their own.
     pub fn new(theme: &Theme, is_ruled: bool) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         let c = &theme.colors;
         let ink = hsla(c.ink);
         let looks = |adjust: &dyn Fn(Color) -> Color| {
@@ -88,6 +94,7 @@ impl Skin {
         let selected = |color: Color| color.readable_on(c.selection, c.ink);
         Self {
             name: theme.name.clone().into(),
+            number: NEXT.fetch_add(1, Ordering::Relaxed),
             is_dark: theme.is_dark,
             is_ruled: theme.is_ruled || is_ruled,
             margin_style: theme.margin,

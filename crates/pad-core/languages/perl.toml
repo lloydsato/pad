@@ -1,8 +1,8 @@
 name = "Perl"
 extensions = ["pl", "pm", "pod", "t", "psgi", "cgi", "al"]
 filenames = ["cpanfile", "Makefile.PL", "Build.PL"]
-line_comment = "#"
-multiline_strings = ['"', "'"]
+line-comment = "#"
+multiline-strings = ['"', "'"]
 strings = ["`"]
 calls = "function"
 folding = "brackets"
@@ -52,7 +52,7 @@ end = '^=cut\b.*'
 [states.data]
 [states.heredoc]
 style = "string"
-end_line = "{}"
+end-line = "{}"
 include = ['in-string "']
 [[symbols]]
 kind = "function"

@@ -1,4 +1,4 @@
 name = "PureScript"
 extends = "haskell"
 extensions = ["purs"]
-multiline_strings = ['"""']
+multiline-strings = ['"""']

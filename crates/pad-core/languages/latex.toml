@@ -1,10 +1,10 @@
 name = "LaTeX"
 extensions = ["tex", "sty", "cls", "ltx", "dtx", "ins", "tikz", "bbx", "cbx"]
 aliases = ["tex"]
-line_comment = "%"
+line-comment = "%"
 strings = []
-standard_rules = false
-auto_close = ["()", "[]", "{}", "$$"]
+standard-rules = false
+auto-close = ["()", "[]", "{}", "$$"]
 folding = "headings"
 [[rules]]
 match = '(\\(?:part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?)(?:\[[^\]]*\])?(\{)([^}]*)(\})'
@@ -54,16 +54,16 @@ rules = [{ match = '\\.' }]
 [[symbols]]
 kind = "heading"
 match = '^\s*\\(?:part|chapter)\*?(?:\[[^\]]*\])?(\{)(?P<name>[^}]*)'
-level_group = 1
+level-group = 1
 [[symbols]]
 kind = "heading"
 match = '^\s*\\(s)ection\*?(?:\[[^\]]*\])?\{(?P<name>[^}]*)'
-level_group = 1
+level-group = 1
 [[symbols]]
 kind = "heading"
 match = '^\s*\\(sub)section\*?(?:\[[^\]]*\])?\{(?P<name>[^}]*)'
-level_group = 1
+level-group = 1
 [[symbols]]
 kind = "heading"
 match = '^\s*\\(subsub)section\*?(?:\[[^\]]*\])?\{(?P<name>[^}]*)'
-level_group = 1
+level-group = 1

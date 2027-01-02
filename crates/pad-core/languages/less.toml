@@ -1,7 +1,7 @@
 name = "Less"
 extends = "css"
 extensions = ["less"]
-line_comment = "//"
+line-comment = "//"
 [[rules]]
 match = '(@[0-9A-Za-z_-]+)(\s*:)'
 styles = ["variable", "punctuation"]

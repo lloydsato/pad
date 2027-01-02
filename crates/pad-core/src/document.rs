@@ -459,11 +459,17 @@ impl Document {
     }
 
     pub fn set_language(&mut self, language: Arc<Language>) {
-        if Arc::ptr_eq(&language, self.highlighter.language()) {
-            return;
-        }
         let registry = self.highlighter.registry().clone();
-        self.highlighter = Highlighter::new(registry, language, &self.text);
+        self.renew_language(registry, language);
+    }
+
+    /// The same, when there may be other languages to find inside of it, too.
+    pub fn renew_language(&mut self, registry: Arc<Registry>, language: Arc<Language>) {
+        let is_same = Arc::ptr_eq(&language, self.highlighter.language())
+            && Arc::ptr_eq(&registry, self.highlighter.registry());
+        if !is_same {
+            self.highlighter = Highlighter::new(registry, language, &self.text);
+        }
     }
 
     pub fn highlighter(&self) -> &Highlighter {

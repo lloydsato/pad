@@ -21,6 +21,8 @@ pub use structure::{BracketPair, Symbol, SymbolKind, symbols};
 
 use serde::{Deserialize, Serialize};
 
+use crate::handwritten::did_you_mean;
+
 macro_rules! styles {
     ($($variant:ident = $name:literal => $fallback:ident),* $(,)?) => {
         /// What a piece of text is. Themes give each a colour; a theme that
@@ -94,6 +96,12 @@ styles! {
 impl Style {
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|style| style.name() == name)
+    }
+
+    /// What to say about a name that no style has.
+    pub(crate) fn unknown(name: &str) -> String {
+        let guess = did_you_mean(name, Self::ALL.iter().map(|style| style.name()));
+        format!("There is no kind of text called “{name}”{guess}")
     }
 
     /// Whether brackets in this text are structure rather than content.

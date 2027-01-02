@@ -39,6 +39,8 @@ Everything can be done with the keyboard alone.
 | Open the main menu                         | <kbd>⌃F2</kbd>                     | <kbd>F10</kbd>                        |
 | Go back to the text                        | <kbd>⎋</kbd>                       | <kbd>Esc</kbd>                        |
 
+In menus and in the sidebar, type the beginning of a name to go to it.
+
 The borders of the sidebar, of the list of results and between two texts come after
 everything else with <kbd>Tab</kbd>, and the arrow keys move them.
 
@@ -65,7 +67,7 @@ switch on.
   larger and smaller. On Linux with Wayland it also follows the text size of the desktop.
 - In every theme, text stands out from what is behind it by at least 4.5 to 1, and signs
   by 3 to 1, as the [guidelines for accessibility](https://www.w3.org/TR/WCAG22/) ask for.
-- Nothing is told by colour alone.
+- Nothing is told by color alone.
 - The cursor need not blink (*Settings → Appearance*). It stands still, and nothing fades, if
   the system is set to show less movement.
 

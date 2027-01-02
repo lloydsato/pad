@@ -3,11 +3,11 @@
 
 use std::ops::Range;
 
-use gpui::{Pixels, Point};
-use pad_core::selection::Selection;
+use gpui::{Hsla, Pixels, Point};
+use pad_core::{selection::Selection, settings::Appearance};
 
 use super::{super::results::Source, *};
-use crate::ui::names::Place;
+use crate::{skin::ActiveSkin, state, ui::names::Place};
 
 impl Bench {
     /// Where something in the text is on the screen.
@@ -541,17 +541,34 @@ fn a_jump_ends_with_a_whole_row(cx: &mut TestAppContext) {
             (whole.row.line, whole.y - frame.text_bounds.top())
         })
     };
-    for line in [200, 100, 90, 390, 40] {
-        let (first, above) = top(&mut bench, &line.to_string());
-        assert!(above < px(1.0), "{above:?} above line {first} after {line}");
-        assert!(
-            (line - 30..line).contains(&(first + 1)),
-            "{first} for {line}"
-        );
+    for past_end in [true, false] {
+        bench.cx.update(|cx| {
+            state::update_settings(cx, |settings| settings.scroll_past_end = past_end);
+        });
+        for line in [200, 100, 90, 390, 40, 398, 50] {
+            let (first, above) = top(&mut bench, &line.to_string());
+            assert!(above < px(1.0), "{above:?} above line {first} after {line}");
+            assert!(first < line && line <= first + 50, "{first} for {line}");
+        }
+        // At the end it is the last row that has to be a whole one.
+        top(&mut bench, "401");
+        bench.with_view(|view, _, _| {
+            let frame = view.frame().expect("nothing is drawn").clone();
+            let last = frame.rows.last().expect("there are rows");
+            let bottom = last.y + frame.line_height;
+            assert_eq!(last.row.line, 400);
+            assert!(bottom <= frame.text_bounds.bottom() + px(0.5), "{bottom:?}");
+        });
+        for line in 2..60 {
+            // At the start there is a little room above the text.
+            let (first, above) = top(&mut bench, "1");
+            assert!(first == 0 && above > px(2.0), "{first} {above:?}");
+            let (first, above) = top(&mut bench, &line.to_string());
+            assert!(first < line, "{first} for {line}");
+            let is_whole = (first == 0) == (above > px(2.0)) || above < px(1.0);
+            assert!(is_whole, "{above:?} above line {first} after {line}");
+        }
     }
-    // At the start there is a little room above the text.
-    let (first, above) = top(&mut bench, "3");
-    assert!(first == 0 && above > px(2.0), "{first} {above:?}");
 }
 
 #[gpui::test]
@@ -977,4 +994,294 @@ fn a_slow_file_does_not_get_in_the_way(cx: &mut TestAppContext) {
     bench.settle();
     assert_eq!(bench.names(), ["main.rs", "prose.md", "data.json"]);
     assert_eq!(bench.active_name(), "main.rs");
+}
+
+/// What is told at the bottom of the window, one thing after the other.
+fn told(bench: &Bench) -> Vec<String> {
+    let problems = bench.cx.update(|cx| cx.state().problems.clone());
+    let all = problems.iter().flat_map(|problem| &problem.what);
+    all.map(ToString::to_string).collect()
+}
+
+#[gpui::test]
+fn wrong_names_in_the_settings_are_told(cx: &mut TestAppContext) {
+    let bench = Bench::new(cx);
+    let settings = bench.home.path().join("settings.toml");
+    let source = "# Mine\n\
+        dark-theme = 'Inkk'\n\
+        light-theme = 'legal pad'\n\
+        encoding = 'UTF-9'\n\
+        line-ending = 'LFCR'\n\
+        font-size = 'big'\n\
+        [languages.pyhton]\n\
+        tab-width = 2\n\
+        [languages.js]\n\
+        tab-width = 2\n\
+        [file-types]\n\
+        '*.conf' = 'nginks'\n\
+        '*.cfg' = 'ini'\n\
+        [shortcuts]\n\
+        sort-line = 'cmd-alt-s'\n\
+        'macro:Tidy' = 'ctrl-alt-t'\n\
+        undo = 'hello-world'\n";
+    fs::write(&settings, source).unwrap();
+    let mut bench = bench.restart();
+    let expected = [
+        "Line 2: There is no theme called “Inkk”. Did you mean “Ink”?",
+        "Line 4: There is no encoding called “UTF-9”",
+        "Line 5: “line-ending” can be “LF”, “CRLF” or “CR”",
+        "Line 6: “font-size” has to be a number",
+        "Line 7: There is no language called “pyhton”. Did you mean “python”?",
+        "Line 9: There is no language called “js”. Did you mean “javascript”?",
+        "Line 12: There is no language called “nginks”. Did you mean “nginx”?",
+        "Line 15: There is no command called “sort-line”. Did you mean “sort-lines”?",
+        "Line 17: “hello-world” is not a shortcut, so “Undo” has none",
+    ];
+    assert_eq!(told(&bench), expected);
+
+    // The file opens where the first of them is.
+    bench.press("Open File");
+    bench.wait(500);
+    let start = source.find("dark-theme").unwrap();
+    assert_eq!(bench.carets(), [start..start]);
+}
+
+#[gpui::test(iterations = 10)]
+fn a_language_that_was_chosen_comes_back(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let text = "/* one\n  {two\n*/\nfn main() {\n  \"x\n  /* y\"\n}\n";
+    fs::write(bench.files.path().join("notes.txt"), text).unwrap();
+    bench.open("notes.txt");
+    bench.run(A::ChooseLanguage);
+    bench.type_in("Rust");
+    bench.keys("enter");
+    bench.wait(3000);
+    bench.check();
+    // While another one is in front, nobody asks for its colors.
+    bench.open("prose.md");
+    bench.wait(3000);
+    let mut bench = bench.restart();
+    bench.wait(500);
+    bench.check();
+    bench.open("notes.txt");
+    let language = bench.with_view(|view, _, cx| {
+        let document = &view.buffer.read(cx).document;
+        document.language().id.clone()
+    });
+    assert_eq!(language, "rust");
+    bench.check();
+}
+
+impl Bench {
+    /// Writes a file into the folder for settings.
+    fn write_own(&self, name: &str, source: &str) {
+        let path = self.home.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+
+    fn language(&mut self) -> String {
+        self.with_view(|view, _, cx| {
+            let document = &view.buffer.read(cx).document;
+            document.language().id.clone()
+        })
+    }
+
+    /// The colors of a word on a page and of the page.
+    fn colors(&self) -> (Hsla, Hsla) {
+        self.cx.update(|cx| {
+            let skin = cx.skin();
+            (
+                skin.look(pad_core::syntax::Style::Keyword).color,
+                skin.sheet,
+            )
+        })
+    }
+}
+
+#[gpui::test]
+fn a_theme_follows_its_file(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.cx.update(|cx| {
+        state::update_settings(cx, |settings| {
+            settings.appearance = Appearance::Dark;
+            settings.dark_theme = "Evening".into();
+        });
+    });
+    bench.open("main.rs");
+    bench.wait(1500);
+    let ink = bench.colors();
+    let theme = "There is no theme called “Evening”";
+    assert_eq!(told(&bench), [format!("Line 2: {theme}")]);
+
+    // It is there as soon as it is written, and nothing is wrong any more.
+    let source = "name = 'Evening'\nbased-on = 'Ink'\n[colors]\nsheet = '#102030'\n";
+    bench.write_own("themes/evening.toml", source);
+    bench.wait(1500);
+    assert_eq!(told(&bench), [""; 0]);
+    assert_eq!(bench.colors().0, ink.0);
+    assert_eq!(
+        bench.colors().1,
+        crate::skin::hsla("#102030".parse().unwrap())
+    );
+
+    // With a mistake in it, it stays as it was.
+    bench.write_own("themes/evening.toml", &source.replace("#102030", "#10203"));
+    bench.wait(1500);
+    let mistake = "Line 4: “#10203” is not a color. Write it like #1F4FD8";
+    assert_eq!(told(&bench), [mistake]);
+    assert_eq!(
+        bench.colors().1,
+        crate::skin::hsla("#102030".parse().unwrap())
+    );
+    // What someone has seen does not come back with the next change elsewhere.
+    bench.press("OK");
+    bench.write_own("snippets/mine.toml", "[a]\ntext = 'b'\n");
+    bench.wait(1500);
+    assert_eq!(told(&bench), [""; 0]);
+    bench.write_own("snippets/mine.toml", "[a]\nbody = 'b'\n");
+    bench.wait(1500);
+    let mistake = "Line 2: There is nothing called “body” here, \
+        only “name”, “trigger”, “languages” and “text”";
+    assert_eq!(told(&bench), [mistake]);
+    bench.write_own("snippets/mine.toml", "[a]\ntext = 'b'\n");
+
+    // Put right, it has the new colors, and so has another one based on it.
+    bench.write_own("themes/evening.toml", &source.replace("#102030", "#203040"));
+    bench.write_own("themes/a.toml", "name = 'Late'\nbased-on = 'evening'\n");
+    bench.wait(1500);
+    assert_eq!(told(&bench), [""; 0]);
+    assert_eq!(
+        bench.colors().1,
+        crate::skin::hsla("#203040".parse().unwrap())
+    );
+    let names = bench.cx.update(|cx| {
+        let names = cx.state().themes.iter().map(|theme| theme.name.clone());
+        names.collect::<Vec<_>>()
+    });
+    assert_eq!(names[6..], ["Evening", "Late"]);
+
+    // Without its file it is gone.
+    fs::remove_file(bench.home.path().join("themes/evening.toml")).unwrap();
+    bench.wait(1500);
+    assert_eq!(bench.colors(), ink);
+    let late = "Line 2: There is no theme “evening” to start from".to_owned();
+    assert_eq!(told(&bench), [late]);
+    fs::remove_file(bench.home.path().join("themes/a.toml")).unwrap();
+    bench.wait(1500);
+    assert_eq!(told(&bench), [format!("Line 2: {theme}")]);
+    bench.cx.update(|cx| {
+        state::update_settings(cx, |settings| settings.dark_theme = "Graphite".into());
+    });
+    assert_eq!(told(&bench), [""; 0]);
+}
+
+#[gpui::test]
+fn a_language_follows_its_file(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    fs::write(bench.path_of("cake.recipe"), "mix 200 g of flour\nbake\n").unwrap();
+    bench.open("main.rs");
+    bench.open("cake.recipe");
+    assert_eq!(bench.language(), "text");
+    let source = "name = 'Recipe'\nextensions = ['recipe']\n[words]\nkeyword = 'mix bake'\n";
+    bench.write_own("languages/recipe.toml", source);
+    bench.wait(1500);
+    assert_eq!(bench.language(), "recipe");
+    bench.check();
+    let words = |bench: &mut Bench| {
+        bench.with_view(|view, _, cx| {
+            view.buffer.update(cx, |buffer, _| {
+                let (highlighter, text) = buffer.document.syntax();
+                let tokens = highlighter.tokens(text, 0);
+                let words = tokens
+                    .iter()
+                    .filter(|token| token.style == pad_core::syntax::Style::Keyword);
+                words
+                    .map(|word| {
+                        text.slice(word.start as usize..word.end as usize)
+                            .into_owned()
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+    };
+    assert_eq!(words(&mut bench), ["mix"]);
+
+    // Changed, with a mistake, and right again.
+    bench.write_own(
+        "languages/recipe.toml",
+        &source.replace("mix bake", "flour"),
+    );
+    bench.wait(1500);
+    assert_eq!(words(&mut bench), ["flour"]);
+    bench.write_own(
+        "languages/recipe.toml",
+        &source.replace("keyword", "keywrod"),
+    );
+    bench.wait(1500);
+    let mistake = "Line 4: There is no kind of text called “keywrod”. Did you mean “keyword”?";
+    assert_eq!(told(&bench), [mistake]);
+    assert_eq!(words(&mut bench), ["flour"]);
+    bench.write_own("languages/recipe.toml", source);
+    bench.wait(1500);
+    assert_eq!(told(&bench), [""; 0]);
+    assert_eq!(words(&mut bench), ["mix"]);
+
+    // What someone picked stays, and so does the language of other files.
+    bench.run(A::ChooseLanguage);
+    bench.type_in("Markdown");
+    bench.keys("enter");
+    bench.write_own("languages/recipe.toml", &source.replace("bake", "stir"));
+    bench.wait(1500);
+    assert_eq!(bench.language(), "markdown");
+    bench.open("main.rs");
+    assert_eq!(bench.language(), "rust");
+    bench.check();
+
+    // The settings can say which files are in it, too.
+    bench.cx.update(|cx| {
+        state::update_settings(cx, |settings| {
+            settings.file_types.insert("*.rs".into(), "recipe".into());
+        });
+    });
+    bench.settle();
+    assert_eq!(bench.language(), "recipe");
+}
+
+#[gpui::test]
+fn the_map_keeps_up(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    bench.open("main.rs");
+    bench.wait(500);
+    let drawn = |bench: &mut Bench| {
+        bench.cx.update(|cx| cx.refresh_windows());
+        bench.settle();
+        bench.with_view(|view, _, _| view.drawn_in_the_map())
+    };
+    let before = drawn(&mut bench);
+    assert!(!before.is_empty());
+    assert_eq!(drawn(&mut bench), before);
+    // Tabs are as wide as they are set to be.
+    bench.with_view(|view, _, cx| {
+        let indent = pad_core::document::Indent {
+            width: 8,
+            tabs: true,
+        };
+        view.buffer.update(cx, |buffer, cx| {
+            buffer.document.set_indent(indent);
+            cx.notify();
+        });
+    });
+    let wide = drawn(&mut bench);
+    assert_ne!(wide, before);
+    // The same theme with other colors, and the same text in another language.
+    bench.cx.update(|cx| {
+        state::update_settings(cx, |settings| settings.appearance = Appearance::Dark);
+    });
+    let dark = drawn(&mut bench);
+    assert_ne!(dark, wide);
+    bench.run(A::ChooseLanguage);
+    bench.type_in("Plain Text");
+    bench.keys("enter");
+    assert_ne!(drawn(&mut bench), dark);
 }

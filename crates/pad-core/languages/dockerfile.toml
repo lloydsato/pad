@@ -2,12 +2,12 @@ name = "Dockerfile"
 extensions = ["dockerfile", "containerfile"]
 filenames = ["Dockerfile", "Containerfile"]
 aliases = ["docker"]
-line_comment = "#"
-spaced_comments = true
+line-comment = "#"
+spaced-comments = true
 strings = ['"', "'"]
-standard_rules = false
-ignore_case = true
-word_chars = "-"
+standard-rules = false
+ignore-case = true
+word-chars = "-"
 [[rules]]
 match = '^(\s*FROM\s+)(?:(--platform)(=)(\S+)(\s+))?([^\s]+)(?:(\s+AS\s+)(\S+))?'
 styles = ["keyword", "attribute", "operator", "string", "", "type", "keyword", "label"]

@@ -1,7 +1,7 @@
 name = "reStructuredText"
 extensions = ["rst", "rest"]
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "indent"
 [[rules]]
 match = '^(?:={3,}|-{3,}|~{3,}|\^{3,}|"{3,}|`{3,}|#{3,}|\*{3,}|\+{3,})\s*$'

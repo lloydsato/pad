@@ -1,9 +1,9 @@
 name = "Fortran"
 extensions = ["f90", "f95", "f03", "f08", "f18", "f", "for", "f77", "ftn"]
-line_comment = "!"
+line-comment = "!"
 strings = ['"', "'"]
-string_escape = "double"
-ignore_case = true
+string-escape = "double"
+ignore-case = true
 calls = "function"
 folding = "indent"
 [words]

@@ -1,16 +1,16 @@
 name = "HTML"
 extensions = ["html", "htm", "xhtml", "shtml", "xht", "hta"]
 aliases = ["html5"]
-block_comment = ["<!--", "-->"]
+block-comment = ["<!--", "-->"]
 strings = []
-standard_rules = false
-word_chars = "-"
-ignore_case = true
+standard-rules = false
+word-chars = "-"
+ignore-case = true
 folding = "indent"
-embedded_symbols = true
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""', "''"]
-first_line = '(?i)^\s*<(?:!doctype\s+html|html\b)'
+embedded-symbols = true
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""', "''"]
+first-line = '(?i)^\s*<(?:!doctype\s+html|html\b)'
 
 [[rules]]
 match = '<!DOCTYPE[^>]*>?'
@@ -45,28 +45,28 @@ style = "escape"
 
 [states.cdata]
 end = '\]\]>'
-end_style = "punctuation"
+end-style = "punctuation"
 
 [states.tag]
 end = '/?>'
-end_style = "punctuation"
+end-style = "punctuation"
 include = ["attributes"]
 
 [states.script-tag]
 rules = [
   { match = '/>', style = "punctuation", pop = true },
-  { match = '''(type)(\s*=\s*)(["']?(?:application/(?:ld\+)?json|importmap|speculationrules)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "json", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
-  { match = '''(type)(\s*=\s*)(["']?(?:text/(?:x-)?(?:template|handlebars|html)|x-template)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "html", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
-  { match = '''(lang)(\s*=\s*)(["']?(?:ts|tsx|typescript)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "typescript", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
-  { match = '>', style = "punctuation", embed = "javascript", until = '(</)(script)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '''(type)(\s*=\s*)(["']?(?:application/(?:ld\+)?json|importmap|speculationrules)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "json", until = '(</)(script)(\s*>)', until-styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '''(type)(\s*=\s*)(["']?(?:text/(?:x-)?(?:template|handlebars|html)|x-template)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "html", until = '(</)(script)(\s*>)', until-styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '''(lang)(\s*=\s*)(["']?(?:ts|tsx|typescript)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "typescript", until = '(</)(script)(\s*>)', until-styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '>', style = "punctuation", embed = "javascript", until = '(</)(script)(\s*>)', until-styles = ["punctuation", "tag", "punctuation"], pop = true },
 ]
 include = ["attributes"]
 
 [states.style-tag]
 rules = [
   { match = '/>', style = "punctuation", pop = true },
-  { match = '''(lang)(\s*=\s*)(["']?(?:scss|sass|less|stylus)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "scss", until = '(</)(style)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
-  { match = '>', style = "punctuation", embed = "css", until = '(</)(style)(\s*>)', until_styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '''(lang)(\s*=\s*)(["']?(?:scss|sass|less|stylus)["']?)([^>]*)(>)''', styles = ["attribute", "operator", "string", "attribute", "punctuation"], embed = "scss", until = '(</)(style)(\s*>)', until-styles = ["punctuation", "tag", "punctuation"], pop = true },
+  { match = '>', style = "punctuation", embed = "css", until = '(</)(style)(\s*>)', until-styles = ["punctuation", "tag", "punctuation"], pop = true },
 ]
 include = ["attributes"]
 

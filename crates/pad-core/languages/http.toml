@@ -1,9 +1,9 @@
 name = "HTTP"
 extensions = ["http", "rest-client"]
 aliases = ["https"]
-line_comment = ["#", "//"]
+line-comment = ["#", "//"]
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "headings"
 [[rules]]
 match = '^(#{3,})(.*)'
@@ -28,4 +28,4 @@ until = '^\s*$'
 [[symbols]]
 kind = "section"
 match = '^(#)#{2,}\s*(?P<name>.+)'
-level_group = 1
+level-group = 1

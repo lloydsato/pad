@@ -21,6 +21,7 @@ pub mod export;
 pub mod files;
 pub mod filter;
 pub mod fuzzy;
+pub mod handwritten;
 pub mod history;
 pub mod inspect;
 pub mod line_ending;

@@ -1,15 +1,15 @@
 name = "ECMAScript"
 hidden = true
-line_comment = "//"
-block_comment = ["/*", "*/"]
-word_chars = "$"
+line-comment = "//"
+block-comment = ["/*", "*/"]
+word-chars = "$"
 calls = "function"
 capitalized = "type"
 uppercase = "constant"
 members = "property"
 folding = "brackets"
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""', "''", "``"]
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""', "''", "``"]
 
 [words]
 keyword = "async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new of return set static super switch this throw try typeof var void while with yield using accessor"
@@ -44,7 +44,7 @@ when = "value-start"
 match = '({id})(\s*:)\s*(?:async\s*)?(?:function\b|\([^()]*\)\s*=>|{id}\s*=>)'
 styles = ["function", "operator"]
 style = "text"
-stop_after = 2
+stop-after = 2
 
 [[rules]]
 match = '@{id}'
@@ -71,13 +71,13 @@ rules = [
 
 [states.template-value]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\{', style = "punctuation", push = "template-braces" }]
 include = ["root"]
 
 [states.template-braces]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\{', style = "punctuation", push = "template-braces" }]
 include = ["root"]
 

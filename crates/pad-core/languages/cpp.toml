@@ -27,7 +27,7 @@ remember = 1
 
 [states.raw-string]
 style = "string"
-end_literal = '){}"'
+end-literal = '){}"'
 
 [[symbols]]
 kind = "class"

@@ -2,16 +2,16 @@ name = "Lisp"
 extensions = ["lisp", "lsp", "cl", "el", "asd", "fasl", "emacs"]
 filenames = [".emacs", ".spacemacs", "Cask"]
 aliases = ["commonlisp", "elisp", "emacs-lisp", "sbcl"]
-line_comment = ";"
-block_comment = ["#|", "|#"]
-nested_comments = true
+line-comment = ";"
+block-comment = ["#|", "|#"]
+nested-comments = true
 strings = []
-multiline_strings = ['"']
-word_chars = "-*+!?<>=/&%$"
-standard_rules = false
+multiline-strings = ['"']
+word-chars = "-*+!?<>=/&%$"
+standard-rules = false
 folding = "brackets"
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""']
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""']
 [words]
 keyword = "and begin block case catch cond cond-expand condition-case declare defclass defconst defconstant defcustom defface defgeneric define define-record-type define-syntax define-values defmacro defmethod defmodule defpackage defparameter defstruct defsubst deftype defun defvar delay do dolist dotimes ecase else eval-when flet for forall guard handler-case if ignore-errors import in-package interactive labels lambda let let* let-values letrec letrec* library loop macrolet match module multiple-value-bind named-lambda not or parameterize prog1 prog2 progn provide quasiquote quote require return return-from save-excursion set! setf setq struct syntax-rules tagbody throw typecase unless unquote unwind-protect use-package when while with-open-file with-slots"
 constant = "nil t else"

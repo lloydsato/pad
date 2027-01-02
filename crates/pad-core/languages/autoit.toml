@@ -1,10 +1,10 @@
 name = "AutoIt"
 extensions = ["au3"]
-line_comment = ";"
-block_comment = ["#cs", "#ce"]
+line-comment = ";"
+block-comment = ["#cs", "#ce"]
 strings = ['"', "'"]
-string_escape = "double"
-ignore_case = true
+string-escape = "double"
+ignore-case = true
 calls = "function"
 folding = "indent"
 [words]

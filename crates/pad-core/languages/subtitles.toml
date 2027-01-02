@@ -2,8 +2,8 @@ name = "Subtitles"
 extensions = ["srt", "vtt", "ass", "ssa"]
 aliases = ["srt", "webvtt"]
 strings = []
-standard_rules = false
-auto_close = []
+standard-rules = false
+auto-close = []
 [[rules]]
 match = '^\d+\s*$'
 style = "label"

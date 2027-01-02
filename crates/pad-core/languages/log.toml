@@ -2,9 +2,9 @@ name = "Log"
 extensions = ["log", "out", "err", "syslog"]
 filenames = ["syslog", "messages", "dmesg"]
 strings = []
-standard_rules = false
-ignore_case = true
-auto_close = []
+standard-rules = false
+ignore-case = true
+auto-close = []
 [[rules]]
 match = '\b(?:fatal|panic(?:ked)?|emerg(?:ency)?|alert|crit(?:ical)?|severe|error|err|failed|failure|fail|exception)\b'
 style = "error"

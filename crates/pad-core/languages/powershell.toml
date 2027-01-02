@@ -1,12 +1,12 @@
 name = "PowerShell"
 extensions = ["ps1", "psm1", "psd1", "ps1xml", "pssc"]
 aliases = ["pwsh", "posh"]
-line_comment = "#"
-block_comment = ["<#", "#>"]
-ignore_case = true
+line-comment = "#"
+block-comment = ["<#", "#>"]
+ignore-case = true
 strings = []
-word_chars = "-"
-standard_rules = false
+word-chars = "-"
+standard-rules = false
 folding = "brackets"
 [words]
 keyword = "begin break catch class continue data define do dynamicparam else elseif end enum exit filter finally for foreach from function hidden if in inlinescript parallel param process return sequence static switch throw trap try until using var while workflow"
@@ -80,7 +80,7 @@ rules = [
 ]
 [states.value]
 end = '\)'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\(', style = "punctuation", push = "value" }]
 include = ["root"]
 [[symbols]]

@@ -1,7 +1,7 @@
 name = "SCSS"
 extends = "css"
 extensions = ["scss", "sass"]
-line_comment = "//"
+line-comment = "//"
 [[rules]]
 match = '(\$[0-9A-Za-z_-]+)(\s*:)'
 styles = ["variable", "punctuation"]

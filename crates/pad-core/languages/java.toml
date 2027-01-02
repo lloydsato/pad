@@ -1,8 +1,8 @@
 name = "Java"
 extensions = ["java", "jav"]
-line_comment = "//"
-block_comment = ["/*", "*/"]
-multiline_strings = ['"""']
+line-comment = "//"
+block-comment = ["/*", "*/"]
+multiline-strings = ['"""']
 calls = "function"
 capitalized = "type"
 uppercase = "constant"

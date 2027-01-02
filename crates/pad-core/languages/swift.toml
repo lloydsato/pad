@@ -1,8 +1,8 @@
 name = "Swift"
 extensions = ["swift", "swiftinterface"]
-line_comment = "//"
-block_comment = ["/*", "*/"]
-nested_comments = true
+line-comment = "//"
+block-comment = ["/*", "*/"]
+nested-comments = true
 strings = []
 calls = "function"
 capitalized = "type"
@@ -63,12 +63,12 @@ style = "variable"
 
 [states.raw-triple]
 style = "string"
-end_literal = '"""{}'
+end-literal = '"""{}'
 
 [states.raw-string]
 style = "string"
 line = true
-end_literal = '"{}'
+end-literal = '"{}'
 
 [states.triple]
 style = "string"
@@ -89,7 +89,7 @@ rules = [
 
 [states.value]
 end = '\)'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\(', style = "punctuation", push = "value" }]
 include = ["root"]
 

@@ -1,7 +1,7 @@
 name = "Inno Setup"
 extends = "pascal"
 extensions = ["iss", "isl"]
-line_comment = ["//", ";"]
+line-comment = ["//", ";"]
 [[rules]]
 match = '^\s*(\[)([^\]]+)(\])'
 styles = ["punctuation", "heading", "punctuation"]

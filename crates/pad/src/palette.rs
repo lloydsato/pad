@@ -651,7 +651,7 @@ impl Palette {
                     let Some(language) = cx.state().registry.by_name(&id) else {
                         return;
                     };
-                    buffer.update(cx, |buffer, cx| buffer.set_language(language, cx));
+                    buffer.update(cx, |buffer, cx| buffer.choose_language(language, cx));
                 })
                 .detail(detail.join("  "))
                 .current(is_current)

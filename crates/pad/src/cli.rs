@@ -179,6 +179,43 @@ mod tests {
     }
 
     #[test]
+    fn the_documentation_shows_what_works() {
+        let page = include_str!("../../../docs/automation.md").replace("\r\n", "\n");
+        let list = page.split("## The command line\n\n```\n").nth(1).unwrap();
+        let mut number = 0;
+        for line in list.split("\n```").next().unwrap().lines() {
+            let (_, command) = line.split_once("pad ").unwrap();
+            let (command, about) = command.split_once("  ").unwrap();
+            let arguments: Vec<&str> = command.split(' ').collect();
+            let wanted = ask(&arguments).unwrap();
+            number += 1;
+            // Each says what it is for.
+            let is_right = match &wanted {
+                Wanted::Help => about.contains("tells"),
+                Wanted::Version => false,
+                Wanted::Open { reads_input, .. } if *reads_input => about.contains("piped in"),
+                Wanted::Open { request, .. } => match &request.targets[..] {
+                    [] => about.contains("new note") && request.text.is_some(),
+                    [target] => match target.place {
+                        Some(place) => place == (120, 8) && about.contains("line 120, column 8"),
+                        None => {
+                            request.waits == about.contains("waits")
+                                && request.new_window == about.contains("window of its own")
+                        }
+                    },
+                    _ => false,
+                },
+            };
+            assert!(is_right, "{line}: {wanted:?}");
+            // What the help says is the same.
+            for option in arguments.iter().filter(|it| it.starts_with("--")) {
+                assert!(HELP.contains(option), "{option}");
+            }
+        }
+        assert!(number > 5);
+    }
+
+    #[test]
     fn files_in_a_selection() {
         let exists = |path: &Path| path.starts_with("/home/ana");
         let found = |text: &str| files_named_in(text, Path::new("/home/ana"), exists);

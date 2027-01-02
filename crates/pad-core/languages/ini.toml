@@ -1,14 +1,14 @@
 name = "INI"
 extensions = ["ini", "cfg", "conf", "cnf", "inf", "reg", "desktop", "service", "socket", "timer", "mount", "target", "url", "lng", "editorconfig", "gitconfig", "npmrc", "pylintrc", "flake8", "wgetrc"]
 filenames = [".editorconfig", ".gitconfig", ".gitmodules", ".npmrc", ".pylintrc", ".flake8", ".curlrc", ".hgrc", "config", "credentials", "setup.cfg", "tox.ini", "php.ini", "my.cnf", "gtkrc"]
-line_comment = [";", "#"]
-spaced_comments = true
+line-comment = [";", "#"]
+spaced-comments = true
 strings = []
-standard_rules = false
-word_chars = "-"
-ignore_case = true
+standard-rules = false
+word-chars = "-"
+ignore-case = true
 folding = "headings"
-auto_close = ["[]", '""']
+auto-close = ["[]", '""']
 
 [[rules]]
 match = '^\s*(\[)([^\]]*)(\]?)'
@@ -32,4 +32,4 @@ style = "number"
 [[symbols]]
 kind = "section"
 match = '^\s*(\[)(?P<name>[^\]]+)\]'
-level_group = 1
+level-group = 1

@@ -1,8 +1,8 @@
 name = "Meson"
 filenames = ["meson.build", "meson.options", "meson_options.txt"]
-line_comment = "#"
+line-comment = "#"
 strings = ["'"]
-multiline_strings = ["'''"]
+multiline-strings = ["'''"]
 calls = "function"
 members = "property"
 folding = "indent"

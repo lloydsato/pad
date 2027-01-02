@@ -22,7 +22,7 @@ themselves, and what needed a plugin is built in.
 | Folder as Workspace                   | *File → Open Folder*                                       |
 | Move or clone to other view           | *View → Split Side by Side*                                |
 | Monitoring (tail -f)                  | *View → Follow New Lines*                                  |
-| Change History                        | The colours beside the line numbers; *Edit → Revert This Change* |
+| Change History                        | The colors beside the line numbers; *Edit → Revert This Change* |
 | Sessions and backups                  | By themselves. *File → Older Versions* has what you saved before |
 | Macros                                | *Tools → Record Macro*. A saved one is a file you can read |
 | Run                                   | [Scripts](automation.md#scripts): any program can work on the text |

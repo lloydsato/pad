@@ -1,11 +1,11 @@
 name = "Git Commit"
 filenames = ["COMMIT_EDITMSG", "MERGE_MSG", "TAG_EDITMSG", "git-rebase-todo", "EDIT_DESCRIPTION"]
 aliases = ["gitcommit", "gitrebase"]
-line_comment = "#"
-spaced_comments = true
+line-comment = "#"
+spaced-comments = true
 strings = []
-standard_rules = false
-auto_close = ["()", "``", '""']
+standard-rules = false
+auto-close = ["()", "``", '""']
 [[rules]]
 match = '^(pick|reword|edit|squash|fixup|exec|break|drop|label|reset|merge|update-ref|[prefsxbdltm])(\s+)([0-9a-f]{7,40})\b'
 styles = ["keyword", "", "constant"]

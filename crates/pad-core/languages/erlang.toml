@@ -1,7 +1,7 @@
 name = "Erlang"
 extensions = ["erl", "hrl", "escript", "app.src", "yrl", "xrl"]
 filenames = ["rebar.config"]
-line_comment = "%"
+line-comment = "%"
 strings = ['"']
 calls = "function"
 capitalized = "variable"

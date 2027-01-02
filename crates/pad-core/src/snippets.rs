@@ -4,6 +4,8 @@ use std::{collections::BTreeMap, ops::Range};
 
 use serde::Deserialize;
 
+use crate::handwritten::{self, Mistake};
+
 /// A snippet as it is written in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
@@ -29,9 +31,8 @@ impl Snippet {
 }
 
 /// Reads a file of snippets: a table for each, named after the snippet.
-pub fn parse(source: &str) -> Result<Vec<Snippet>, String> {
-    let file: BTreeMap<String, Snippet> =
-        toml::from_str(source).map_err(|error| error.message().to_owned())?;
+pub fn parse(source: &str) -> Result<Vec<Snippet>, Mistake> {
+    let file: BTreeMap<String, Snippet> = handwritten::read(source)?;
     Ok(file
         .into_iter()
         .map(|(name, mut snippet)| {

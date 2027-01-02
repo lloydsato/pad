@@ -1,9 +1,9 @@
 name = "Tcl"
 extensions = ["tcl", "tk", "itcl", "exp", "sdc", "xdc"]
 aliases = ["wish", "tclsh", "expect"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"']
-standard_rules = false
+standard-rules = false
 folding = "brackets"
 [words]
 keyword = "after append apply array break catch close concat continue default dict else elseif error eval exit expr for foreach format gets global if incr info interp join lappend lassign lindex linsert list llength lrange lreplace lsearch lset lsort namespace open package proc puts read regexp regsub rename return scan set socket source split string subst switch then throw trace try unset update uplevel upvar variable vwait while yield"

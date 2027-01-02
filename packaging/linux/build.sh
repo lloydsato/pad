@@ -60,7 +60,7 @@ if command -v dpkg-shlibdeps >/dev/null; then
 		 Pad looks like a real writing pad, opens at once, stays light with very
 		 large files, and never loses what you write. It has several cursors, a
 		 live filter for lines, older versions of every file, comparing, macros,
-		 and colours for more than 120 languages.
+		 and colors for more than 120 languages.
 	END
 	dpkg-deb --root-owner-group --build "$package" "dist/pad-editor_${version}_$architecture.deb"
 	rm -rf "$package"

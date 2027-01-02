@@ -2,13 +2,13 @@ name = "JSON"
 extensions = ["json", "jsonl", "ndjson", "geojson", "topojson", "webmanifest", "har", "avsc", "ipynb", "jsonld", "gltf", "map"]
 filenames = [".prettierrc", ".eslintrc", ".babelrc", ".swcrc", "composer.lock", "pipfile.lock", "flake.lock"]
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "brackets"
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""']
-line_comment = "//"
-block_comment = ["/*", "*/"]
-first_line = '^\s*[\[{]\s*(?:"|$|[\[{}\]])'
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""']
+line-comment = "//"
+block-comment = ["/*", "*/"]
+first-line = '^\s*[\[{]\s*(?:"|$|[\[{}\]])'
 
 [[rules]]
 match = '("(?:[^"\\]|\\.)*")(\s*:)'

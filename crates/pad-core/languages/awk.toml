@@ -1,7 +1,7 @@
 name = "AWK"
 extensions = ["awk", "gawk", "nawk"]
 aliases = ["gawk", "mawk"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"']
 calls = "function"
 folding = "brackets"

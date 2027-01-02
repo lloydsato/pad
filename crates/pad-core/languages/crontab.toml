@@ -1,10 +1,10 @@
 name = "Crontab"
 extensions = ["cron", "crontab"]
 filenames = ["crontab"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"', "'"]
-standard_rules = false
-auto_close = []
+standard-rules = false
+auto-close = []
 [[rules]]
 match = '^\s*@(?:reboot|yearly|annually|monthly|weekly|daily|midnight|hourly)\b'
 style = "keyword"

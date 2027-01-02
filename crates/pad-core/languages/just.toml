@@ -1,12 +1,12 @@
 name = "Just"
 extensions = ["just"]
 filenames = ["justfile", ".justfile"]
-line_comment = "#"
+line-comment = "#"
 strings = []
-standard_rules = false
-word_chars = "-"
+standard-rules = false
+word-chars = "-"
 folding = "indent"
-indent_after = '^[^\s#=][^=]*:(?:[^=]|$)'
+indent-after = '^[^\s#=][^=]*:(?:[^=]|$)'
 [[rules]]
 match = '^(?:set|export|import|mod|alias)\b'
 style = "keyword"
@@ -16,7 +16,7 @@ style = "attribute"
 [[rules]]
 match = '^(@?[A-Za-z_][0-9A-Za-z_-]*)([^:=]*)(:)(?:[^=]|$)'
 styles = ["function", "attribute", "operator"]
-stop_after = 3
+stop-after = 3
 [[rules]]
 match = '^([A-Za-z_][0-9A-Za-z_-]*)(\s*:=)'
 styles = ["variable", "operator"]
@@ -33,7 +33,7 @@ style = "variable"
 [states.value]
 style = "variable"
 end = '\}\}'
-end_style = "punctuation"
+end-style = "punctuation"
 [[symbols]]
 kind = "function"
 match = '^@?(?P<name>[A-Za-z_][0-9A-Za-z_-]*)[^:=]*:(?:[^=]|$)'

@@ -125,6 +125,8 @@ pub struct Buffer {
     pub is_binary: bool,
     /// Part of the file did not make sense in the encoding it was read with.
     pub had_errors: bool,
+    /// Someone picked its language, whatever its name says.
+    has_chosen_language: bool,
     pub symbols: Arc<[Symbol]>,
     /// What was last selected in any view of it, for undoing changes that no
     /// view made.
@@ -172,6 +174,7 @@ impl Buffer {
             conflict: None,
             is_binary: false,
             had_errors: false,
+            has_chosen_language: false,
             symbols: Arc::new([]),
             selections: Selections::default(),
             longest_line: 0,
@@ -451,13 +454,40 @@ impl Buffer {
         }));
     }
 
-    pub fn set_language(&mut self, language: Arc<Language>, cx: &mut Context<Self>) {
-        self.document.set_language(language);
+    /// Takes the language that someone picked.
+    pub fn choose_language(&mut self, language: Arc<Language>, cx: &mut Context<Self>) {
+        self.set_language(language, cx);
+        self.has_chosen_language = true;
+    }
+
+    /// Takes the language that goes with the name of the file.
+    fn set_language(&mut self, language: Arc<Language>, cx: &mut Context<Self>) {
+        self.has_chosen_language = false;
+        let registry = cx.state().registry.clone();
+        self.document.renew_language(registry, language);
         self.lexing = None;
         self.keep_lexing(cx);
         self.look_over(Duration::ZERO, cx);
         cx.emit(BufferEvent::Changed);
         cx.notify();
+    }
+
+    /// The same when languages are not what they were. One that was picked stays
+    /// as long as it is there.
+    pub fn renew_language(&mut self, cx: &mut Context<Self>) {
+        let registry = cx.state().registry.clone();
+        let known = &self.document.language().id;
+        let chosen = self.has_chosen_language.then(|| registry.by_name(known));
+        if let Some(language) = chosen.flatten() {
+            self.choose_language(language, cx);
+            return;
+        }
+        let first_line = self.document.text().line(0).into_owned();
+        let language = match &self.path {
+            Some(path) => language_for(path, &first_line, cx),
+            None => Language::plain(),
+        };
+        self.set_language(language, cx);
     }
 
     // ----- backups -------------------------------------------------------------
@@ -781,7 +811,7 @@ impl Buffer {
             title: self.title.clone(),
             has_backup: self.needs_saving(),
             stamp: self.stamp.map(SavedStamp::from),
-            language: Some(document.language().id.clone()),
+            language: (self.has_chosen_language).then(|| document.language().id.clone()),
             encoding: Some(document.encoding().name().to_owned()),
             line_ending: Some(document.line_ending().name().to_owned()),
             indent: Some((indent.width, indent.tabs)),
@@ -812,7 +842,7 @@ impl Buffer {
         if let Some(language) = &state.language
             && let Some(language) = cx.state().registry.by_name(language)
         {
-            self.document.set_language(language);
+            self.choose_language(language, cx);
         }
         if self.path.is_none()
             && let Some(Ok(encoding)) = state.encoding.as_ref().map(|name| name.parse())

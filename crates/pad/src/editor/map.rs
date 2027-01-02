@@ -2,7 +2,7 @@
 
 use std::rc::Rc;
 
-use gpui::{Bounds, Context, Hsla, Pixels, Point, SharedString, Window, fill, point, px, size};
+use gpui::{Bounds, Context, Hsla, Pixels, Point, Window, fill, point, px, size};
 use pad_core::{document::LineStatus, marks::Mark};
 
 use super::{
@@ -42,13 +42,15 @@ pub struct Map {
 /// What a drawing of the map depends on.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
+    /// Numbers of the text, its rows, and what colors it. The colors are known
+    /// up to a line.
     revision: u64,
+    display: u64,
+    highlighter: u64,
     frontier: usize,
+    skin: u64,
     rows: std::ops::Range<usize>,
-    row_count: usize,
     marks: Vec<Mark>,
-    skin: SharedString,
-    language: String,
 }
 
 /// Which rows the map shows and where.
@@ -112,7 +114,7 @@ impl EditorView {
         let first = shown.top as usize;
         let fitting = (f32::from(bounds.size.height) / ROW).ceil() as usize + 1;
         let rows = first..(first + fitting).min(frame.row_count);
-        let drawing = self.draw_map(rows, frame.row_count, skin, cx);
+        let drawing = self.draw_map(rows, skin, cx);
         let offset = point(origin.x, y_of(first as f64));
         let scale = window.scale_factor();
         let thickness = if scale >= 2.0 { 1.5 } else { 2.0 };
@@ -179,11 +181,17 @@ impl EditorView {
         }
     }
 
+    /// The colors and places of all words, as they were last drawn.
+    #[cfg(test)]
+    pub fn drawn_in_the_map(&self) -> Vec<(Hsla, Point<Pixels>, Pixels)> {
+        let drawn = self.map.drawn.as_ref();
+        drawn.map_or(Vec::new(), |(_, drawing)| drawing.words.clone())
+    }
+
     /// What stands for words and highlights, from the top of the first row.
     fn draw_map(
         &mut self,
         rows: std::ops::Range<usize>,
-        row_count: usize,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> Rc<Drawing> {
@@ -201,12 +209,12 @@ impl EditorView {
             };
             Key {
                 revision: document.revision(),
+                display: display.version(),
+                highlighter: document.highlighter().number(),
                 frontier: document.highlighter().frontier().min(1 << 20),
+                skin: skin.number,
                 rows: rows.clone(),
-                row_count,
                 marks,
-                skin: skin.name.clone(),
-                language: document.language().id.clone(),
             }
         };
         if let Some((known, drawing)) = &self.map.drawn

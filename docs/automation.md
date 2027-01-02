@@ -4,7 +4,8 @@
 
 A snippet is text that is inserted after a few letters and <kbd>Tab</kbd>. Type `uuid` and
 press <kbd>Tab</kbd> to see one, or choose **Insert Snippet…**. Your own are in files such
-as `snippets/mine.toml` next to your [settings](settings.md#where-pad-keeps-things):
+as `snippets/mine.toml` next to your [settings](settings.md#where-pad-keeps-things), and can
+be used as soon as the file is saved:
 
 ```toml
 ["For loop"]
@@ -71,7 +72,9 @@ pad main.rs:120:8              goes to line 120, column 8
 pad folder                     opens a folder in the sidebar
 git diff | pad -               makes a note of what is piped in
 pad --note                     starts a new note
+pad --new-window notes.txt     opens it in a window of its own
 pad --wait message.txt         waits until the file is closed again
+pad --help                     tells all of this
 ```
 
 On Linux the command is there when Pad is installed. On Windows the installer offers it, and

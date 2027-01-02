@@ -1,9 +1,9 @@
 name = "Nginx"
 extensions = ["nginx", "nginxconf", "vhost"]
 filenames = ["nginx.conf", "fastcgi_params", "mime.types"]
-line_comment = "#"
-standard_rules = false
-word_chars = "-"
+line-comment = "#"
+standard-rules = false
+word-chars = "-"
 folding = "brackets"
 [[rules]]
 match = '(?:^|[{;])\s*([a-z_]+)'

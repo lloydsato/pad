@@ -1,10 +1,10 @@
 name = "SSH Config"
 filenames = ["ssh_config", "sshd_config", "known_hosts", "authorized_keys"]
 aliases = ["sshconfig"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"']
-standard_rules = false
-word_chars = "-"
+standard-rules = false
+word-chars = "-"
 folding = "indent"
 [[rules]]
 match = '^(\s*(?:Host|Match)\b)(.*)'

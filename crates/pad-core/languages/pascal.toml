@@ -1,11 +1,11 @@
 name = "Pascal"
 extensions = ["pas", "pp", "dpr", "dpk", "lpr", "lfm", "dfm", "p"]
 aliases = ["delphi", "objectpascal", "freepascal"]
-line_comment = "//"
-block_comment = ["{", "}"]
-ignore_case = true
+line-comment = "//"
+block-comment = ["{", "}"]
+ignore-case = true
 strings = ["'"]
-string_escape = "double"
+string-escape = "double"
 calls = "function"
 members = "property"
 folding = "indent"

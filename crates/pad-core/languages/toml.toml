@@ -1,12 +1,12 @@
 name = "TOML"
 extensions = ["toml"]
 filenames = ["Cargo.lock", "poetry.lock", "uv.lock", "Pipfile", "pdm.lock", ".ruff.toml"]
-line_comment = "#"
+line-comment = "#"
 strings = []
-standard_rules = false
-word_chars = "-"
+standard-rules = false
+word-chars = "-"
 folding = "headings"
-auto_close = ["[]", "{}", '""', "''"]
+auto-close = ["[]", "{}", '""', "''"]
 
 [[rules]]
 match = '^\s*(\[\[?)([^\]]*)(\]\]?)'
@@ -57,8 +57,8 @@ rules = [{ match = '\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|["\\bfn
 [[symbols]]
 kind = "section"
 match = '^\s*(\[)(?P<name>[^\[\]]+)\]'
-level_group = 1
+level-group = 1
 [[symbols]]
 kind = "section"
 match = '^\s*(\[)\[(?P<name>[^\]]+)\]\]'
-level_group = 1
+level-group = 1

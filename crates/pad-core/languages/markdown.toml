@@ -1,11 +1,11 @@
 name = "Markdown"
 extensions = ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn", "mdx", "rmd", "qmd", "livemd"]
 filenames = ["README", "CHANGELOG", "CONTRIBUTING", "TODO"]
-block_comment = ["<!--", "-->"]
+block-comment = ["<!--", "-->"]
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "headings"
-auto_close = ["()", "[]", "{}", '""', "``"]
+auto-close = ["()", "[]", "{}", '""', "``"]
 
 [[rules]]
 match = '^(#{1,6})(\s+.*)'
@@ -20,9 +20,9 @@ style = "marker"
 match = '^(\s*(?:>\s*)*)(`{3,}|~{3,})\s*\{?\.?([0-9A-Za-z_+#-]*)[^`]*$'
 styles = ["quote", "marker", "label"]
 style = "marker"
-embed_group = 3
+embed-group = 3
 until = '^\s*(?:>\s*)*(?:`{3,}|~{3,})\s*$'
-until_style = "marker"
+until-style = "marker"
 [[rules]]
 match = '^(\s*)((?:>\s?)+)'
 styles = ["", "quote"]
@@ -89,7 +89,7 @@ end = '\$\$'
 
 [states.html-tag]
 end = '/?>'
-end_style = "punctuation"
+end-style = "punctuation"
 line = true
 rules = [
   { match = '''[^\s"'<>/=]+''', style = "attribute" },
@@ -100,4 +100,4 @@ rules = [
 [[symbols]]
 kind = "heading"
 match = '^(#{1,6})\s+(?P<name>.*?)\s*#*\s*$'
-level_group = 1
+level-group = 1

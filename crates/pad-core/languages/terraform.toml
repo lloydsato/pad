@@ -2,14 +2,14 @@ name = "Terraform"
 extensions = ["tf", "tfvars", "hcl", "nomad", "tofu", "bicep", "pkr.hcl"]
 filenames = [".terraform.lock.hcl"]
 aliases = ["hcl", "opentofu"]
-line_comment = ["#", "//"]
-block_comment = ["/*", "*/"]
+line-comment = ["#", "//"]
+block-comment = ["/*", "*/"]
 strings = ['"']
-word_chars = "-"
+word-chars = "-"
 calls = "function"
 members = "property"
 folding = "brackets"
-tab_size = 2
+tab-size = 2
 [words]
 keyword = "check data dynamic else endfor endif for for_each if import in locals module moved output provider provisioner removed resource terraform variable"
 type = "any bool list map number object set string tuple"
@@ -17,7 +17,7 @@ constant = "true false null"
 [[rules]]
 match = '^(\s*)({id}(?:-{w}+)*)(\s*=)(?:[^=]|$)'
 styles = ["", "property", "operator"]
-stop_after = 3
+stop-after = 3
 [[rules]]
 match = '<<-?\s*([A-Za-z_][0-9A-Za-z_]*)'
 style = "string"
@@ -25,13 +25,13 @@ push = "heredoc"
 remember = 1
 [states.heredoc]
 style = "string"
-end_line = "{}"
+end-line = "{}"
 include = ["in-string"]
 [states.in-string]
 rules = [{ match = '[$%]\{', style = "punctuation", push = "value" }]
 [states.value]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\{', style = "punctuation", push = "value" }]
 include = ["root"]
 [[symbols]]

@@ -1,6 +1,6 @@
 name = "Elm"
 extends = "haskell"
 extensions = ["elm"]
-multiline_strings = ['"""']
+multiline-strings = ['"""']
 [words]
 keyword = "alias exposing port effect"

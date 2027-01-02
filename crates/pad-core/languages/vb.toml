@@ -1,14 +1,14 @@
 name = "Visual Basic"
 extensions = ["vb", "vbs", "bas", "frm", "vba"]
 aliases = ["vbnet", "vbscript", "basic", "freebasic", "qbasic", "powerbasic", "purebasic"]
-line_comment = ["'", "REM"]
+line-comment = ["'", "REM"]
 strings = ['"']
-string_escape = "double"
-ignore_case = true
+string-escape = "double"
+ignore-case = true
 calls = "function"
 members = "property"
 folding = "indent"
-indent_after = '''^\s*(?:(?:public|private|protected|friend|shared|overrides|overridable|static|async|partial)\s+)*(?:sub|function|class|module|namespace|structure|enum|interface|property|if\b.*\bthen|else|elseif\b.*|for|while|do|select|case|with|try|catch|finally|using|get|set)\b[^']*$'''
+indent-after = '''^\s*(?:(?:public|private|protected|friend|shared|overrides|overridable|static|async|partial)\s+)*(?:sub|function|class|module|namespace|structure|enum|interface|property|if\b.*\bthen|else|elseif\b.*|for|while|do|select|case|with|try|catch|finally|using|get|set)\b[^']*$'''
 outdent = '^\s*(?:end\b.*|next\b.*|loop\b.*|wend|else|elseif\b.*|case\b.*|catch\b.*|finally)\s*$'
 [words]
 keyword = "addhandler addressof alias and andalso as async attribute await byref byval call case catch class const continue declare default delegate dim directcast do each else elseif end endif enum erase error event exit explicit finally for friend function get gettype global gosub goto handles if implements imports in inherits interface is isnot iterator let lib like loop me mod module mustinherit mustoverride mybase myclass namespace narrowing new next not nothing notinheritable notoverridable of on operator option optional or orelse overloads overridable overrides paramarray partial private property protected public raiseevent readonly redim removehandler resume return select set shadows shared static step stop strict structure sub synclock then throw to try trycast typeof until using wend when while widening with withevents writeonly xor yield"

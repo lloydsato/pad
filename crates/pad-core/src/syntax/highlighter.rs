@@ -6,7 +6,14 @@
 //! `/*` at the top of a large file, the rest is worked out in the background
 //! a piece at a time.
 
-use std::{collections::VecDeque, ops::Range, sync::Arc};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use super::{
     Language, Registry, Style,
@@ -18,6 +25,8 @@ use crate::{
 };
 
 pub struct Highlighter {
+    /// No other one has this number, so that it can tell its own jobs.
+    number: u64,
     registry: Arc<Registry>,
     language: Arc<Language>,
     table: StateTable,
@@ -33,7 +42,9 @@ pub struct Highlighter {
 
 impl Highlighter {
     pub fn new(registry: Arc<Registry>, language: Arc<Language>, text: &Text) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
         Self {
+            number: NEXT.fetch_add(1, Ordering::Relaxed),
             registry,
             table: StateTable::new(language.clone()),
             language,
@@ -48,6 +59,12 @@ impl Highlighter {
 
     pub fn language(&self) -> &Arc<Language> {
         &self.language
+    }
+
+    /// Another number for each highlighter. A document gets a new one with each
+    /// change of its language.
+    pub fn number(&self) -> u64 {
+        self.number
     }
 
     pub fn registry(&self) -> &Arc<Registry> {
@@ -268,15 +285,17 @@ impl Highlighter {
             text: text.clone(),
             first,
             state: self.lines[first].state,
+            highlighter: self.number,
             revision: self.revision,
             budget,
         })
     }
 
-    /// Adds the outcome of a job. Ignored if the document changed meanwhile:
-    /// the next job starts from where things stand now.
+    /// Adds the outcome of a job. Ignored if the document changed meanwhile, or
+    /// got another language: the next job starts from where things stand now.
     pub fn accept(&mut self, result: LexResult) -> bool {
-        if result.revision != self.revision || self.is_done() || result.first != self.frontier() {
+        let is_own = result.highlighter == self.number && result.revision == self.revision;
+        if !is_own || self.is_done() || result.first != self.frontier() {
             return false;
         }
         let renamed = self.table.absorb(&result.table);
@@ -305,6 +324,7 @@ pub struct LexJob {
     text: Text,
     first: usize,
     state: StateId,
+    highlighter: u64,
     revision: u64,
     budget: usize,
 }
@@ -314,6 +334,7 @@ pub struct LexResult {
     first: usize,
     lines: Vec<LineInfo>,
     after: StateId,
+    highlighter: u64,
     revision: u64,
 }
 
@@ -349,6 +370,7 @@ impl LexJob {
             first: self.first,
             lines,
             after: state,
+            highlighter: self.highlighter,
             revision: self.revision,
         }
     }
@@ -476,6 +498,18 @@ mod tests {
             summary(&mut background, &text),
             summary(&mut foreground, &text)
         );
+    }
+
+    #[test]
+    fn results_for_another_language_are_refused() {
+        let text = Text::from("/* one\ntwo */\nfn main() {}\n".repeat(50));
+        for before in ["markdown", "rust"] {
+            let before = highlighter(before, &text);
+            let job = before.job(&text, usize::MAX).unwrap();
+            let mut after = highlighter("rust", &text);
+            assert!(!after.accept(job.run()));
+            assert_eq!(after.frontier(), 0);
+        }
     }
 
     #[test]

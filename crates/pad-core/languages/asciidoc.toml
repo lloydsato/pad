@@ -1,8 +1,8 @@
 name = "AsciiDoc"
 extensions = ["adoc", "asciidoc", "asc"]
-line_comment = "//"
+line-comment = "//"
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "headings"
 [[rules]]
 match = '^(={1,6})(\s+.*)'
@@ -35,8 +35,8 @@ style = "link"
 [states.listing]
 style = "code"
 end = '^-{4,}\s*$'
-end_style = "marker"
+end-style = "marker"
 [[symbols]]
 kind = "heading"
 match = '^(={1,6})\s+(?P<name>.*?)\s*$'
-level_group = 1
+level-group = 1

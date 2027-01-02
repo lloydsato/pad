@@ -1,8 +1,8 @@
 name = "BibTeX"
 extensions = ["bib", "bst"]
-line_comment = "%"
+line-comment = "%"
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "brackets"
 [[rules]]
 match = '(@[A-Za-z]+)(\s*\{\s*)([^,\s]+)?'

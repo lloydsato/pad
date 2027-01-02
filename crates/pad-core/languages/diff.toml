@@ -2,10 +2,10 @@ name = "Diff"
 extensions = ["diff", "patch", "rej"]
 aliases = ["patch", "udiff"]
 strings = []
-standard_rules = false
-auto_close = []
+standard-rules = false
+auto-close = []
 folding = "headings"
-first_line = '^(?:diff --git |--- |Index: )'
+first-line = '^(?:diff --git |--- |Index: )'
 [[rules]]
 match = '^(?:diff|Index:|index|new file|deleted file|old mode|new mode|similarity|rename|copy|Binary).*'
 style = "heading"
@@ -27,4 +27,4 @@ style = "comment"
 [[symbols]]
 kind = "section"
 match = '^(d)iff --git a/(?P<name>.+?) b/'
-level_group = 1
+level-group = 1

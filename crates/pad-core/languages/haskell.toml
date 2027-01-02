@@ -1,11 +1,11 @@
 name = "Haskell"
 extensions = ["hs", "lhs", "hsc", "hs-boot", "cabal"]
 aliases = ["hs", "runhaskell", "ghci"]
-line_comment = "--"
-block_comment = ["{-", "-}"]
-nested_comments = true
+line-comment = "--"
+block-comment = ["{-", "-}"]
+nested-comments = true
 strings = ['"']
-word_chars = "'"
+word-chars = "'"
 capitalized = "type"
 folding = "indent"
 [words]

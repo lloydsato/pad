@@ -13,6 +13,7 @@ mod instance;
 mod macros;
 mod menu;
 mod metrics;
+mod own;
 mod palette;
 mod paths;
 mod picker;
@@ -204,7 +205,7 @@ fn start(folder: PathBuf, cx: &mut App) {
         async {}
     })
     .detach();
-    state::watch_settings(cx);
+    own::watch(cx);
     // Which key a shortcut is on depends on the keyboard.
     cx.on_keyboard_layout_change(state::bind_keys).detach();
     cx.on_text_scale_factor_change(App::refresh_windows)

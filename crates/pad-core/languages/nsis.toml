@@ -1,9 +1,9 @@
 name = "NSIS"
 extensions = ["nsi", "nsh"]
-line_comment = [";", "#"]
-block_comment = ["/*", "*/"]
+line-comment = [";", "#"]
+block-comment = ["/*", "*/"]
 strings = ['"', "'", "`"]
-ignore_case = true
+ignore-case = true
 folding = "indent"
 [words]
 keyword = "abort addbrandingimage allowrootdirinstall brandingtext call caption classes_root clearerrors componenttext copyfiles createdirectory createshortcut delete deleteregkey deleteregvalue detailprint directoryexists dirtext else end exch exec execshell execwait exit file fileclose fileopen fileread filewrite function functionend goto icon if ifabort iferrors iffileexists installdir intcmp intop langstring licensedata licensetext messagebox name nsisdl outfile page pageex pageexend pop push quit readregstr rename requestexecutionlevel return rmdir section sectionend sectiongroup sectiongroupend setcompressor setoutpath setoverwrite showinstdetails sleep strcmp strcpy strlen uninstpage unicode var writeregdword writeregstr writeuninstaller"

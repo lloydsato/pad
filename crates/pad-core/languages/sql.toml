@@ -1,12 +1,12 @@
 name = "SQL"
 extensions = ["sql", "ddl", "dml", "pgsql", "psql", "mysql", "sqlite", "tsql", "plsql", "pks", "pkb", "hql", "cql"]
 aliases = ["postgres", "postgresql", "mariadb", "sqlite3"]
-line_comment = "--"
-block_comment = ["/*", "*/"]
-ignore_case = true
+line-comment = "--"
+block-comment = ["/*", "*/"]
+ignore-case = true
 strings = ['"', "`"]
-multiline_strings = ["'"]
-string_escape = "double"
+multiline-strings = ["'"]
+string-escape = "double"
 calls = "function"
 members = "property"
 folding = "indent"
@@ -38,8 +38,8 @@ match = '\[[^\]]+\]'
 style = "string"
 
 [states.dollar]
-end_literal = '${}$'
-end_style = "punctuation"
+end-literal = '${}$'
+end-style = "punctuation"
 include = ["root"]
 
 [[symbols]]

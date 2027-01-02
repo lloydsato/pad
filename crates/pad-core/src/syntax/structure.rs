@@ -542,25 +542,47 @@ pub enum SymbolKind {
 }
 
 impl SymbolKind {
+    pub const ALL: [Self; 15] = [
+        Self::Heading,
+        Self::Module,
+        Self::Class,
+        Self::Interface,
+        Self::Enum,
+        Self::Type,
+        Self::Function,
+        Self::Method,
+        Self::Property,
+        Self::Constant,
+        Self::Variable,
+        Self::Macro,
+        Self::Test,
+        Self::Section,
+        Self::Tag,
+    ];
+
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "heading" => Self::Heading,
-            "module" => Self::Module,
-            "class" => Self::Class,
-            "interface" => Self::Interface,
-            "enum" => Self::Enum,
-            "type" => Self::Type,
-            "function" => Self::Function,
-            "method" => Self::Method,
-            "property" => Self::Property,
-            "constant" => Self::Constant,
-            "variable" => Self::Variable,
-            "macro" => Self::Macro,
-            "test" => Self::Test,
-            "section" => Self::Section,
-            "tag" => Self::Tag,
-            _ => return None,
-        })
+        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    }
+
+    /// What it is called in the files of languages.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Heading => "heading",
+            Self::Module => "module",
+            Self::Class => "class",
+            Self::Interface => "interface",
+            Self::Enum => "enum",
+            Self::Type => "type",
+            Self::Function => "function",
+            Self::Method => "method",
+            Self::Property => "property",
+            Self::Constant => "constant",
+            Self::Variable => "variable",
+            Self::Macro => "macro",
+            Self::Test => "test",
+            Self::Section => "section",
+            Self::Tag => "tag",
+        }
     }
 
     pub fn label(self) -> &'static str {

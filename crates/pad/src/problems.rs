@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use gpui::{App, BorrowAppContext, Div, Role, Stateful, Styled, prelude::*};
+use pad_core::handwritten::Mistake;
 
 use crate::{
     assets::Icon,
@@ -18,14 +19,14 @@ pub struct Problem {
     /// What it is about. There is never more than one for each.
     pub about: String,
     /// What is wrong in there, the first thing first.
-    pub what: Vec<String>,
+    pub what: Vec<Mistake>,
     /// Where it can be put right.
     pub file: Option<PathBuf>,
 }
 
 impl Problem {
     /// Nothing, if nothing is wrong.
-    pub fn of(about: impl Into<String>, what: Vec<String>, file: Option<&Path>) -> Option<Self> {
+    pub fn of(about: impl Into<String>, what: Vec<Mistake>, file: Option<&Path>) -> Option<Self> {
         (!what.is_empty()).then(|| Self {
             about: about.into(),
             what,
@@ -34,7 +35,8 @@ impl Problem {
     }
 
     fn text(&self) -> String {
-        let what = self.what.first().map_or("", String::as_str);
+        let what = self.what.first().map(ToString::to_string);
+        let what = what.unwrap_or_default();
         match self.what.len() {
             0 | 1 => format!("{} {what}", self.about),
             number => format!("{} {what} (and {} more)", self.about, number - 1),
@@ -66,10 +68,11 @@ pub fn bar(cx: &App) -> Option<Stateful<Div>> {
     let skin = cx.skin();
     let problem = cx.state().problems.first()?.clone();
     let text = problem.text();
+    let line = problem.what.first().and_then(|mistake| mistake.line);
     let Problem { about, file, .. } = problem;
     let open = file.map(|file| {
         ui::button("open-problem", "Open File", false, cx).on_press(move |_, window, cx| {
-            let open = AppCommand::OpenPath(file.clone());
+            let open = AppCommand::OpenAt(file.clone(), line.unwrap_or(1));
             window.dispatch_action(Box::new(Do(open)), cx);
         })
     });

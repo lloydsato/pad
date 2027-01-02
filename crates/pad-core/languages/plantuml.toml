@@ -1,6 +1,6 @@
 name = "PlantUML"
 extensions = ["puml", "plantuml", "iuml", "pu"]
-line_comment = "'"
+line-comment = "'"
 strings = ['"']
 folding = "indent"
 [words]

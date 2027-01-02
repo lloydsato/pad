@@ -1,11 +1,11 @@
 name = "Pug"
 extensions = ["pug", "jade"]
 aliases = ["jade"]
-line_comment = "//"
+line-comment = "//"
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "indent"
-tab_size = 2
+tab-size = 2
 [[rules]]
 match = '^(\s*)(doctype\b.*)'
 styles = ["", "preprocessor"]
@@ -36,7 +36,7 @@ style = "variable"
 match = '\s+\S.*'
 [states.attributes]
 end = '\)'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [
   { match = '''"[^"]*"|'[^']*'|`[^`]*`''', style = "string" },
   { match = '[0-9A-Za-z_:@.-]+', style = "attribute" },

@@ -2,8 +2,8 @@ name = "CSV"
 extensions = ["csv", "tsv", "tab", "psv"]
 aliases = ["tsv"]
 strings = []
-standard_rules = false
-auto_close = ['""']
+standard-rules = false
+auto-close = ['""']
 [[rules]]
 match = '"(?:[^"]|"")*"?'
 style = "string"
@@ -13,6 +13,6 @@ style = "punctuation"
 [[rules]]
 match = '([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?%?)(?:[,;\t|]|$)'
 style = "number"
-stop_after = 1
+stop-after = 1
 [[rules]]
 match = '[^,;\t|"]+'

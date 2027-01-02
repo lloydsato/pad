@@ -1,8 +1,8 @@
 name = "Prolog"
 extensions = ["prolog", "plt", "pro", "yap"]
 aliases = ["swipl"]
-line_comment = "%"
-block_comment = ["/*", "*/"]
+line-comment = "%"
+block-comment = ["/*", "*/"]
 capitalized = "variable"
 folding = "indent"
 [words]

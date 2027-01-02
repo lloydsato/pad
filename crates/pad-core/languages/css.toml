@@ -1,11 +1,11 @@
 name = "CSS"
 extensions = ["css", "pcss", "postcss"]
-block_comment = ["/*", "*/"]
-word_chars = "-"
-standard_rules = false
+block-comment = ["/*", "*/"]
+word-chars = "-"
+standard-rules = false
 folding = "brackets"
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""', "''"]
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""', "''"]
 
 [[rules]]
 match = '@[A-Za-z-]+'
@@ -30,7 +30,7 @@ push = "value"
 match = '(-?[A-Za-z][0-9A-Za-z-]*)(\s*:)(?:[^{]*(?:;|$)|[^{}]*\})'
 styles = ["property", "punctuation"]
 style = "text"
-stop_after = 2
+stop-after = 2
 push = "value"
 
 [[rules]]
@@ -60,7 +60,7 @@ tag = "a abbr address area article aside audio b blockquote body br button canva
 [states.value]
 rules = [
   { match = ';', style = "punctuation", pop = true },
-  { match = '()\}', stop_after = 1, pop = true },
+  { match = '()\}', stop-after = 1, pop = true },
   { match = '--[0-9A-Za-z_-]+', style = "variable" },
   { match = '#[0-9A-Fa-f]{3,8}\b', style = "constant" },
   { match = '[-+]?(?:\d+\.?\d*|\.\d+)(?:%|[A-Za-z]+)?', style = "number" },

@@ -1,11 +1,11 @@
 name = "Haml"
 extensions = ["haml", "slim"]
 aliases = ["slim"]
-line_comment = "-#"
+line-comment = "-#"
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "indent"
-tab_size = 2
+tab-size = 2
 [[rules]]
 match = '^\s*!!!.*|^\s*doctype\b.*'
 style = "preprocessor"
@@ -31,4 +31,4 @@ match = '\{'
 style = "punctuation"
 embed = "ruby"
 until = '\}'
-until_style = "punctuation"
+until-style = "punctuation"

@@ -7,7 +7,7 @@ use gpui::{
     Action, AnyWindowHandle, Bounds, Decorations, Modifiers, MouseButton, TestAppContext, Tiling,
     WindowButtonLayout, WindowHandle, point, px, size,
 };
-use pad_core::{command::Motion, editor::Times, storage};
+use pad_core::{command::Motion, document::Document, editor::Times, storage, syntax::Highlighter};
 use tempfile::TempDir;
 
 use super::{AppCommand as A, *};
@@ -430,6 +430,9 @@ impl Bench {
                 for tab in &workspace.tabs {
                     if let Content::Compare(view) = &tab.content {
                         view.read(cx).check(cx);
+                    }
+                    if let Some(buffer) = tab.buffer() {
+                        buffer.update(cx, |buffer, _| check_highlighting(&mut buffer.document));
                     }
                 }
                 let pinned = workspace.tabs.iter().filter(|tab| tab.is_pinned).count();
@@ -903,6 +906,24 @@ impl Bench {
             };
         self.window.update(&mut self.cx, look).unwrap();
         self.run(A::FindNext);
+    }
+}
+
+/// Whatever was done to a text, its colors are those it has when it is opened.
+fn check_highlighting(document: &mut Document) {
+    let (highlighter, text) = document.syntax();
+    if !highlighter.is_done() {
+        return;
+    }
+    let (registry, language) = (highlighter.registry(), highlighter.language());
+    let mut fresh = Highlighter::new(registry.clone(), language.clone(), text);
+    fresh.advance(text, usize::MAX, usize::MAX);
+    for line in 0..text.line_count() {
+        let (is, expected) = (highlighter.info(line), fresh.info(line));
+        let ends = |info: pad_core::syntax::LineInfo| (info.closes, info.opens);
+        assert_eq!(ends(is), ends(expected), "line {line} of {text:?}");
+        let (is, expected) = (highlighter.tokens(text, line), fresh.tokens(text, line));
+        assert_eq!(is, expected, "line {line} of {text:?}");
     }
 }
 

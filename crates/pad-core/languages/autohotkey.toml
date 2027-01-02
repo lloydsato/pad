@@ -1,9 +1,9 @@
 name = "AutoHotkey"
 extensions = ["ahk", "ahk2"]
 aliases = ["ahk"]
-line_comment = ";"
-block_comment = ["/*", "*/"]
-ignore_case = true
+line-comment = ";"
+block-comment = ["/*", "*/"]
+ignore-case = true
 calls = "function"
 members = "property"
 folding = "brackets"

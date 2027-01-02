@@ -2,16 +2,16 @@ name = "Ruby"
 extensions = ["rb", "rbw", "rake", "gemspec", "ru", "podspec", "thor", "jbuilder", "rabl"]
 filenames = ["Gemfile", "Rakefile", "Podfile", "Vagrantfile", "Fastfile", "Appfile", "Guardfile", "Brewfile", "Capfile", "Dangerfile", ".irbrc", ".pryrc"]
 aliases = ["rb", "jruby"]
-line_comment = "#"
+line-comment = "#"
 strings = []
-word_chars = ""
+word-chars = ""
 calls = "function"
 capitalized = "type"
 uppercase = "constant"
 members = "function"
 folding = "indent"
-tab_size = 2
-indent_after = '^\s*(?:if|unless|while|until|for|def|class|module|begin|case|else|elsif|when|in|rescue|ensure)\b(?:[^#]*[^#;]|)$|\bdo\b(?:\s*\|[^|]*\|)?\s*$'
+tab-size = 2
+indent-after = '^\s*(?:if|unless|while|until|for|def|class|module|begin|case|else|elsif|when|in|rescue|ensure)\b(?:[^#]*[^#;]|)$|\bdo\b(?:\s*\|[^|]*\|)?\s*$'
 outdent = '^\s*(?:end|else|elsif\b.*|when\b.*|rescue\b.*|ensure)\s*$'
 
 [words]
@@ -48,7 +48,7 @@ style = "variable"
 [[rules]]
 match = '({id}:)(?:[^:]|$)'
 style = "label"
-stop_after = 1
+stop-after = 1
 
 [[rules]]
 match = '(:)("[^"]*")'
@@ -86,7 +86,7 @@ when = "value-start"
 [[rules]]
 match = '({id}[?!])(?:[^=]|$)'
 words = true
-stop_after = 1
+stop-after = 1
 
 [states.block]
 style = "comment"
@@ -97,7 +97,7 @@ style = "text"
 
 [states.heredoc]
 style = "string"
-end_line = "{}"
+end-line = "{}"
 include = ["inside"]
 
 [states.double]
@@ -136,7 +136,7 @@ rules = [
 
 [states.value]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\{', style = "punctuation", push = "value" }]
 include = ["root"]
 

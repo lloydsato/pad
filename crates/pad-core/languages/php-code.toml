@@ -1,8 +1,8 @@
 name = "PHP code"
 hidden = true
-line_comment = ["//", "#"]
-block_comment = ["/*", "*/"]
-ignore_case = true
+line-comment = ["//", "#"]
+block-comment = ["/*", "*/"]
+ignore-case = true
 strings = []
 calls = "function"
 capitalized = "type"
@@ -62,11 +62,11 @@ end = '\]'
 rules = [{ match = '\[', push = "attribute" }]
 [states.heredoc]
 style = "string"
-end_line = "{}"
+end-line = "{}"
 include = ["inside"]
 [states.nowdoc]
 style = "string"
-end_line = "{}"
+end-line = "{}"
 [states.double]
 style = "string"
 end = '"'
@@ -77,13 +77,13 @@ end = "'"
 rules = [{ match = "\\\\[\\\\']", style = "escape" }]
 [states.inside]
 rules = [
-  { match = '(\{)\$', stop_after = 1, style = "punctuation", push = "value" },
+  { match = '(\{)\$', stop-after = 1, style = "punctuation", push = "value" },
   { match = '\${id}(?:\[[^\]]*\]|->{id})?|\$\{[^}]*\}', style = "variable" },
   { match = '\\(?:x[0-9A-Fa-f]{1,2}|u\{[0-9A-Fa-f]+\}|[0-7]{1,3}|.)', style = "escape" },
 ]
 [states.value]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 include = ["root"]
 
 [[symbols]]

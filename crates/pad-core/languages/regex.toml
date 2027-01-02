@@ -1,8 +1,8 @@
 name = "Regular Expression"
 hidden = true
 strings = []
-standard_rules = false
-auto_close = ["()", "[]", "{}"]
+standard-rules = false
+auto-close = ["()", "[]", "{}"]
 [[rules]]
 match = '\\(?:[pP]\{[^}]*\}|x\{[^}]*\}|x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|k<[^>]*>|.)'
 style = "type"

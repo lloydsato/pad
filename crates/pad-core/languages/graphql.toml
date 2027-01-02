@@ -1,11 +1,11 @@
 name = "GraphQL"
 extensions = ["graphql", "gql", "graphqls"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"']
-multiline_strings = ['"""']
+multiline-strings = ['"""']
 capitalized = "type"
 folding = "brackets"
-tab_size = 2
+tab-size = 2
 [words]
 keyword = "directive enum extend fragment implements input interface mutation on query repeatable scalar schema subscription type union"
 type = "Boolean Float ID Int String"

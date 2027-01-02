@@ -9,4 +9,4 @@ match = '<%[=_-]?'
 style = "preprocessor"
 embed = "javascript"
 until = '[-_]?%>'
-until_style = "preprocessor"
+until-style = "preprocessor"

@@ -6,10 +6,10 @@ match = '^---\s*$'
 style = "punctuation"
 embed = "typescript"
 until = '^---\s*$'
-until_style = "punctuation"
+until-style = "punctuation"
 [[rules]]
 match = '\{'
 style = "punctuation"
 embed = "tsx"
 until = '\}'
-until_style = "punctuation"
+until-style = "punctuation"

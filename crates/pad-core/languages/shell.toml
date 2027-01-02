@@ -2,15 +2,15 @@ name = "Shell"
 extensions = ["sh", "bash", "zsh", "ksh", "dash", "ash", "command", "ebuild", "eclass", "bats", "zsh-theme", "envrc"]
 filenames = [".bashrc", ".bash_profile", ".bash_login", ".bash_logout", ".bash_aliases", ".profile", ".zshrc", ".zshenv", ".zprofile", ".zlogin", ".zlogout", ".kshrc", ".envrc", "PKGBUILD", "APKBUILD", "bashrc", "zshrc", "profile"]
 aliases = ["sh", "bash", "zsh", "ksh", "dash", "console", "shellscript"]
-line_comment = "#"
-spaced_comments = true
+line-comment = "#"
+spaced-comments = true
 strings = []
-standard_rules = false
-word_chars = "-"
+standard-rules = false
+word-chars = "-"
 folding = "indent"
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""', "''", "``"]
-indent_after = '(?:\b(?:then|do|else)|\{|\bin|\()\s*(?:#.*)?$'
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""', "''", "``"]
+indent-after = '(?:\b(?:then|do|else)|\{|\bin|\()\s*(?:#.*)?$'
 outdent = '^\s*(?:fi|done|esac|else|elif\b.*|\})\s*$'
 
 [words]
@@ -95,20 +95,20 @@ style = "string"
 end = "'"
 [states.heredoc]
 style = "string"
-end_line = "{}"
+end-line = "{}"
 include = ["expansions"]
 [states.backtick]
 end = '`'
-end_style = "string"
+end-style = "string"
 include = ["root"]
 [states.command]
 end = '\)'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\(', style = "punctuation", push = "command" }]
 include = ["root"]
 [states.arithmetic]
 end = '\)\)'
-end_style = "punctuation"
+end-style = "punctuation"
 include = ["root"]
 [states.parameter]
 style = "variable"

@@ -1,9 +1,9 @@
 name = "Org"
 extensions = ["org"]
 strings = []
-standard_rules = false
+standard-rules = false
 folding = "headings"
-line_comment = "#"
+line-comment = "#"
 [[rules]]
 match = '^(\*+)(\s+)(TODO|DONE|NEXT|WAITING|CANCELLED)?(.*)'
 styles = ["marker", "", "warning", "heading"]
@@ -12,9 +12,9 @@ style = "text"
 match = '(?i)^(\s*#\+begin_src)\s*([0-9A-Za-z_+-]*).*'
 styles = ["preprocessor", "label"]
 style = "preprocessor"
-embed_group = 2
+embed-group = 2
 until = '(?i)^\s*#\+end_src\s*$'
-until_style = "preprocessor"
+until-style = "preprocessor"
 [[rules]]
 match = '^\s*#\+[A-Za-z_]+:?.*'
 style = "preprocessor"
@@ -36,4 +36,4 @@ style = "number"
 [[symbols]]
 kind = "heading"
 match = '^(\*+)\s+(?:TODO\s+|DONE\s+)?(?P<name>.*?)\s*$'
-level_group = 1
+level-group = 1

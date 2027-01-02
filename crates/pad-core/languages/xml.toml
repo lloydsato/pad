@@ -2,14 +2,14 @@ name = "XML"
 extensions = ["xml", "xsd", "xsl", "xslt", "svg", "rss", "atom", "plist", "csproj", "fsproj", "vbproj", "vcxproj", "props", "targets", "wsdl", "xaml", "axml", "storyboard", "xib", "entitlements", "kml", "gpx", "dae", "resx", "nuspec", "iml", "opml", "xlf", "ui", "qrc", "glade", "manifest"]
 filenames = ["pom.xml", "AndroidManifest.xml", ".classpath", ".project"]
 aliases = ["svg", "plist"]
-block_comment = ["<!--", "-->"]
+block-comment = ["<!--", "-->"]
 strings = []
-standard_rules = false
-word_chars = "-"
+standard-rules = false
+word-chars = "-"
 folding = "indent"
-tab_size = 2
-auto_close = ["()", "[]", "{}", '""', "''"]
-first_line = '^\s*<\?xml\b'
+tab-size = 2
+auto-close = ["()", "[]", "{}", '""', "''"]
+first-line = '^\s*<\?xml\b'
 
 [[rules]]
 match = '<\?[^>]*\?>'
@@ -38,7 +38,7 @@ style = "escape"
 [states.cdata]
 style = "string"
 end = '\]\]>'
-end_style = "punctuation"
+end-style = "punctuation"
 
 [states.declaration]
 style = "preprocessor"
@@ -54,7 +54,7 @@ include = ["root"]
 
 [states.tag]
 end = '/?>'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [
   { match = '[A-Za-z_][0-9A-Za-z_:.-]*', style = "attribute" },
   { match = '=', style = "operator" },

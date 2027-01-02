@@ -16,6 +16,7 @@ use gpui::{
 };
 use pad_core::{
     command::{Arrangement, Command, LineAction, LineOperation, Motion, Sequence},
+    handwritten::{Mistake, did_you_mean},
     settings::{Settings, Shortcut},
     transform::{Blanks, Case, Convert, Digest, Sort, SortKey},
 };
@@ -33,6 +34,8 @@ pub enum AppCommand {
     NewWindow,
     Open,
     OpenPath(std::path::PathBuf),
+    /// The same, at a line, counted from one.
+    OpenAt(std::path::PathBuf, usize),
     OpenFolder,
     CloseFolder,
     Save,
@@ -171,6 +174,7 @@ impl AppCommand {
             Self::NewNote
                 | Self::Open
                 | Self::OpenPath(_)
+                | Self::OpenAt(..)
                 | Self::OpenFolder
                 | Self::ReopenClosed
                 | Self::FindInFiles
@@ -842,9 +846,14 @@ pub fn clash(keys: &str, id: &str, settings: &Settings) -> Option<Clash> {
 const NOTE_FROM_ANY_APP: &str = "note-from-any-app";
 
 /// Binds every shortcut anew. Returns what is wrong with the ones that are set.
-pub fn bind_keys(cx: &mut App) -> Vec<String> {
+pub fn bind_keys(cx: &mut App) -> Vec<Mistake> {
     let settings = cx.settings();
+    let source = cx.state().settings_source.clone();
     let mut problems = Vec::new();
+    let mut tell = |id: &str, what: String| {
+        let line = Settings::line_of(&source, &["shortcuts", id]);
+        problems.push(Mistake { line, what });
+    };
     let mut bindings = Vec::new();
     let mut bind = |keys: &str, action: Box<dyn Action>, context: Option<&str>, is_own: bool| {
         let Some(keys) = canonical(keys) else {
@@ -873,10 +882,9 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
                 context => context,
             };
             if !bind(&keys, entry.what.action(), context, is_own) {
-                problems.push(format!(
-                    "“{keys}” is not a shortcut, so “{}” has none",
-                    entry.title
-                ));
+                let title = entry.title;
+                let what = format!("“{keys}” is not a shortcut, so “{title}” has none");
+                tell(entry.id, what);
             }
         }
     }
@@ -886,7 +894,8 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
             Some(("script", name)) => AppCommand::RunScript(name.to_owned()),
             _ if find(id).is_some() => continue,
             _ => {
-                problems.push(format!("There is no command called “{id}”"));
+                let guess = did_you_mean(id, catalog().iter().map(|entry| entry.id));
+                tell(id, format!("There is no command called “{id}”{guess}"));
                 continue;
             }
         };
@@ -900,9 +909,8 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
             let other = canonical(keys).and_then(|keys| taken.insert(keys, id));
             if let Some(other) = other.filter(|other| other != id) {
                 let (one, other) = (title_of(other), title_of(id));
-                problems.push(format!(
-                    "“{keys}” is there twice, for “{one}” and “{other}”"
-                ));
+                let what = format!("“{keys}” is there twice, for “{one}” and “{other}”");
+                tell(id, what);
             }
         }
     }
@@ -911,8 +919,10 @@ pub fn bind_keys(cx: &mut App) -> Vec<String> {
     #[cfg(target_os = "macos")]
     for keys in system::listen_for_keys(&keys_of(NOTE_FROM_ANY_APP, &settings)) {
         let keys = crate::ui::readable_keys(&keys).join(" ");
-        problems.push(format!("“{keys}” cannot be used in every app"));
+        let what = format!("“{keys}” cannot be used in every app");
+        tell(NOTE_FROM_ANY_APP, what);
     }
+    problems.sort_by_key(|mistake| mistake.line.unwrap_or(usize::MAX));
     problems
 }
 
@@ -1255,7 +1265,7 @@ mod tests {
         let page = include_str!("../../../docs/notepad-plus-plus.md").replace("\r\n", "\n");
         let example = page.split("```toml\n").nth(1).unwrap();
         let (settings, problems) = Settings::parse(example.split("\n```").next().unwrap());
-        assert_eq!(problems, [""; 0]);
+        assert_eq!(problems, []);
         assert!(settings.shortcuts.len() > 10);
         for id in settings.shortcuts.keys() {
             let entry = find(id).unwrap_or_else(|| panic!("there is no {id}"));
@@ -1273,6 +1283,200 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The pages for people who use Pad.
+    const PAGES: [(&str, &str); 7] = [
+        ("settings", include_str!("../../../docs/settings.md")),
+        ("themes", include_str!("../../../docs/themes.md")),
+        ("languages", include_str!("../../../docs/languages.md")),
+        ("automation", include_str!("../../../docs/automation.md")),
+        ("keyboard", include_str!("../../../docs/keyboard.md")),
+        (
+            "notepad",
+            include_str!("../../../docs/notepad-plus-plus.md"),
+        ),
+        ("contributing", include_str!("../../../CONTRIBUTING.md")),
+    ];
+
+    /// What has a mark before and after it, wherever a page is text.
+    fn between(page: &str, mark: &str) -> Vec<String> {
+        let mut is_text = true;
+        let mut found = Vec::new();
+        // A paragraph may break a line in the middle of it.
+        for part in page.split("\n\n") {
+            let marks = part.matches("```").count();
+            if is_text && marks == 0 {
+                let pieces = part.split(mark).skip(1).step_by(2);
+                found.extend(pieces.map(|piece| piece.replace('\n', " ")));
+            }
+            is_text ^= marks % 2 == 1;
+        }
+        found
+    }
+
+    /// Whether the menus have something, called `path` from the outside in.
+    fn is_in_menus(path: &[String]) -> bool {
+        let [menu, path @ ..] = path else {
+            return false;
+        };
+        let Some((_, ids)) = MENUS.iter().find(|(title, _)| title == menu) else {
+            return false;
+        };
+        let mut inside = Vec::new();
+        let paths = ids.iter().filter_map(|id| match id.strip_suffix(':') {
+            _ if *id == "." => {
+                inside.pop();
+                None
+            }
+            Some(title) => {
+                inside.push(title.to_owned());
+                Some(inside.clone())
+            }
+            None => {
+                let title = find(id)?.title.trim_end_matches('…');
+                Some([inside.clone(), vec![title.to_owned()]].concat())
+            }
+        });
+        let paths: Vec<Vec<String>> = paths.collect();
+        paths.iter().any(|known| known == path)
+    }
+
+    #[test]
+    fn the_documentation_names_real_menus() {
+        let mut number = 0;
+        for (page, text) in PAGES {
+            let text = text.replace("\r\n", "\n").replace("**", "");
+            for path in between(&text, "*") {
+                if !path.contains('→') {
+                    continue;
+                }
+                let parts = path
+                    .split(" → ")
+                    .map(|part| part.trim_end_matches('…').to_owned());
+                let parts: Vec<String> = parts.collect();
+                let is_right = match &parts[..] {
+                    [first, section] if first == "Settings" => {
+                        let mut all = crate::preferences::Section::ALL.iter();
+                        all.any(|known| known.title() == section)
+                    }
+                    // The menu that other apps on a Mac have.
+                    [first, name] if first == "Services" => {
+                        include_str!("../../../packaging/macos/Info.plist").contains(name)
+                    }
+                    parts => is_in_menus(parts),
+                };
+                assert!(is_right, "{page}: {path}");
+                number += 1;
+            }
+        }
+        assert!(number > 20, "{number}");
+    }
+
+    /// The commands that have a shortcut, as it is written for people: `⇧⌘P` for
+    /// those with a Mac, and `Ctrl Shift P` for the others.
+    fn owners(written: &str) -> Vec<&'static str> {
+        let signs = [('⌃', "ctrl"), ('⌥', "alt"), ('⇧', "shift"), ('⌘', "cmd")];
+        let is_mac = written.contains(['⌃', '⌥', '⇧', '⌘']);
+        let mut parts: Vec<String> = match is_mac {
+            true => signs
+                .iter()
+                .filter(|(sign, _)| written.contains(*sign))
+                .map(|(_, name)| (*name).to_owned())
+                .collect(),
+            false => Vec::new(),
+        };
+        let rest = written.trim_start_matches(['⌃', '⌥', '⇧', '⌘']);
+        parts.extend(rest.split_whitespace().map(|key| match key {
+            "↑" => "up".to_owned(),
+            "↓" => "down".to_owned(),
+            "←" => "left".to_owned(),
+            "→" => "right".to_owned(),
+            _ => key.to_lowercase(),
+        }));
+        let keys = canonical(&parts.join("-")).expect(written);
+        let has = |entry: &&Entry| {
+            let (mac, other) = (
+                split_keys(entry.mac, ""),
+                split_keys(entry.other, entry.mac),
+            );
+            let all = match is_mac {
+                true => mac,
+                false if written.contains(' ') => other,
+                // Function keys may be meant for both.
+                false => [other, mac].concat(),
+            };
+            all.iter().any(|own| canonical(own).as_ref() == Some(&keys))
+        };
+        let found = catalog().iter().filter(has);
+        found.map(|entry| entry.id).collect()
+    }
+
+    #[test]
+    fn the_documentation_names_real_shortcuts() {
+        // What is no command, or is the system's.
+        let others = [
+            "⌥",
+            "Alt",
+            "Shift",
+            "Ctrl",
+            "⇥",
+            "Tab",
+            "⎋",
+            "Esc",
+            "↑",
+            "↓",
+            "←",
+            "→",
+            "Shift →",
+            "⌃⏎",
+            "Menu",
+            "Shift F10",
+            "⌃F2",
+            "F10",
+        ];
+        let keys = |text: &str| -> Vec<String> {
+            let keys = text.split("<kbd>").skip(1);
+            let keys = keys.map(|rest| rest.split("</kbd>").next().unwrap().to_owned());
+            keys.filter(|keys| !others.contains(&&**keys)).collect()
+        };
+        let mut number = 0;
+        for (page, text) in PAGES {
+            for line in text.lines() {
+                for written in keys(line) {
+                    assert!(!owners(&written).is_empty(), "{page}: {written}");
+                    number += 1;
+                }
+                // The same in both columns of a table.
+                let cells: Vec<&str> = line.split('|').collect();
+                let [_, about, mac, other, _] = &cells[..] else {
+                    continue;
+                };
+                let owners_of = |cell: &str| {
+                    let all = keys(cell);
+                    let all = all.iter().flat_map(|keys| owners(keys));
+                    all.collect::<std::collections::BTreeSet<_>>()
+                };
+                assert_eq!(owners_of(mac), owners_of(other), "{page}: {about}");
+            }
+        }
+        assert!(number > 50, "{number}");
+    }
+
+    #[test]
+    fn the_documentation_names_commands_by_their_titles() {
+        let titles: Vec<&str> = catalog().iter().map(|entry| entry.title).collect();
+        let mut number = 0;
+        for (page, text) in &PAGES[..6] {
+            let text = text.replace("\r\n", "\n");
+            for name in between(&text, "**") {
+                let is_for_macs = name == "New Note from Any App";
+                let is_there = titles.contains(&&*name);
+                assert!(is_there || is_for_macs, "{page}: {name}");
+                number += 1;
+            }
+        }
+        assert!(number > 5, "{number}");
     }
 
     #[test]

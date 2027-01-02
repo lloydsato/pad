@@ -11,7 +11,7 @@ match = '<%[=-]?'
 style = "preprocessor"
 embed = "ruby"
 until = '-?%>'
-until_style = "preprocessor"
+until-style = "preprocessor"
 [states.erb-comment]
 style = "comment"
 end = '%>'

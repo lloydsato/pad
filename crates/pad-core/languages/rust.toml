@@ -1,16 +1,16 @@
 name = "Rust"
 extensions = ["rs", "ron"]
-line_comment = "//"
-block_comment = ["/*", "*/"]
-nested_comments = true
+line-comment = "//"
+block-comment = ["/*", "*/"]
+nested-comments = true
 strings = []
-multiline_strings = ['"']
+multiline-strings = ['"']
 calls = "function"
 capitalized = "type"
 uppercase = "constant"
 folding = "brackets"
-indent_after = '(?:\b(?:where|match)|=>|=)\s*$'
-auto_close = ["()", "[]", "{}", '""', "||"]
+indent-after = '(?:\b(?:where|match)|=>|=)\s*$'
+auto-close = ["()", "[]", "{}", '""', "||"]
 
 [words]
 keyword = "as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self static struct super trait type union unsafe use where while yield macro_rules"
@@ -68,7 +68,7 @@ style = "variable"
 [[rules]]
 match = '({id}!)\s*(?:{id}\s*)?[(\[{]'
 style = "macro"
-stop_after = 1
+stop-after = 1
 
 [states.doc-block]
 style = "doc"
@@ -77,7 +77,7 @@ rules = [{ match = '/\*', push = "doc-block" }]
 
 [states.raw-string]
 style = "string"
-end_literal = '"{}'
+end-literal = '"{}'
 
 [states.attribute]
 style = "attribute"

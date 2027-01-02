@@ -2,11 +2,11 @@ name = "Properties"
 extensions = ["properties", "env", "prefs", "strings"]
 filenames = [".env", ".env.local", ".env.development", ".env.production", ".env.test", ".env.example", "gradle.properties"]
 aliases = ["dotenv", "envfile"]
-line_comment = "#"
-spaced_comments = true
+line-comment = "#"
+spaced-comments = true
 strings = []
-standard_rules = false
-auto_close = ['""', "''", "{}"]
+standard-rules = false
+auto-close = ['""', "''", "{}"]
 
 [[rules]]
 match = '^\s*!.*'

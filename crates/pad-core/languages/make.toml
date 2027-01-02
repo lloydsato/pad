@@ -2,13 +2,13 @@ name = "Makefile"
 extensions = ["mk", "mak", "make"]
 filenames = ["Makefile", "GNUmakefile", "makefile", "Makefile.in", "Makefile.am", "BSDmakefile"]
 aliases = ["makefile", "mf", "gmake"]
-line_comment = "#"
+line-comment = "#"
 strings = []
-standard_rules = false
-insert_tabs = true
-word_chars = "-"
+standard-rules = false
+insert-tabs = true
+word-chars = "-"
 folding = "indent"
-indent_after = '^[^\s#=][^=]*:(?:[^=]|$)'
+indent-after = '^[^\s#=][^=]*:(?:[^=]|$)'
 [[rules]]
 match = '^\s*-?(?:include|sinclude|define|endef|ifdef|ifndef|ifeq|ifneq|else|endif|export|unexport|override|undefine|private|vpath)\b'
 style = "keyword"
@@ -21,7 +21,7 @@ styles = ["keyword", "variable", "operator"]
 [[rules]]
 match = '^([^\s#:=$][^#:=]*|\$[({][^)}]*[)}][^#:=]*)(::?)(?:[^=]|$)'
 styles = ["function", "operator"]
-stop_after = 2
+stop-after = 2
 [[rules]]
 match = '^\t[@+-]+'
 style = "operator"

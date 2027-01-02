@@ -436,7 +436,8 @@ impl EditorView {
         };
         let before = self.position;
         let above = f64::from(f32::from(top_padding) / f32::from(line_height));
-        self.follow_caret(&text, (above, rows_high), text_width, cell);
+        let heights = (above, rows_high, last_position);
+        self.follow_caret(&text, heights, text_width, cell);
         self.position.row = self.position.row.clamp(0.0, last_position);
         // Whole device pixels, so that text does not shimmer while scrolling.
         let scale = f64::from(window.scale_factor());
@@ -559,11 +560,12 @@ impl EditorView {
     }
 
     /// Scrolls as far as the last command asked for. There is room `above` the
-    /// first row, for which the others make way.
+    /// first row, for which the others make way, and nothing to scroll to after
+    /// `last_position`.
     fn follow_caret(
         &mut self,
         text: &Text,
-        (above, rows_high): (f64, f64),
+        (above, rows_high, last_position): (f64, f64, f64),
         text_width: Pixels,
         cell: f64,
     ) {
@@ -579,12 +581,27 @@ impl EditorView {
             let (first, last) = (self.position.row, self.position.row + rows_high - 1.0);
             // The row at the top is a whole one.
             let starting_with = |row: f64| if row > 0.0 { row + above } else { 0.0 };
-            if follow == Scroll::Jump && (row < first || row > last) {
-                self.position.row = starting_with(row - (rows_high * 0.4).floor());
+            let wish = if follow == Scroll::Jump && (row < first || row > last) {
+                starting_with(row - (rows_high * 0.4).floor())
             } else if row < first + margin {
-                self.position.row = starting_with(row - margin);
+                starting_with(row - margin)
             } else if row > last - margin {
-                self.position.row = row - rows_high + 1.0 + margin;
+                row - rows_high + 1.0 + margin
+            } else {
+                self.position.row
+            };
+            self.position.row = wish;
+            if follow == Scroll::Jump && wish != first {
+                // Further up if there is not enough below, as long as the row
+                // that is asked for is a whole one as well.
+                let next = starting_with((wish - above - 0.01).ceil());
+                let whole = match next > last_position {
+                    true => starting_with((last_position - above).floor()),
+                    false => next,
+                };
+                if row + 1.0 <= whole + rows_high {
+                    self.position.row = whole;
+                }
             }
         }
         if !display.is_wrapped() {

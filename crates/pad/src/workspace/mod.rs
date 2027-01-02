@@ -1140,6 +1140,10 @@ impl Workspace {
             }
             A::Open => self.ask_open(false, window, cx),
             A::OpenPath(path) => self.open_paths(vec![path.clone()], window, cx),
+            A::OpenAt(path, line) => {
+                let then = Some(GoTo::Line(*line, 1));
+                self.open_path(path.clone(), then, window, cx);
+            }
             A::OpenFolder => self.ask_open(true, window, cx),
             A::CloseFolder => {
                 self.folders.clear();

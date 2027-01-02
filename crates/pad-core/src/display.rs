@@ -132,6 +132,7 @@ pub struct DisplayMap {
     fillers: Vec<(usize, u32)>,
     columns: Option<Columns>,
     rows: RowIndex,
+    version: u64,
     /// Break positions of recently used lines.
     cache: RefCell<Vec<(usize, Arc<Breaks>)>>,
     /// Places on very long lines that were measured already, every [`STEP`]
@@ -219,6 +220,7 @@ impl DisplayMap {
             fillers: Vec::new(),
             columns: None,
             rows: RowIndex::uniform(text.line_count()),
+            version: 0,
             cache: RefCell::default(),
             marks: RefCell::default(),
         }
@@ -251,6 +253,7 @@ impl DisplayMap {
         self.tab_size = tab_size;
         self.wrap_width = wrap_width;
         self.wrap_indent = wrap_indent;
+        self.version += 1;
         self.cache.borrow_mut().clear();
         self.marks.borrow_mut().clear();
         if was_wrapped || wrap_width.is_some() {
@@ -287,6 +290,7 @@ impl DisplayMap {
             return;
         }
         let spans = changes.spans();
+        self.version += 1;
         self.follow_edits(text, changes);
         for (line, _) in &mut self.fillers {
             *line = changes.map_line(*line);
@@ -521,6 +525,12 @@ impl DisplayMap {
     }
 
     // ----- rows ----------------------------------------------------------------
+
+    /// Another number whenever the rows, or what is in them, may have changed.
+    /// It is for what is drawn once and kept.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
 
     pub fn row_count(&self) -> usize {
         self.rows.total_rows
@@ -969,6 +979,7 @@ impl DisplayMap {
 
     /// Works everything out again.
     fn rebuild(&mut self, text: &Text) {
+        self.version += 1;
         self.rows = RowIndex::uniform(text.line_count());
         let plain = self.wrap_width.is_none()
             && self.folds.is_empty()
@@ -982,6 +993,7 @@ impl DisplayMap {
     }
 
     fn recount(&mut self, text: &Text, lines: Range<usize>) {
+        self.version += 1;
         self.cache.borrow_mut().clear();
         let lines = lines.start..lines.end.min(text.line_count());
         // Folds are sorted by where they start, so one sweep finds every

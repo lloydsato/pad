@@ -2,7 +2,7 @@ name = "Kotlin"
 extends = "java"
 extensions = ["kt", "kts", "ktm"]
 filenames = ["build.gradle.kts", "settings.gradle.kts"]
-nested_comments = true
+nested-comments = true
 
 [words]
 keyword = "actual annotation as by companion constructor crossinline data delegate dynamic expect external field file fun get in infix init inline inner internal is it lateinit noinline object open operator out override param property receiver reified sealed set setparam suspend tailrec typealias typeof val value vararg where"
@@ -21,7 +21,7 @@ rules = [
 
 [states.value]
 end = '\}'
-end_style = "punctuation"
+end-style = "punctuation"
 rules = [{ match = '\{', style = "punctuation", push = "value" }]
 include = ["root"]
 

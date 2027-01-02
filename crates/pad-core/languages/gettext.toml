@@ -1,8 +1,8 @@
 name = "Gettext"
 extensions = ["po", "pot"]
 strings = ['"']
-standard_rules = false
-auto_close = ['""']
+standard-rules = false
+auto-close = ['""']
 [[rules]]
 match = '^#,.*'
 style = "attribute"

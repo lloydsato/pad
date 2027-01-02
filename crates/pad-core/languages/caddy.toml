@@ -1,12 +1,12 @@
 name = "Caddyfile"
 extensions = ["caddyfile"]
 filenames = ["Caddyfile"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"', "`"]
-standard_rules = false
-word_chars = "-"
+standard-rules = false
+word-chars = "-"
 folding = "brackets"
-insert_tabs = true
+insert-tabs = true
 [[rules]]
 match = '^([^\s{}#][^{}#]*)(\{)'
 styles = ["heading", "punctuation"]

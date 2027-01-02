@@ -1,13 +1,13 @@
 name = "CMake"
 extensions = ["cmake", "cmake.in"]
 filenames = ["CMakeLists.txt"]
-line_comment = "#"
+line-comment = "#"
 strings = ['"']
-word_chars = "-"
-ignore_case = true
+word-chars = "-"
+ignore-case = true
 calls = "function"
 folding = "indent"
-indent_after = '^\s*(?:if|elseif|else|foreach|while|function|macro|block)\s*\('
+indent-after = '^\s*(?:if|elseif|else|foreach|while|function|macro|block)\s*\('
 outdent = '^\s*(?:endif|elseif|else|endforeach|endwhile|endfunction|endmacro|endblock)\s*\('
 [words]
 keyword = "if elseif else endif foreach endforeach while endwhile function endfunction macro endmacro block endblock return break continue and or not defined exists matches strequal strless strgreater equal less greater version_less version_greater version_equal in_list command target policy"
@@ -21,7 +21,7 @@ match = '\$(?:ENV|CACHE)?\{[^}]*\}|\$<[^>]*>'
 style = "variable"
 [states.bracket]
 style = "string"
-end_literal = ']{}]'
+end-literal = ']{}]'
 [states.in-string]
 rules = [{ match = '\$(?:ENV)?\{[^}]*\}', style = "variable" }]
 [[symbols]]

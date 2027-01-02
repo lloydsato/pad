@@ -6,7 +6,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use toml_edit::{Decor, DocumentMut, Item, Table};
 
 use crate::{
-    document::Indent, editor::Options, encoding::Encoding, line_ending::LineEnding, storage::Tidy,
+    document::Indent,
+    editor::Options,
+    encoding::Encoding,
+    handwritten::{self, Mistake, NOT_A_NAME, in_plain_words, nothing_called, without_mark},
+    line_ending::LineEnding,
+    storage::Tidy,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,7 +132,7 @@ pub struct Settings {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(untagged, expecting = "expected keys in quotes, such as \"ctrl-k\"")]
 pub enum Shortcut {
     One(String),
     Several(Vec<String>),
@@ -146,7 +151,7 @@ impl Shortcut {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, rename_all = "kebab-case")]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LanguageSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_width: Option<usize>,
@@ -219,41 +224,61 @@ impl Settings {
         self.wrap_column = self.wrap_column.clamp(20, 1000);
         self.rulers.retain(|column| (1..=1000).contains(column));
         self.rulers.truncate(8);
+        for own in self.languages.values_mut() {
+            own.tab_width = own.tab_width.map(|width| width.clamp(1, 16));
+        }
         self
     }
 
     /// Reads settings, skipping what does not make sense and saying so.
-    pub fn parse(source: &str) -> (Self, Vec<String>) {
-        let (document, mut problems) = read(source);
-        let mut settings = Self::default();
-        let mut known = match toml_edit::ser::to_document(&settings) {
-            Ok(document) => document,
-            Err(_) => return (settings, problems),
+    pub fn parse(source: &str) -> (Self, Vec<Mistake>) {
+        let Written {
+            source,
+            mut document,
+            mut mistakes,
+        } = read(source);
+        let mut tell = |path: &[&str], what: String| {
+            let line = handwritten::line_of(&source, path);
+            mistakes.push(Mistake { line, what });
         };
-        for (key, item) in document.iter() {
-            if !known.contains_key(key) {
-                problems.push(format!("There is no setting called “{key}”"));
-                continue;
+        let known = toml_edit::ser::to_document(&Self::default()).unwrap_or_default();
+        document.retain(|key, _| {
+            let is_known = known.contains_key(key);
+            if !is_known {
+                let names = known.iter().map(|(key, _)| key);
+                tell(&[key], nothing_called(key, names));
             }
+            is_known
+        });
+        let settings = from_document::<Self>(document.clone()).or_else(|_| {
             // One setting at a time, so that a mistake in one keeps the rest.
-            let previous = known.insert(key, item.clone());
-            match from_document::<Self>(known.clone()) {
-                Ok(next) => settings = next,
-                Err(message) => {
-                    problems.push(format!("“{key}” is not right: {message}"));
-                    if let Some(previous) = previous {
-                        known.insert(key, previous);
-                    }
+            let mut right = DocumentMut::new();
+            for (key, item) in document.iter() {
+                let check = |item: &Item| {
+                    let mut alone = DocumentMut::new();
+                    alone.insert(key, item.clone());
+                    from_document::<Self>(alone).map(drop)
+                };
+                if let Some(item) = without_mistakes(item, &[key], &check, &mut tell) {
+                    right.insert(key, item);
                 }
             }
-        }
-        (settings.checked(), problems)
+            from_document(right)
+        });
+        mistakes.sort_by_key(|mistake| mistake.line.unwrap_or(usize::MAX));
+        (settings.unwrap_or_default().checked(), mistakes)
+    }
+
+    /// The line of a settings file that something is in, see
+    /// [`handwritten::line_of`].
+    pub fn line_of(source: &str, path: &[&str]) -> Option<usize> {
+        handwritten::line_of(&read(source).source, path)
     }
 
     /// The file with these settings in it. Comments, order and settings that
     /// did not change are left as they were.
     pub fn write_over(&self, source: &str) -> String {
-        let (mut document, _) = read(source);
+        let mut document = read(source).document;
         let new = toml_edit::ser::to_document(self).unwrap_or_default();
         let default = toml_edit::ser::to_document(&Self::default()).unwrap_or_default();
         let (old, _) = Self::parse(source);
@@ -272,7 +297,12 @@ impl Settings {
         document.to_string()
     }
 
-    pub fn load(path: &Path) -> (Self, Vec<String>) {
+    /// What is wrong with the lines that [`Self::write_over`] makes comments of.
+    pub fn lost_lines(source: &str) -> Vec<Mistake> {
+        read(source).mistakes
+    }
+
+    pub fn load(path: &Path) -> (Self, Vec<Mistake>) {
         match std::fs::read_to_string(path) {
             Ok(source) => Self::parse(&source),
             Err(_) => (Self::default(), Vec::new()),
@@ -341,16 +371,66 @@ fn from_document<T: DeserializeOwned>(document: DocumentMut) -> Result<T, String
     })
 }
 
+/// What is right about a setting. Tables are gone through one by one, as most of
+/// the time only one thing in them is wrong. `path` is what it is called.
+fn without_mistakes(
+    item: &Item,
+    path: &[&str],
+    check: &dyn Fn(&Item) -> Result<(), String>,
+    tell: &mut dyn FnMut(&[&str], String),
+) -> Option<Item> {
+    let Err(mut message) = check(item) else {
+        return Some(item.clone());
+    };
+    let mut right = Table::new();
+    let Some(table) = (item.as_table_like()).filter(|_| check(&right.clone().into()).is_ok())
+    else {
+        if message == NOT_A_NAME
+            && let Err(names) = check(&toml_edit::value(""))
+        {
+            // That says what it could be instead.
+            message = names;
+        }
+        let name = path.join(".");
+        tell(path, in_plain_words(&name, item.is_array(), &message));
+        return None;
+    };
+    for (key, part) in table.iter() {
+        let check = |part: &Item| {
+            let mut all = right.clone();
+            all.insert(key, part.clone());
+            check(&all.into())
+        };
+        let path = [path, &[key]].concat();
+        if let Some(part) = without_mistakes(part, &path, &check, tell) {
+            right.insert(key, part);
+        }
+    }
+    Some(right.into())
+}
+
+/// A settings file.
+struct Written {
+    /// With comments for the lines that make no sense.
+    source: String,
+    document: DocumentMut,
+    mistakes: Vec<Mistake>,
+}
+
 /// Makes sense of a file even if there are mistakes in it. Lines that cannot be
 /// read become comments, so that a slip costs nothing but the line it is in.
-fn read(source: &str) -> (DocumentMut, Vec<String>) {
-    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+fn read(source: &str) -> Written {
+    let source = without_mark(source);
     if let Ok(document) = source.parse::<DocumentMut>() {
-        return (document, Vec::new());
+        return Written {
+            source: source.to_owned(),
+            document,
+            mistakes: Vec::new(),
+        };
     }
     let lines: Vec<&str> = source.split_inclusive('\n').collect();
     let mut good = String::new();
-    let mut problems = Vec::new();
+    let mut mistakes: Vec<Mistake> = Vec::new();
     let mut more = 0;
     let mut at = 0;
     while at < lines.len() {
@@ -361,17 +441,18 @@ fn read(source: &str) -> (DocumentMut, Vec<String>) {
             false => 1,
         };
         let mut next = good.clone();
-        let mut message = None;
+        let (mut mistake, mut unfinished) = (None, None);
         let whole = lines[at..].iter().take(most).position(|line| {
             next.push_str(line);
             let result = next.parse::<DocumentMut>();
             if let Err(error) = &result {
-                // What else could be there is of no help.
-                let (text, _) = error
-                    .message()
-                    .split_once(", expected")
-                    .unwrap_or((error.message(), ""));
-                message.get_or_insert_with(|| text.to_owned());
+                let (message, span) = (error.message(), error.span().unwrap_or_default());
+                // That a bracket is still open may have another reason.
+                let first = match handwritten::is_unfinished(message) {
+                    true => &mut unfinished,
+                    false => &mut mistake,
+                };
+                first.get_or_insert_with(|| handwritten::mistake(&next, span, message));
             }
             result.is_ok()
         });
@@ -380,8 +461,8 @@ fn read(source: &str) -> (DocumentMut, Vec<String>) {
             at += count + 1;
             continue;
         }
-        match message.filter(|_| problems.is_empty()) {
-            Some(message) => problems.push(format!("Line {}: {message}", at + 1)),
+        match mistake.or(unfinished).filter(|_| mistakes.is_empty()) {
+            Some(mistake) => mistakes.push(mistake),
             None => more += 1,
         }
         // Without its heading, what follows would mean something else.
@@ -401,9 +482,13 @@ fn read(source: &str) -> (DocumentMut, Vec<String>) {
     }
     if more > 0 {
         let more = crate::editor::count(more, "more line", "more lines");
-        problems.push(format!("{more} could not be read"));
+        mistakes.push(format!("{more} could not be read").into());
     }
-    (good.parse().unwrap_or_default(), problems)
+    Written {
+        document: good.parse().unwrap_or_default(),
+        source: good,
+        mistakes,
+    }
 }
 
 /// Whether someone wrote something next to a setting, or above it.
@@ -541,16 +626,74 @@ mod tests {
         );
     }
 
+    fn parse(source: &str) -> (Settings, Vec<String>) {
+        let (settings, mistakes) = Settings::parse(source);
+        let mistakes = mistakes.iter().map(ToString::to_string);
+        (settings, mistakes.collect())
+    }
+
     #[test]
     fn mistakes_cost_only_the_setting_they_are_in() {
         let (settings, problems) =
-            Settings::parse("font-size = 'big'\ntab-width = 3\nfoo = 1\nline-height = 90\n");
+            parse("font-size = 'big'\ntab-width = 3\nfoo = 1\nline-height = 90\n");
         assert_eq!(settings.tab_width, 3);
         assert_eq!(settings.font_size, 13.5);
         assert_eq!(settings.line_height, 3.0);
-        assert_eq!(problems.len(), 2);
-        assert!(problems[0].contains("font-size"), "{problems:?}");
-        assert!(problems[1].contains("foo"));
+        assert_eq!(
+            problems,
+            [
+                "Line 1: “font-size” has to be a number",
+                "Line 3: There is nothing called “foo”",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mistake_in_a_table_costs_only_its_line() {
+        let source = "ruled-papre = true\n[shortcuts]\nundo = 5\nredo = 'ctrl-y'\ncut = ['a', 1]\n\
+            [languages.go]\ntab-width = 'x'\nwrap = 'window'\ntab-witdh = 3\n\
+            [languages]\nrust = 3\n[file-types]\n'*.a' = 3\n'*.b' = 'nginx'\n";
+        let (settings, problems) = parse(source);
+        assert_eq!(
+            problems,
+            [
+                "Line 1: There is nothing called “ruled-papre”. Did you mean “ruled-paper”?",
+                "Line 3: “shortcuts.undo” has to be keys in quotes, such as \"ctrl-k\"",
+                "Line 5: Each one in “shortcuts.cut” has to be keys in quotes, such as \"ctrl-k\"",
+                "Line 7: “languages.go.tab-width” has to be a whole number",
+                "Line 9: There is nothing called “tab-witdh”. Did you mean “tab-width”?",
+                "Line 11: “languages.rust” has to be a heading in brackets with lines below it",
+                "Line 13: “file-types.*.a” has to be text in quotes",
+            ]
+        );
+        assert_eq!(settings.shortcuts.len(), 1);
+        assert_eq!(settings.shortcuts["redo"].keys(), ["ctrl-y"]);
+        assert_eq!(settings.languages["go"].wrap, Some(Wrap::Window));
+        assert_eq!(settings.languages.len(), 1);
+        assert_eq!(settings.file_types["*.b"], "nginx");
+        // The same as a whole, and with a list where one thing is wrong.
+        for (source, problem) in [
+            (
+                "languages = 3",
+                "“languages” has to be a heading in brackets with lines below it",
+            ),
+            ("font-size = { a = 1 }", "“font-size” has to be a number"),
+            (
+                "rulers = [80, 'x']",
+                "Each one in “rulers” has to be a whole number",
+            ),
+            ("rulers = 80", "“rulers” has to be a list in brackets"),
+            ("wrap = 'on'", "“wrap” can be “off”, “window” or “column”"),
+            ("wrap = true", "“wrap” can be “off”, “window” or “column”"),
+            (
+                "tab-width = 2\ntab-width = 3",
+                "Line 2: “tab-width” is there twice",
+            ),
+        ] {
+            let told = parse(source).1;
+            let told = told.iter().map(|told| told.trim_start_matches("Line 1: "));
+            assert_eq!(told.collect::<Vec<_>>(), [problem], "{source}");
+        }
     }
 
     #[test]
@@ -558,14 +701,39 @@ mod tests {
         let source = "\u{feff}# Mine\ntab-width = 3\nfont = \nrulers = [\n  80,\n  100, # wide\n]\nna\n\
             tab-width = 5\n[languages.go]\nwrap = 'window'\n[languages.rust\ntab-width = 7\n\n\
             [file-types]\n\"*.conf\" = \"nginx\"\n";
-        let (mut settings, problems) = Settings::parse(source);
-        assert_eq!(problems[0], "Line 3: string values must be quoted");
+        let (mut settings, problems) = parse(source);
+        assert_eq!(
+            problems[0],
+            "Line 3: There is nothing after the equals sign"
+        );
         assert_eq!(problems[1], "3 more lines could not be read");
+        // In a list over several lines as well.
+        for (source, problem) in [
+            (
+                "tab-width = 3\nrulers = [\n  80,\n  wide,\n]\n",
+                "Line 4: “wide” has to be in quotes",
+            ),
+            (
+                "tab-width = 3\nrulers = [80, 100\nfont = 'x'\n",
+                "Line 2: A comma or a closing bracket is missing",
+            ),
+            (
+                "tab-width = 3\nrulers = [\n  80,\n  100\n",
+                "Line 2: A closing bracket is missing",
+            ),
+        ] {
+            let (settings, problems) = parse(source);
+            assert_eq!(problems[0], problem);
+            assert_eq!(settings.tab_width, 3);
+        }
         assert_eq!(settings.tab_width, 3);
         assert_eq!(settings.rulers, [80, 100]);
         assert_eq!(settings.languages["go"].wrap, Some(Wrap::Window));
         assert!(!settings.languages.contains_key("rust"));
         assert_eq!(settings.file_types["*.conf"], "nginx");
+        let line_of = |path: &[&str]| Settings::line_of(source, path);
+        assert_eq!(line_of(&["file-types", "*.conf"]), Some(16));
+        assert_eq!(line_of(&["languages", "rust"]), Some(10));
 
         // Nothing is thrown away when a setting is changed from the window.
         settings.tab_width = 4;

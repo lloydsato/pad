@@ -2,7 +2,7 @@ name = "Groovy"
 extends = "java"
 extensions = ["groovy", "gradle", "gvy"]
 filenames = ["Jenkinsfile"]
-multiline_strings = ['"""', "'''"]
+multiline-strings = ['"""', "'''"]
 
 [words]
 keyword = "as def in trait"

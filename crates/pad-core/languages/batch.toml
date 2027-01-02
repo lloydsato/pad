@@ -1,11 +1,11 @@
 name = "Batch"
 extensions = ["bat", "cmd", "nt", "btm"]
 aliases = ["dosbatch", "winbatch"]
-ignore_case = true
+ignore-case = true
 strings = ['"']
-string_escape = "none"
-standard_rules = false
-line_comment = ["REM", "::"]
+string-escape = "none"
+standard-rules = false
+line-comment = ["REM", "::"]
 [words]
 keyword = "call choice cls cmd cmdextversion copy defined del do echo else endlocal equ erase errorlevel exist exit for geq goto gtr if in leq lss md mkdir move neq nul not off on pause popd pushd rd ren rename rmdir set setlocal shift start title type ver verify vol xcopy robocopy"
 [[rules]]

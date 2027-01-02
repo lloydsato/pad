@@ -33,7 +33,8 @@ cargo test --workspace
 Most tests of the app open real windows, without a screen: they type, click, drag and
 resize, and look at what comes out. Some of them wander about at random like someone who
 does not know what they are doing. When one of these fails it names its seed, and
-`SEED=17 cargo test wandering_about` does the same again.
+`SEED=17 cargo test wandering_about` does the same again. With another seed, the tests of
+the engine take other ways through odd texts too: `SEED=17 cargo test -p pad-core`.
 
 After every step a check goes over the whole window: nothing may be cut off, lie on top of
 something else, be squeezed, or be out of reach. `EVERY_WIDTH=1 cargo test sizes` does that

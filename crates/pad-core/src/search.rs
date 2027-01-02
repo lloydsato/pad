@@ -8,7 +8,7 @@ use std::{borrow::Cow, ops::Range};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{change::Edit, line_ending::LineEnding};
+use crate::{change::Edit, handwritten::pattern_problem, line_ending::LineEnding};
 
 /// How the text in the find field is read.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -371,17 +371,7 @@ fn any_line_ending(pattern: &str) -> String {
 
 /// Turns an error about a pattern into one short sentence.
 fn explain(error: &regex::Error) -> String {
-    let message = error.to_string();
-    let reason = message
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix("error: "))
-        .unwrap_or("this pattern is not valid");
-    let mut chars = reason.chars();
-    match chars.next() {
-        Some(first) => first.to_uppercase().chain(chars).collect(),
-        None => String::new(),
-    }
+    pattern_problem(&error.to_string())
 }
 
 fn hex(chars: &str, digits: Range<usize>) -> Option<(char, usize)> {
