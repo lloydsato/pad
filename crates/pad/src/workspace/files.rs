@@ -18,7 +18,7 @@ use pad_core::{
     storage::{self, SaveError},
 };
 
-use super::{Wish, Workspace, note_recent, restore::until_closed};
+use super::{Content, Wish, Workspace, note_recent, restore::until_closed};
 use crate::{
     buffer::Buffer,
     commands::{AppCommand as A, Do},
@@ -1238,6 +1238,20 @@ impl Workspace {
                 true,
                 cx,
             ),
+        }
+    }
+
+    /// Makes one side of a comparison like the other, in one place.
+    pub(super) fn take_side(&mut self, from: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Content::Compare(view)) = self.active_tab().map(|tab| tab.content.clone()) else {
+            return self.say("This is for comparisons", true, cx);
+        };
+        if !view.update(cx, |view, cx| view.take_side(from, window, cx)) {
+            self.say(
+                "There is no difference here that can be taken over",
+                true,
+                cx,
+            );
         }
     }
 

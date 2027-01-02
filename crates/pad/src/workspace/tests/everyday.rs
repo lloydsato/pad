@@ -375,3 +375,164 @@ fn submenus_open_beside_their_menu(cx: &mut TestAppContext) {
         bench.keys("escape escape escape");
     }
 }
+
+/// What each side of the page shows.
+fn sides(bench: &mut Bench) -> Vec<String> {
+    let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let name = |pane: &super::super::Pane| {
+            let tab = workspace.tab(pane.tab.expect("an empty side")).unwrap();
+            tab.spoken_name(cx)
+        };
+        workspace.panes.iter().map(name).collect()
+    };
+    bench.window.update(&mut bench.cx, look).unwrap()
+}
+
+#[gpui::test]
+fn a_comparison_has_one_place(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let comparison = "Saved file compared with main.rs";
+    bench.open("main.rs");
+    bench.run(A::CompareWithSaved);
+    bench.open("prose.md");
+    // Next to it comes the text it is about, and not the same once more.
+    bench.run(A::Tab(2));
+    assert_eq!(sides(&mut bench), [comparison]);
+    bench.run(A::SplitRight);
+    assert_eq!(sides(&mut bench), [comparison, "main.rs"]);
+    assert_eq!(bench.active_name(), "main.rs");
+    // Stepping through the tabs leaves it where it is.
+    let way: Vec<String> = (0..3)
+        .map(|_| {
+            bench.run(A::NextTab);
+            bench.active_name()
+        })
+        .collect();
+    assert_eq!(way, ["prose.md", "main.rs", "prose.md"]);
+    // Choosing its tab goes there.
+    bench.run(A::Tab(2));
+    assert_eq!(sides(&mut bench), [comparison, "prose.md"]);
+    bench.type_in("x");
+    assert!(bench.text().contains("xuse std::io"), "{}", bench.text());
+    bench.edit(Command::Undo);
+    // A side whose text is closed does not show it as well.
+    bench.run(A::OtherSide);
+    assert_eq!(bench.active_name(), "prose.md");
+    bench.run(A::CloseTab);
+    assert_eq!(sides(&mut bench), [comparison, "main.rs"]);
+    // Without the text there is nothing to compare, and nothing left at all.
+    bench.run(A::CloseTab);
+    assert_eq!(bench.names(), [""; 0]);
+}
+
+/// What the form for searching in files asks before it replaces.
+fn asked(bench: &mut Bench) -> (String, String) {
+    bench.wait(300);
+    bench.cx.pending_prompt().expect("there is no question")
+}
+
+/// How many matches are listed, and whether there are still more to come.
+fn listed(bench: &mut Bench) -> (usize, bool) {
+    let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+        let results = workspace.results.read(cx);
+        (results.matches(), results.is_running)
+    };
+    bench.window.update(&mut bench.cx, look).unwrap()
+}
+
+/// Nothing is replaced but what the form asks for, even if more is listed, or
+/// something else.
+#[gpui::test]
+fn replacing_in_files(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let files = bench.files.path().to_owned();
+    for name in ["a.txt", "b.md", "c.md"] {
+        fs::write(files.join(name), "a needle\nand a needle\n").unwrap();
+    }
+    let read = |name: &str| fs::read_to_string(files.join(name)).unwrap();
+    let (before, after) = ("a needle\nand a needle\n", "a pin\nand a pin\n");
+    bench.run(A::OpenPath(files.clone()));
+    bench.run(A::FindInFiles);
+    bench.type_in("needle");
+    bench.press("Find All");
+    bench.wait(300);
+    assert_eq!(found(&mut bench), ["a.txt", "b.md", "c.md"]);
+    // From now on it is only about some of them, and not looked for again. The
+    // switches come after the first field.
+    bench.keys("tab tab tab tab");
+    bench.type_in("pin");
+    bench.keys("tab");
+    bench.type_in("*.md");
+    bench.press("Replace All…");
+    let (title, about) = asked(&mut bench);
+    assert_eq!(title, "Replace 4 matches in 2 documents?");
+    assert!(about.starts_with("“needle” becomes “pin”. "), "{about}");
+    assert_eq!(found(&mut bench), ["b.md", "c.md"]);
+    bench.cx.simulate_prompt_answer("Cancel");
+    bench.wait(300);
+    assert_eq!(read("b.md"), before);
+
+    // Another list does not count, whatever is in it.
+    bench.open("c.md");
+    bench.run(A::Find);
+    bench.type_in("and");
+    bench.run(A::FindAll);
+    bench.wait(300);
+    assert_eq!(found(&mut bench), ["c.md"]);
+    bench.press("Replace All…");
+    assert_eq!(asked(&mut bench).0, "Replace 4 matches in 2 documents?");
+    bench.cx.simulate_prompt_answer("Replace All");
+    bench.wait(300);
+    assert_eq!(said(&mut bench).as_deref(), Some("Replaced 4 matches"));
+    // What is open can still be undone, and for the other there is a copy.
+    assert_eq!(bench.text(), after);
+    assert_eq!(
+        [read("a.txt"), read("b.md"), read("c.md")],
+        [before, after, before]
+    );
+    let older = |cx: &mut gpui::App| cx.state().versions.list(&files.join("b.md"));
+    let older = bench.cx.update(older);
+    assert_eq!(older.len(), 1);
+    assert_eq!(fs::read_to_string(&older[0].path).unwrap(), before);
+    bench.with_view(|view, window, cx| view.run(&Command::Undo, window, cx));
+    assert_eq!(bench.text(), before);
+}
+
+/// Only the last search fills the list, however many are going on.
+#[gpui::test(iterations = 20)]
+fn one_list_for_every_search(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    let files = bench.files.path().to_owned();
+    for index in 0..8 {
+        fs::write(files.join(format!("{index}.txt")), "needle needle").unwrap();
+    }
+    bench.run(A::OpenPath(files));
+    bench.note("one needle");
+    bench.run(A::Find);
+    bench.type_in("needle");
+    let steps = bench.cx.executor().rng().random_range(0..12);
+    bench.run(A::FindInFiles);
+    bench.type_in("needle");
+    let (window, cx) = (bench.window, &mut bench.cx);
+    let act = |cx: &mut TestAppContext, command: A| {
+        let action = Box::new(Do(command));
+        let act = |_: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>| {
+            window.dispatch_action(action, cx);
+        };
+        window.update(cx, act).unwrap();
+    };
+    // Each is asked for before the one before it is done.
+    cx.simulate_keystrokes(*window, "enter");
+    (0..steps).for_each(|_| {
+        cx.executor().tick();
+    });
+    act(cx, A::FindAll);
+    act(cx, A::FindAll);
+    bench.wait(500);
+    assert_eq!(listed(&mut bench), (1, false));
+    // The form is ready for the next one.
+    bench.run(A::FindInFiles);
+    bench.keys("enter");
+    bench.wait(300);
+    assert_eq!(listed(&mut bench), (16, false));
+}

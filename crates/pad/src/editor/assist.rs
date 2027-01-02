@@ -23,7 +23,7 @@ use crate::{
     macros::{self, Step},
     skin::ActiveSkin,
     state::AppState,
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
 };
 
 /// Something to write, offered below the caret.
@@ -34,6 +34,15 @@ struct Offer {
     ranges: Vec<Range<usize>>,
     /// The name and the text of a snippet, for which `text` is what to type.
     snippet: Option<(SharedString, String)>,
+}
+
+impl Offer {
+    fn spoken(&self) -> String {
+        match &self.snippet {
+            Some((name, _)) => format!("{}, {name}", self.text),
+            None => self.text.to_string(),
+        }
+    }
 }
 
 pub struct Offers {
@@ -610,10 +619,12 @@ impl EditorView {
             .max()
             .unwrap_or(0);
         let width = (longest as f32 * 8.0 + 44.0).clamp(180.0, 440.0);
-        let rows = offers.list.len().min(8) as f32;
+        let count = offers.list.len();
+        let rows = count.min(8) as f32;
+        let chosen = offers.list.get(offers.chosen).map(Offer::spoken);
         let list = uniform_list(
             "words",
-            offers.list.len(),
+            count,
             cx.processor(move |this: &mut Self, range: Range<usize>, _, cx| {
                 let skin = cx.skin();
                 let Some(offers) = &this.offers else {
@@ -637,8 +648,9 @@ impl EditorView {
                         div()
                             .id(index)
                             .role(Role::ListBoxOption)
-                            .named(offer.text.clone())
+                            .named(offer.spoken())
                             .aria_selected(is_chosen)
+                            .aria_position_in_set(index)
                             .flex()
                             .items_center()
                             .justify_between()
@@ -663,7 +675,7 @@ impl EditorView {
                                 window.prevent_default();
                                 cx.stop_propagation();
                             })
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_press(cx.listener(move |this, _, window, cx| {
                                 this.take_offer(index, window, cx);
                             }))
                             .into_any_element()
@@ -678,6 +690,7 @@ impl EditorView {
             .above_the_rest()
             .role(Role::ListBox)
             .named("Suggestions")
+            .aria_size_of_set(count)
             .occlude()
             .w(px(width))
             .p(px(5.0))
@@ -687,6 +700,13 @@ impl EditorView {
             .font(font)
             .text_size(px(13.0))
             .shadow(ui::floating(&skin))
+            // The keyboard stays in the text, so this has to be said.
+            .children(chosen.map(|chosen| {
+                div()
+                    .id("chosen")
+                    .absolute()
+                    .announces(format!("Suggestion: {chosen}"))
+            }))
             .child(list);
         let (view, start) = (cx.entity(), offers.word.start);
         let popup = ui::placed(popup, move |_, needed, room, cx| {

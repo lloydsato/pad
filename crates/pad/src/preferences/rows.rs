@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, FontWeight, IntoElement, PromptLevel, Role, SharedString, Window,
-    div, prelude::*, px,
+    AccessibleAction, AnyElement, App, Context, Div, FontWeight, IntoElement, MouseButton,
+    PromptLevel, Role, SharedString, Stateful, Window, div, prelude::*, px,
 };
 use pad_core::{
     LineEnding,
@@ -22,7 +22,7 @@ use crate::{
     question, scripts,
     skin::{ActiveSkin, Skin, hsla},
     state::{AppState, update_settings},
-    ui::{self, Named},
+    ui::{self, Named, Spoken},
 };
 
 type Change = Rc<dyn Fn(&mut Settings)>;
@@ -30,6 +30,8 @@ type Change = Rc<dyn Fn(&mut Settings)>;
 /// One setting: what it is, what it does, and what to change it with.
 pub struct Row {
     pub title: SharedString,
+    /// The same for those who do not see what is around it.
+    pub spoken: SharedString,
     pub about: SharedString,
     /// Other words someone may look for it with.
     words: &'static str,
@@ -40,8 +42,10 @@ pub struct Row {
 
 impl Row {
     fn new(title: impl Into<SharedString>, about: impl Into<SharedString>) -> Self {
+        let title = title.into();
         Self {
-            title: title.into(),
+            spoken: title.clone(),
+            title,
             about: about.into(),
             words: "",
             control: None,
@@ -54,8 +58,17 @@ impl Row {
         self
     }
 
-    fn control(mut self, control: impl IntoElement) -> Self {
+    /// Whoever listens is told about the setting when they get to this.
+    fn control(mut self, control: Stateful<Div>) -> Self {
+        let about = self.about.clone();
+        let control = control.when(!about.is_empty(), |this| this.aria_description(about));
         self.control = Some(control.into_any_element());
+        self
+    }
+
+    /// The same for several things, which have to say themselves what they do.
+    fn controls(mut self, controls: impl IntoElement) -> Self {
+        self.control = Some(controls.into_any_element());
         self
     }
 
@@ -75,6 +88,23 @@ impl Row {
         self
     }
 
+    /// One of a language. There is another one with the same title, for all of
+    /// them.
+    fn of_language(
+        title: &'static str,
+        language: &str,
+        control: Stateful<Div>,
+        put_back: Option<Change>,
+    ) -> Self {
+        let spoken = SharedString::from(format!("{title}, in {language}"));
+        let control = control.aria_label(spoken.clone());
+        Self {
+            spoken,
+            put_back,
+            ..Self::new(title, format!("In {language}")).controls(control)
+        }
+    }
+
     /// Whether every word of a question appears somewhere.
     pub fn matches(&self, query: &str) -> bool {
         let text = format!("{} {} {}", self.title, self.about, self.words).to_lowercase();
@@ -92,7 +122,7 @@ fn switch(
 ) -> Row {
     let is_on = get(&cx.settings());
     let control = ui::switch(title, title, is_on, cx)
-        .on_click(move |_, _, cx| update_settings(cx, |settings| set(settings, !is_on)));
+        .on_press(move |_, _, cx| update_settings(cx, |settings| set(settings, !is_on)));
     Row::new(title, about).control(control).usual(get, set, cx)
 }
 
@@ -113,61 +143,95 @@ fn choice<T: Clone + PartialEq + 'static>(
     Row::new(title, about).control(control).usual(get, set, cx)
 }
 
-/// A number with buttons to make it smaller and larger.
+/// What a number can be.
+#[derive(Clone, Copy)]
 struct Steps {
-    get: fn(&Settings) -> f32,
-    set: fn(&mut Settings, f32),
     step: f32,
     least: f32,
     most: f32,
     digits: usize,
 }
 
-fn number(title: &'static str, about: impl Into<SharedString>, steps: Steps, cx: &App) -> Row {
-    let Steps {
-        get,
-        set,
-        step,
-        least,
-        most,
-        digits,
-    } = steps;
+impl Steps {
+    /// Lands on round numbers, wherever it starts.
+    fn near(self, value: f32) -> f32 {
+        ((value / self.step).round() * self.step).clamp(self.least, self.most)
+    }
+}
+
+/// A number with buttons to make it smaller and larger.
+fn number(
+    title: &'static str,
+    about: impl Into<SharedString>,
+    steps: Steps,
+    get: fn(&Settings) -> f32,
+    set: fn(&mut Settings, f32),
+    cx: &App,
+) -> Row {
     let value = get(&cx.settings());
-    let text = format!("{value:.digits$}");
-    // Lands on round numbers, wherever it starts.
-    let next = move |by: f32| (((value / step) + by).round() * step).clamp(least, most);
-    let control = stepper(title, text, cx, move |is_more, cx| {
-        let value = next(if is_more { 1.0 } else { -1.0 });
+    let control = stepper(title, value, steps, cx, move |value, cx| {
         update_settings(cx, |settings| set(settings, value));
     });
     Row::new(title, about).control(control).usual(get, set, cx)
 }
 
+/// It is one stop for the keyboard, where the arrow keys change the number.
 fn stepper(
     label: &'static str,
-    text: String,
+    value: f32,
+    steps: Steps,
     cx: &App,
-    change: impl Fn(bool, &mut App) + 'static,
-) -> AnyElement {
+    set: impl Fn(f32, &mut App) + 'static,
+) -> Stateful<Div> {
     let skin = cx.skin();
-    let change = Rc::new(change);
-    let button = |icon: Icon, name: &str, is_more: bool| {
+    let ring = ui::outer_focus_ring(&skin, false);
+    let text = format!("{value:.0$}", steps.digits);
+    let set = Rc::new(set);
+    let by_value = set.clone();
+    let change = Rc::new(move |is_more: bool, cx: &mut App| {
+        let by = if is_more { steps.step } else { -steps.step };
+        set(steps.near(value + by), cx);
+    });
+    let button = |icon: Icon, name: &'static str, is_more: bool| {
         let change = change.clone();
-        ui::plain_button(
-            SharedString::from(format!("{label}-{name}")),
-            icon,
-            format!("{label}: {name}").into(),
-            30.0,
-            ui::Look::Quiet { is_on: false },
-            cx,
-        )
-        .on_click(move |_, _, cx| change(is_more, cx))
+        ui::icon_face(name, icon, 30.0, ui::Look::Quiet { is_on: false }, cx)
+            .known_as(format!("{label}: {name}").into())
+            .on_click(move |_, _, cx| change(is_more, cx))
     };
+    let asked = |is_more: bool| {
+        let change = change.clone();
+        move |_: Option<&accesskit::ActionData>, _: &mut Window, cx: &mut App| change(is_more, cx)
+    };
+    let by_key = change.clone();
     div()
         .id(label)
-        .role(Role::Group)
-        .named(label)
+        .role(Role::SpinButton)
+        .aria_label(label)
         .aria_value(text.clone())
+        .aria_numeric_value(value.into())
+        .aria_min_numeric_value(steps.least.into())
+        .aria_max_numeric_value(steps.most.into())
+        .aria_numeric_value_step(steps.step.into())
+        .tab_index(0)
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .on_mouse_down(MouseButton::Left, ui::keep_press)
+        .on_a11y_action(AccessibleAction::Increment, asked(true))
+        .on_a11y_action(AccessibleAction::Decrement, asked(false))
+        .on_a11y_action(AccessibleAction::SetValue, move |data, _, cx| {
+            if let Some(value) = ui::number_in(data) {
+                by_value(steps.near(value), cx);
+            }
+        })
+        .on_key_down(move |event, _, cx| {
+            let is_more = match event.keystroke.key.as_str() {
+                _ if event.keystroke.modifiers.modified() => return,
+                "up" | "right" => true,
+                "down" | "left" => false,
+                _ => return,
+            };
+            cx.stop_propagation();
+            by_key(is_more, cx);
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -186,9 +250,14 @@ fn stepper(
                 .child(text),
         )
         .child(button(Icon::Plus, "more", true))
-        .into_any_element()
 }
 
+const TAB_WIDTHS: Steps = Steps {
+    step: 1.0,
+    least: 1.0,
+    most: 16.0,
+    digits: 0,
+};
 const WRAPS: [(Wrap, &str); 3] = [
     (Wrap::Off, "Off"),
     (Wrap::Window, "At the window"),
@@ -257,7 +326,7 @@ impl Preferences {
                 .control(
                     ui::button("install-command", "Install “pad”", false, cx)
                         .h(px(32.0))
-                        .on_click(cx.listener(|this, _, _, cx| this.install_command(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.install_command(cx))),
                 ),
             );
         }
@@ -268,22 +337,24 @@ impl Preferences {
                 "A text file with everything that is set here, to edit, copy or share",
             )
             .words("toml config folder backup export import")
-            .control(
+            .controls(
                 div()
                     .flex()
                     .gap(px(8.0))
                     .child(
                         ui::button("show-folder", "Show Folder", false, cx)
+                            .aria_label("Show Folder with the settings")
                             .h(px(32.0))
-                            .on_click(move |_, _, cx| {
+                            .on_press(move |_, _, cx| {
                                 let _ = std::fs::create_dir_all(&folder);
                                 cx.open_with_system(&folder);
                             }),
                     )
                     .child(
                         ui::button("edit-settings", "Edit", false, cx)
+                            .aria_label("Edit the settings file")
                             .h(px(32.0))
-                            .on_click(|_, _, cx| {
+                            .on_press(|_, _, cx| {
                                 crate::workspace::act_in_front(AppCommand::OpenSettingsFile, cx);
                             }),
                     ),
@@ -300,7 +371,7 @@ impl Preferences {
         };
         let is_dark = cx.skin().is_dark;
         let follows = cx.settings().appearance == Appearance::System;
-        let follow = ui::switch("follow-system", system, follows, cx).on_click(move |_, _, cx| {
+        let follow = ui::switch("follow-system", system, follows, cx).on_press(move |_, _, cx| {
             update_settings(cx, |settings| {
                 settings.appearance = match (follows, is_dark) {
                     (false, _) => Appearance::System,
@@ -366,13 +437,13 @@ impl Preferences {
                 "Font size",
                 zoom,
                 Steps {
-                    get: |s| s.font_size,
-                    set: |s, value| s.font_size = value,
                     step: 0.5,
                     least: 6.0,
                     most: 72.0,
                     digits: 1,
                 },
+                |s| s.font_size,
+                |s, value| s.font_size = value,
                 cx,
             )
             .words("text bigger smaller zoom"),
@@ -380,13 +451,13 @@ impl Preferences {
                 "Line height",
                 "Room between lines, as a multiple of the font size",
                 Steps {
-                    get: |s| s.line_height,
-                    set: |s, value| s.line_height = value,
                     step: 0.05,
                     least: 1.0,
                     most: 3.0,
                     digits: 2,
                 },
+                |s| s.line_height,
+                |s, value| s.line_height = value,
                 cx,
             )
             .words("spacing leading"),
@@ -474,9 +545,8 @@ impl Preferences {
             .words("caret"),
             Row::new("Rulers", "Columns to draw a line at, separated by commas")
                 .words("80 characters wide edge")
-                .control(div().w(px(140.0)).child(ui::field_box(
+                .controls(div().w(px(140.0)).child(ui::field_box(
                     &self.rulers,
-                    "Rulers",
                     None,
                     None,
                     window,
@@ -512,13 +582,13 @@ impl Preferences {
                 "Column for wrapping",
                 "Break Long Lines uses it too. An .editorconfig file can set another one.",
                 Steps {
-                    get: |s| s.wrap_column as f32,
-                    set: |s, value| s.wrap_column = value as usize,
                     step: 1.0,
                     least: 20.0,
                     most: 1000.0,
                     digits: 0,
                 },
+                |s| s.wrap_column as f32,
+                |s, value| s.wrap_column = value as usize,
                 cx,
             )
             .words("80 characters width"),
@@ -534,14 +604,9 @@ impl Preferences {
             number(
                 "Width of a tab",
                 "How far one step of indentation goes",
-                Steps {
-                    get: |s| s.tab_width as f32,
-                    set: |s, value| s.tab_width = value as usize,
-                    step: 1.0,
-                    least: 1.0,
-                    most: 16.0,
-                    digits: 0,
-                },
+                TAB_WIDTHS,
+                |s| s.tab_width as f32,
+                |s, value| s.tab_width = value as usize,
                 cx,
             )
             .words("indentation size spaces"),
@@ -612,10 +677,9 @@ impl Preferences {
     }
 
     fn files(&self, cx: &mut Context<Self>) -> Vec<Row> {
-        let size = match self.versions_size {
-            Some(size) if size > 0 => format!("They take up {}.", palette::readable_size(size)),
-            _ => String::new(),
-        };
+        // Always about as long, so that nothing moves once it is known.
+        let size = self.versions_size.map(palette::readable_size);
+        let size = size.unwrap_or_else(|| "…".to_owned());
         let encoding = cx.settings().default_encoding();
         vec![
             switch(
@@ -628,13 +692,14 @@ impl Preferences {
             .words("backup history"),
             Row::new(
                 "Delete older versions",
-                format!("They are only on this computer, in Pad’s own folder. {size}"),
+                format!("They take up {size} in Pad’s own folder on this computer"),
             )
             .words("backup history clean privacy")
             .control(
                 ui::button("delete-versions", "Delete All…", false, cx)
+                    .aria_label("Delete All older versions…")
                     .h(px(32.0))
-                    .on_click(cx.listener(|this, _, window, cx| this.delete_versions(window, cx))),
+                    .on_press(cx.listener(|this, _, window, cx| this.delete_versions(window, cx))),
             ),
             switch(
                 "Remove blanks at line ends",
@@ -772,7 +837,7 @@ impl Preferences {
         current: &str,
         cx: &mut Context<Self>,
         choose: fn(&mut Self, String),
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let current = current.to_owned();
         let name = Self::language_name(&current, cx);
         self.select(id, label, name, cx, move |this, below, window, cx| {
@@ -830,19 +895,10 @@ impl Preferences {
         };
         let widths = {
             let change = change.clone();
-            stepper(
-                "Width of a tab here",
-                width.to_string(),
-                cx,
-                move |is_more, cx| {
-                    let next = if is_more {
-                        width + 1
-                    } else {
-                        width.saturating_sub(1)
-                    };
-                    change(cx, &move |own| own.tab_width = Some(next.clamp(1, 16)));
-                },
-            )
+            let set = move |width: f32, cx: &mut App| {
+                change(cx, &move |own| own.tab_width = Some(width as usize));
+            };
+            stepper("Width of a tab here", width as f32, TAB_WIDTHS, cx, set)
         };
         let put_back = |is_usual: bool, back: fn(&mut LanguageSettings)| -> Option<Change> {
             let id = id.clone();
@@ -917,26 +973,34 @@ impl Preferences {
                         this.language = id;
                     }),
                 ),
-            Row {
-                put_back: put_back(own.indent_with_tabs.is_none(), |own| {
-                    own.indent_with_tabs = None
+            Row::of_language(
+                "Indent with",
+                &name,
+                indent,
+                put_back(own.indent_with_tabs.is_none(), |own| {
+                    own.indent_with_tabs = None;
                 }),
-                ..Row::new("Indent with", format!("In {name}")).control(indent)
-            },
-            Row {
-                put_back: put_back(own.tab_width.is_none(), |own| own.tab_width = None),
-                ..Row::new("Width of a tab", format!("In {name}")).control(widths)
-            },
-            Row {
-                put_back: put_back(own.wrap.is_none(), |own| own.wrap = None),
-                ..Row::new("Wrap long lines", format!("In {name}")).control(wrap)
-            },
-            Row {
-                put_back: put_back(own.trim_trailing_blanks.is_none(), |own| {
+            ),
+            Row::of_language(
+                "Width of a tab",
+                &name,
+                widths,
+                put_back(own.tab_width.is_none(), |own| own.tab_width = None),
+            ),
+            Row::of_language(
+                "Wrap long lines",
+                &name,
+                wrap,
+                put_back(own.wrap.is_none(), |own| own.wrap = None),
+            ),
+            Row::of_language(
+                "Remove blanks at line ends",
+                &name,
+                trim,
+                put_back(own.trim_trailing_blanks.is_none(), |own| {
                     own.trim_trailing_blanks = None;
                 }),
-                ..Row::new("Remove blanks at line ends", format!("In {name}")).control(trim)
-            },
+            ),
         ]
     }
 
@@ -973,6 +1037,9 @@ impl Preferences {
             let name = Self::language_name(&language, cx);
             parts.push(
                 div()
+                    .id(("file-type", index))
+                    .role(Role::Group)
+                    .aria_label(format!("{pattern} is shown as {name}"))
                     .flex()
                     .flex_none()
                     .items_center()
@@ -999,7 +1066,7 @@ impl Preferences {
                             false,
                             cx,
                         )
-                        .on_click(move |_, _, cx| {
+                        .on_press(move |_, _, cx| {
                             update_settings(cx, |settings| {
                                 settings.file_types.remove(&gone);
                             });
@@ -1027,7 +1094,6 @@ impl Preferences {
                 .py(px(12.0))
                 .child(div().w(px(180.0)).child(ui::field_box(
                     &self.pattern,
-                    "File name or ending",
                     None,
                     None,
                     window,
@@ -1036,9 +1102,10 @@ impl Preferences {
                 .child(choose)
                 .child(
                     ui::button("add-type", "Add", false, cx)
+                        .aria_label("Add the file type")
                         .h(px(32.0))
-                        .when(!can_add, |this| this.opacity(0.5))
-                        .on_click(cx.listener(|this, _, window, cx| this.add_type(window, cx))),
+                        .in_use(can_add)
+                        .on_press(cx.listener(|this, _, window, cx| this.add_type(window, cx))),
                 )
                 .into_any_element(),
         );
@@ -1086,8 +1153,9 @@ impl Preferences {
         }
         parts.push(buttons(vec![
             ui::button("show-macros", "Show Folder", false, cx)
+                .aria_label("Show Folder with the macros")
                 .h(px(32.0))
-                .on_click(|_, _, cx| {
+                .on_press(|_, _, cx| {
                     let folder = macros::macros_folder(cx);
                     let _ = std::fs::create_dir_all(&folder);
                     cx.open_with_system(&folder);
@@ -1112,8 +1180,9 @@ impl Preferences {
         }
         let mut row = vec![
             ui::button("show-scripts", "Show Folder", false, cx)
+                .aria_label("Show Folder with the scripts")
                 .h(px(32.0))
-                .on_click(|_, window, cx| {
+                .on_press(|_, window, cx| {
                     window.dispatch_action(Box::new(Do(AppCommand::OpenScripts)), cx);
                 })
                 .into_any_element(),
@@ -1121,8 +1190,9 @@ impl Preferences {
         if cfg!(unix) {
             row.push(
                 ui::button("add-examples", "Add Examples", false, cx)
+                    .aria_label("Add Examples of scripts")
                     .h(px(32.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         match scripts::add_examples(cx) {
                             Ok(number) => this.say(
                                 format!(
@@ -1147,8 +1217,10 @@ impl Preferences {
     fn about(&self, skin: &Skin, cx: &mut Context<Self>) -> AnyElement {
         let languages = Self::language_choices(cx).len() - 1;
         let commands = crate::commands::catalog().len();
-        let line = |text: String| {
+        let line = |id: &'static str, text: String| {
             div()
+                .id(id)
+                .says(text.clone())
                 .text_color(skin.ink_soft)
                 .text_size(px(13.0))
                 .child(text)
@@ -1162,27 +1234,33 @@ impl Preferences {
             .child(crate::assets::logo(96.0))
             .child(
                 div()
+                    .id("name")
+                    .heads("Pad")
                     .pt(px(10.0))
                     .text_size(px(22.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child("Pad"),
             )
-            .child(line(format!("Version {}", env!("CARGO_PKG_VERSION"))))
-            .child(line(format!(
-                "{} languages, {} commands",
-                grouped(languages),
-                grouped(commands)
-            )))
+            .child(line(
+                "version",
+                format!("Version {}", env!("CARGO_PKG_VERSION")),
+            ))
+            .child(line(
+                "size",
+                format!(
+                    "{} languages, {} commands",
+                    grouped(languages),
+                    grouped(commands)
+                ),
+            ))
             .child(
                 div()
+                    .id("about")
+                    .says(ABOUT)
                     .pt(px(18.0))
                     .max_w(px(440.0))
                     .text_center()
-                    .child(
-                        "A fast, friendly text editor that anyone may use, study, share and \
-                         improve. Free software under the GNU General Public License, version 3 or \
-                         later.",
-                    ),
+                    .child(ABOUT),
             )
             .child(
                 div()
@@ -1192,27 +1270,26 @@ impl Preferences {
                     .child(
                         ui::button("website", "Pad on GitHub", false, cx)
                             .h(px(32.0))
-                            .on_click(|_, _, cx| cx.open_url(crate::WEBSITE)),
+                            .on_press(|_, _, cx| cx.open_url(crate::WEBSITE)),
                     )
                     .children(crate::licenses().map(|file| {
                         ui::button("licenses", "Licenses", false, cx)
                             .h(px(32.0))
-                            .on_click(move |_, _, cx| {
+                            .on_press(move |_, _, cx| {
                                 crate::workspace::open_files(vec![file.clone().into()], cx);
                             })
                     })),
             )
             .child(
                 div()
+                    .id("thanks")
+                    .says(THANKS)
                     .pt(px(22.0))
                     .max_w(px(480.0))
                     .text_center()
                     .text_size(px(12.0))
                     .text_color(skin.ink_soft)
-                    .child(
-                        "Drawn with GPUI from the makers of Zed. Code is set in JetBrains Mono, and \
-                         the icons are from Lucide.",
-                    ),
+                    .child(THANKS),
             )
             .into_any_element()
     }
@@ -1229,10 +1306,27 @@ impl Preferences {
         let width = ((room - 5.0 * GAP) / 6.0).floor().clamp(62.0, 90.0);
         let current = skin.name.clone();
         let themes: Vec<Theme> = cx.state().themes.iter().cloned().collect();
+        let count = themes.len();
+        let at = themes.iter().position(|theme| theme.name == *current);
+        let known = themes
+            .iter()
+            .map(|theme| (theme.name.clone(), theme.is_dark));
+        let known: Vec<(String, bool)> = known.collect();
+        let has_keyboard = ui::shows_focus(&self.themes, window);
         div()
             .id("themes")
             .role(Role::RadioGroup)
-            .named("Theme")
+            .aria_label("Theme")
+            .aria_size_of_set(count)
+            .track_focus(&self.themes)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_key_down(move |event, _, cx| {
+                if let Some(next) = ui::arrow_key(event, at, count) {
+                    cx.stop_propagation();
+                    let (name, is_dark) = &known[next];
+                    palette::choose_theme(name, *is_dark, cx);
+                }
+            })
             .flex()
             .flex_none()
             .flex_wrap()
@@ -1244,9 +1338,14 @@ impl Preferences {
             .px(px(TILE_RING))
             .pt(px(6.0))
             .pb(px(16.0))
-            .children(themes.into_iter().map(|theme| {
-                let is_on = theme.name == *current;
+            .children(themes.into_iter().enumerate().map(|(index, theme)| {
+                let is_on = Some(index) == at;
                 theme_tile(theme, is_on, width, skin)
+                    .aria_position_in_set(index)
+                    .when(is_on, |this| {
+                        this.aria_active_descendant()
+                            .when(has_keyboard, |this| this.shadow(ui::focus_ring(skin)))
+                    })
             }))
             .into_any_element()
     }
@@ -1265,8 +1364,15 @@ impl Preferences {
     }
 }
 
+const ABOUT: &str = "A fast, friendly text editor that anyone may use, study, share and improve. \
+                     Free software under the GNU General Public License, version 3 or later.";
+const THANKS: &str = "Drawn with GPUI from the makers of Zed. Code is set in JetBrains Mono, and \
+                      the icons are from Lucide.";
+
 fn heading(title: &'static str, skin: &Skin) -> AnyElement {
     div()
+        .id(title)
+        .heads(title)
         .flex_none()
         .pt(px(26.0))
         .text_size(px(15.0))
@@ -1277,19 +1383,24 @@ fn heading(title: &'static str, skin: &Skin) -> AnyElement {
 }
 
 fn explanation(text: impl Into<SharedString>, skin: &Skin) -> AnyElement {
+    let text = text.into();
     div()
+        .id("explanation")
+        .says(text.clone())
         .flex_none()
         .pt(px(4.0))
         .pb(px(14.0))
         .text_size(px(13.0))
         .line_height(px(19.0))
         .text_color(skin.ink_soft)
-        .child(text.into())
+        .child(text)
         .into_any_element()
 }
 
 fn nothing(text: &'static str, skin: &Skin) -> AnyElement {
     div()
+        .id("nothing")
+        .says(text)
         .flex()
         .flex_none()
         .items_center()
@@ -1318,7 +1429,7 @@ fn buttons(row: Vec<AnyElement>) -> AnyElement {
 const TILE_RING: f32 = 6.0;
 
 /// A small page in the colours of a theme.
-fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> AnyElement {
+fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> Stateful<Div> {
     use pad_core::syntax::Style;
     let c = &theme.colors;
     let of = |style| theme.look(style).color.map_or(hsla(c.ink), hsla);
@@ -1368,13 +1479,11 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> AnyElement 
         .child(page);
     let (name, is_dark) = (theme.name.clone(), theme.is_dark);
     let hover = skin.hover;
-    let ring = ui::focus_ring(skin);
     div()
         .id(SharedString::from(format!("theme-{name}")))
         .role(Role::RadioButton)
         .named(name.clone())
         .aria_toggled(is_on.into())
-        .tab_index(0)
         .group("theme")
         .flex()
         .flex_col()
@@ -1385,7 +1494,6 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> AnyElement 
         .m(px(-TILE_RING))
         .p(px(TILE_RING))
         .rounded(px(16.0))
-        .focus_visible(move |style| style.shadow(ring.clone()))
         .child(
             div()
                 .relative()
@@ -1415,6 +1523,5 @@ fn theme_tile(theme: Theme, is_on: bool, width: f32, skin: &Skin) -> AnyElement 
                 .when(is_on, |this| this.font_weight(FontWeight::SEMIBOLD))
                 .child(name.clone()),
         )
-        .on_click(move |_, _, cx| palette::choose_theme(&name, is_dark, cx))
-        .into_any_element()
+        .on_press(move |_, _, cx| palette::choose_theme(&name, is_dark, cx))
 }

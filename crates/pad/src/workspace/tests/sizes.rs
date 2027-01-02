@@ -92,9 +92,11 @@ impl Bench {
             true => opening.bottom() - place.bounds.bottom(),
             false => opening.top() - place.bounds.top(),
         };
-        self.scroll(window, opening.center(), by);
+        // In a narrow window a menu covers most of the one that it is from.
+        let pointer = opening.center() - point(opening.size.width * 0.3, px(0.0));
+        self.scroll(window, pointer, by);
         let places = self.places(window);
-        self.scroll(window, opening.center(), -by);
+        self.scroll(window, pointer, -by);
         // A list can have the same name as what it is in.
         let is_same = |found: &&Place| {
             let other = found.bounds.size - place.bounds.size;
@@ -113,7 +115,11 @@ impl Bench {
     fn tabs(&mut self) -> (BTreeSet<String>, Option<Bounds<Pixels>>) {
         let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
             let tabs = workspace.tabs.iter();
-            let names = tabs.clone().map(|tab| tab.name(cx).to_string()).collect();
+            let names = tabs.clone().flat_map(|tab| {
+                let close = format!("Close {}", tab.name(cx));
+                [tab.spoken_name(cx), close]
+            });
+            let names = names.collect();
             let active = workspace.active_tab().map(|tab| tab.id);
             let index = tabs.clone().position(|tab| Some(tab.id) == active);
             let strip = &workspace.tab_scroll;
@@ -122,13 +128,14 @@ impl Bench {
             (names, place, workspace.tabs_look, strip.offset().x)
         };
         let (names, active, look, offset) = self.window.update(&mut self.cx, look).unwrap();
-        let is_scrolled = match self.strip {
-            Some((before, was_at, was_scrolled)) if before == look => {
+        let window = self.window.into();
+        let is_scrolled = match self.strips.get(&window) {
+            Some(&(before, was_at, was_scrolled)) if before == look => {
                 was_scrolled || was_at != offset
             }
             _ => false,
         };
-        self.strip = Some((look, offset, is_scrolled));
+        self.strips.insert(window, (look, offset, is_scrolled));
         (names, active.filter(|_| !is_scrolled))
     }
 
@@ -150,11 +157,8 @@ impl Bench {
             |_: gpui::AnyView, window: &mut Window, _: &mut App| crate::frame::inset(window);
         let strip = self.cx.update_window(window, inset).unwrap().y + px(44.0);
         let is_main = window == self.window.into();
-        let is_tab = |place: &Place| {
-            let name = place.name.trim_start_matches("Close ");
-            let name = name.trim_end_matches(", unsaved changes");
-            is_main && place.bounds.top() < strip && tabs.contains(name)
-        };
+        let is_tab =
+            |place: &Place| is_main && place.bounds.top() < strip && tabs.contains(&*place.name);
         // Tabs may be scrolled away, unless they are the active one.
         let is_active =
             |place: &Place| active.is_some_and(|active| active.contains(&place.bounds.center()));
@@ -168,6 +172,7 @@ impl Bench {
         for place in &places {
             let (name, size) = (&place.name, place.bounds.size);
             if is_cut_at_a_side(place) && !may_be_cut(place) {
+                println!("cut off: {place:?}");
                 faults.insert(format!("“{name}” is cut off at a side"));
             }
             if size.width < px(place.least) - SLACK || size.height < px(14.0) {
@@ -181,25 +186,49 @@ impl Bench {
                 let is_over = both.width > SLACK && both.height > SLACK;
                 let is_meant = may_be_cut(one) && is_end(other);
                 if is_over && !is_meant && !is_inside(&a, &b) && !is_inside(&b, &a) {
+                    println!("on top of each other: {one:?} {other:?}");
                     let (one, other) = (&one.name, &other.name);
                     faults.insert(format!("“{one}” and “{other}” are on top of each other"));
                 }
             }
         }
-        // The last of what is cut off in each place that scrolls.
-        let mut cut: Vec<&Place> = places
+        // The first and the last of what is cut off in each place that scrolls.
+        let cut: Vec<&Place> = places
             .iter()
             .filter(|place| !is_text(place) && !is_tab(place))
             .filter(|place| is_cut_above_or_below(place))
             .collect();
-        cut.sort_by(|a, b| b.bounds.bottom().partial_cmp(&a.bounds.bottom()).unwrap());
-        let mut looked: Vec<Bounds<Pixels>> = Vec::new();
+        let mut ends: Vec<[&Place; 2]> = Vec::new();
         for place in cut {
-            if !looked.contains(&place.opening) {
-                looked.push(place.opening);
-                if !self.can_be_reached(window, place) {
-                    faults.insert(format!("“{}” cannot be reached", place.name));
-                }
+            let known = ends
+                .iter_mut()
+                .find(|[first, _]| first.opening == place.opening);
+            let Some([first, last]) = known else {
+                ends.push([place, place]);
+                continue;
+            };
+            if place.bounds.top() < first.bounds.top() {
+                *first = place;
+            }
+            if place.bounds.bottom() > last.bounds.bottom() {
+                *last = place;
+            }
+        }
+        for place in ends.iter().flatten() {
+            // Something else may have come in just now.
+            let found = (0..2).any(|_| {
+                let now = self.places(window);
+                let is_same = |now: &&Place| now.name == place.name;
+                let now = now.iter().rfind(is_same).unwrap_or(place);
+                !is_cut_above_or_below(now) || self.can_be_reached(window, now)
+            });
+            if !found {
+                faults.insert(format!("“{}” cannot be reached", place.name));
+            }
+        }
+        if !faults.is_empty() && std::env::var("SHOW").is_ok() {
+            for place in &places {
+                println!("    {place:?}");
             }
         }
         (faults, places)
@@ -265,8 +294,12 @@ impl Gallery {
 
     /// Looks at everything there is at all sizes.
     fn walk(&mut self, what: &str) {
+        self.walk_through(sizes(self.least), what);
+    }
+
+    fn walk_through(&mut self, sizes: impl IntoIterator<Item = (f32, f32)>, what: &str) {
         self.heights.clear();
-        for size in sizes(self.least) {
+        for size in sizes {
             self.look(size);
         }
         let faults = std::mem::take(&mut self.faults);
@@ -319,12 +352,14 @@ fn nothing_open(cx: &mut TestAppContext) {
     let mut bench = Bench::with_long_names(cx);
     Gallery::new(bench).walk("nothing open yet");
     bench = Bench::with_long_names(cx);
-    for name in [LONG, REPORT, JAPANESE, "main.rs", "data.json"] {
+    for name in [LONG, REPORT, JAPANESE, "main.rs", "data.json", "prose.md"] {
         bench.open(name);
         bench.run(A::CloseTab);
     }
     let mut gallery = Gallery::new(bench);
     gallery.walk("files that were open before");
+    let sizes = (300..480).map(|height| (900.0, height as f32));
+    gallery.walk_through(sizes, "files that were open before, in low windows");
     gallery.bench.run(A::ToggleSidebar);
     gallery.walk("files that were open before, without the sidebar");
 }
@@ -443,6 +478,28 @@ fn changes_by_another_app(cx: &mut TestAppContext) {
     gallery.bench.keys("enter");
     gallery.bench.wait(500);
     gallery.walk("changed by another app while searching in files");
+}
+
+/// With everything open that takes height from the texts.
+#[gpui::test]
+fn low_windows(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    bench.open(LONG);
+    bench.type_in("changed");
+    write_over(&mut bench, LONG);
+    bench.run(A::Replace);
+    bench.keys("shift-tab");
+    bench.type_in("name");
+    bench.press("Find All");
+    let heights = || (300..=700).rev().step_by(23).map(|height| height as f32);
+    let widths = [1400.0, 900.0, 640.0, 420.0];
+    let all = || widths.map(|width| heights().map(move |height| (width, height)));
+    let mut gallery = Gallery::new(bench);
+    gallery.walk_through(all().into_iter().flatten(), "a list below a text");
+    gallery.bench.run(A::SplitDown);
+    gallery.walk_through(all().into_iter().flatten(), "a list below two texts");
+    gallery.bench.run(A::CompareWithSaved);
+    gallery.walk_through(all().into_iter().flatten(), "a list below a comparison");
 }
 
 #[gpui::test]

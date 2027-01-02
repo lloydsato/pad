@@ -75,6 +75,15 @@ impl FrameRow {
         }
     }
 
+    /// The offsets that were laid out. In a very long row that is not all.
+    pub fn seen(&self) -> Range<usize> {
+        let mut parts = self.parts.iter().filter(|part| !part.range.is_empty());
+        let start = self.row.range.start;
+        let first = parts.next().map_or(start..start, |part| part.range.clone());
+        let end = parts.next_back().map_or(first.end, |part| part.range.end);
+        first.start..end
+    }
+
     /// The offset nearest to a distance from [`Frame::origin_x`].
     fn offset_at(&self, x: Pixels) -> usize {
         let index = self
@@ -273,6 +282,10 @@ impl Element for EditorElement {
             .update(cx, |view, cx| view.layout(bounds, window, cx));
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let text_hitbox = window.insert_hitbox(frame.text_bounds, HitboxBehavior::Normal);
+        if window.is_a11y_active() {
+            let view = &self.view;
+            view.update(cx, |view, cx| view.prepare_telling(&frame, window, cx));
+        }
         Prepared {
             frame,
             hitbox,
@@ -877,7 +890,7 @@ impl EditorView {
 
     /// How much wider a selection is where it goes on into the next line. The
     /// sign for the line ending fits in.
-    fn line_ending(&self) -> Pixels {
+    pub(super) fn line_ending(&self) -> Pixels {
         px(self.cell() as f32)
     }
 

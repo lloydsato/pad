@@ -1,8 +1,9 @@
 //! Changing shortcuts by pressing them.
 
+use accesskit::HasPopup;
 use gpui::{
-    Anchor, AnyElement, Context, FontWeight, IntoElement, Keystroke, Role, SharedString,
-    Subscription, Window, div, prelude::*, px,
+    Anchor, AnyElement, App, Context, Div, FontWeight, IntoElement, KeyDownEvent, Keystroke,
+    MouseButton, Role, SharedString, Stateful, Subscription, Window, div, point, prelude::*, px,
 };
 use pad_core::settings::Settings;
 
@@ -14,7 +15,7 @@ use crate::{
     scripts,
     skin::Skin,
     state::{AppState, update_settings},
-    ui::{self, Named},
+    ui::{self, Named, Spoken},
     workspace::reveal,
 };
 
@@ -36,9 +37,19 @@ pub struct Capture {
 }
 
 /// Something in the list.
+#[derive(Clone, Copy)]
 enum Part {
     Heading(&'static str),
     Command(&'static str),
+}
+
+impl Part {
+    fn height(&self) -> f32 {
+        match self {
+            Self::Heading(_) => HEADING,
+            Self::Command(_) => ROW,
+        }
+    }
 }
 
 fn is_changed(id: &str, settings: &Settings) -> bool {
@@ -65,14 +76,8 @@ impl Preferences {
             .collect()
     }
 
-    pub(super) fn shortcut_list(
-        &self,
-        query: &str,
-        skin: &Skin,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let side = super::side(window);
+    /// What is in the list, under the names of the groups.
+    fn listed(&self, query: &str, cx: &App) -> Vec<Part> {
         let matching = self.matching_commands(query, cx);
         let mut parts = Vec::new();
         let mut group = "";
@@ -86,25 +91,123 @@ impl Preferences {
             }
             parts.push(Part::Command(entry.id));
         }
+        parts
+    }
+
+    /// Goes to a command in the list.
+    fn choose_row(&mut self, parts: &[Part], row: usize, cx: &mut Context<Self>) {
+        let Part::Command(id) = parts[row] else {
+            return;
+        };
+        self.chosen = Some(id.to_owned());
+        let heights: Vec<f32> = parts.iter().map(Part::height).collect();
+        // The name of the group is good to see as well.
+        if row > 0 && matches!(parts[row - 1], Part::Heading(_)) {
+            ui::reveal_row(&self.scroll, &heights, row - 1);
+        }
+        ui::reveal_row(&self.scroll, &heights, row);
+        cx.notify();
+    }
+
+    /// The list has the keyboard now.
+    pub(super) fn enter_list(&mut self, window: &Window, cx: &mut Context<Self>) {
+        cx.notify();
+        // The mouse is at a row already.
+        if !window.last_input_was_keyboard() {
+            return;
+        }
+        let parts = self.listed(&self.query(cx), cx);
+        let chosen =
+            |part: &Part| matches!(part, Part::Command(id) if Some(*id) == self.chosen.as_deref());
+        let first = |part: &Part| matches!(part, Part::Command(_));
+        let row = parts.iter().position(chosen);
+        if let Some(row) = row.or_else(|| parts.iter().position(first)) {
+            self.choose_row(&parts, row, cx);
+        }
+    }
+
+    fn on_list_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = event.keystroke.key.as_str();
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        if matches!(key, "enter" | "space") {
+            cx.stop_propagation();
+            return self.open_menu_here(window, cx);
+        }
+        let parts = self.listed(&self.query(cx), cx);
+        let commands = parts
+            .iter()
+            .enumerate()
+            .filter_map(|(row, part)| match part {
+                Part::Command(id) => Some((row, *id)),
+                Part::Heading(_) => None,
+            });
+        let commands: Vec<(usize, &str)> = commands.collect();
+        let is_chosen = |(_, id): &(usize, &str)| Some(*id) == self.chosen.as_deref();
+        let at = commands.iter().position(is_chosen);
+        let page = (f32::from(self.scroll.bounds().size.height) / ROW) as usize;
+        let next = match key {
+            "pageup" => Some(at.unwrap_or_default().saturating_sub(page)),
+            "pagedown" => Some(at.unwrap_or_default() + page),
+            "left" | "right" => None,
+            _ => ui::arrow_key(event, at, commands.len()),
+        };
+        let Some(next) = next.map(|next| next.min(commands.len().saturating_sub(1))) else {
+            return;
+        };
+        cx.stop_propagation();
+        if let Some((row, _)) = commands.get(next) {
+            self.choose_row(&parts, *row, cx);
+        }
+    }
+
+    /// Opens the menu of the command that the keyboard is at.
+    pub(super) fn open_menu_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.chosen.clone() else {
+            return;
+        };
+        let parts = self.listed(&self.query(cx), cx);
+        let chosen = |part: &Part| matches!(part, Part::Command(other) if *other == id);
+        let Some(row) = parts.iter().position(chosen) else {
+            return;
+        };
+        let above: f32 = parts[..=row].iter().map(Part::height).sum();
+        let list = self.scroll.bounds();
+        let below = list.top() + self.scroll.offset().y + px(above);
+        let below = below.max(list.top()).min(list.bottom());
+        let position = point(list.left() + px(super::side(window)), below);
+        self.shortcut_menu(id, position, window, cx);
+    }
+
+    pub(super) fn shortcut_list(
+        &self,
+        query: &str,
+        skin: &Skin,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let side = super::side(window);
+        let parts = self.listed(query, cx);
         if parts.is_empty() {
+            let text = format!("No command has to do with “{query}”");
             return div()
+                .id("nothing")
+                .announces(text.clone())
                 .flex_1()
                 .px(px(side))
                 .pt(px(40.0))
                 .text_color(skin.ink_soft)
-                .child(format!("No command has to do with “{query}”"))
+                .child(text)
                 .into_any_element();
         }
-        let heights: Vec<f32> = parts
-            .iter()
-            .map(|part| match part {
-                Part::Heading(_) => HEADING,
-                Part::Command(_) => ROW,
-            })
-            .collect();
+        let has_keyboard = ui::shows_focus(&self.list, window);
+        let heights: Vec<f32> = parts.iter().map(Part::height).collect();
         let list = ui::long_list("shortcuts", &self.scroll, &heights, window, |index| {
             let row = match parts[index] {
                 Part::Heading(title) => div()
+                    .id(title)
+                    .heads(title)
                     .flex()
                     .items_end()
                     .h_full()
@@ -114,11 +217,26 @@ impl Preferences {
                     .text_color(skin.ink_soft)
                     .child(title)
                     .into_any_element(),
-                Part::Command(id) => self.shortcut_row(id.to_owned(), None, skin, cx),
+                Part::Command(id) => {
+                    let is_chosen = self.chosen.as_deref() == Some(id);
+                    self.shortcut(id, None, skin, cx)
+                        .role(Role::ListItem)
+                        .aria_position_in_set(index)
+                        .when(is_chosen, |this| {
+                            this.aria_active_descendant()
+                                .when(has_keyboard, |this| this.shadow(ui::focus_ring(skin)))
+                        })
+                        .into_any_element()
+                }
             };
             div().px(px(side)).h_full().child(row).into_any_element()
-        });
-        div()
+        })
+        .role(Role::List)
+        .aria_label("Shortcuts")
+        .aria_size_of_set(parts.len())
+        .track_focus(&self.list)
+        .on_key_down(cx.listener(Self::on_list_key));
+        ui::watches(div(), &self.page)
             .flex_1()
             .min_h_0()
             .w_full()
@@ -127,7 +245,7 @@ impl Preferences {
             .into_any_element()
     }
 
-    /// A command and its shortcuts. A click offers to change them.
+    /// A command and its shortcuts as a button, among other things on a page.
     pub(super) fn shortcut_row(
         &self,
         id: impl Into<String>,
@@ -135,6 +253,23 @@ impl Preferences {
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let ring = ui::focus_ring(skin);
+        self.shortcut(id, about, skin, cx)
+            .role(Role::Button)
+            .tab_index(0)
+            .focus_visible(move |style| style.shadow(ring.clone()))
+            .on_mouse_down(MouseButton::Left, ui::keep_press)
+            .into_any_element()
+    }
+
+    /// A command and its shortcuts. A click offers to change them.
+    fn shortcut(
+        &self,
+        id: impl Into<String>,
+        about: Option<String>,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let id = id.into();
         let settings = cx.settings();
         let keys = commands::keys_of(&id, &settings);
@@ -143,17 +278,16 @@ impl Preferences {
             .capture
             .as_ref()
             .is_some_and(|capture| capture.id == id);
-        let spoken: Vec<String> = keys
-            .iter()
-            .map(|keys| ui::readable_keys(keys).join(" "))
-            .collect();
-        let label = if spoken.is_empty() {
-            format!("{title}, no shortcut")
-        } else {
-            format!("{title}, {}", spoken.join(" or "))
+        let is_changed = is_changed(&id, &settings) && commands::find(&id).is_some();
+        let spoken: Vec<String> = keys.iter().map(|keys| ui::spoken_keys(keys)).collect();
+        let mut label = match spoken.is_empty() {
+            true => format!("{title}, no shortcut"),
+            false => format!("{title}, {}", spoken.join(" or ")),
         };
+        if is_changed {
+            label.push_str(", changed");
+        }
         let hover = skin.hover.opacity(0.6);
-        let ring = ui::focus_ring(skin);
         let shown = if is_waiting {
             div()
                 .text_color(skin.accent)
@@ -171,14 +305,15 @@ impl Preferences {
                 .gap(px(10.0))
                 .children(keys.iter().map(|keys| ui::key_caps(keys, skin)))
         };
-        let is_changed = is_changed(&id, &settings) && commands::find(&id).is_some();
         let has_menu = self.menu_for.as_ref() == Some(&id);
+        let this = cx.weak_entity();
         div()
             .id(SharedString::from(format!("shortcut-{id}")))
-            .role(Role::Button)
             .named(label)
-            .tab_index(0)
+            .when_some(about.clone(), |this, about| this.aria_description(about))
+            .fact(|node| node.set_has_popup(HasPopup::Menu))
             .group("shortcut")
+            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -190,12 +325,16 @@ impl Preferences {
             .when(is_waiting, |this| this.bg(skin.accent.opacity(0.1)))
             .when(has_menu, |this| this.bg(hover))
             .when(!is_waiting, |this| this.hover(move |style| style.bg(hover)))
-            .focus_visible(move |style| style.shadow(ring.clone()))
-            .on_click(
-                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                    this.shortcut_menu(id.clone(), event.position(), window, cx);
-                }),
-            )
+            .on_open(move |place, event, window, cx| {
+                let position = match event.is_keyboard() {
+                    true => place.bottom_left() + point(px(10.0), px(0.0)),
+                    false => event.position(),
+                };
+                let _ = this.update(cx, |this, cx| {
+                    this.chosen = Some(id.clone());
+                    this.shortcut_menu(id.clone(), position, window, cx);
+                });
+            })
             .child(
                 div()
                     .flex()
@@ -231,7 +370,6 @@ impl Preferences {
                 )
             })
             .child(shown)
-            .into_any_element()
     }
 
     fn shortcut_menu(
@@ -430,8 +568,7 @@ impl Preferences {
     ) -> Option<AnyElement> {
         let capture = self.capture.as_ref()?;
         let title = commands::title_of(&capture.id);
-        let keys = ui::readable_keys(&capture.keys).join(" ");
-        let (text, can_use) = match &capture.clash {
+        let tell = |keys: &str| match &capture.clash {
             _ if capture.problem.is_some() => (
                 capture.problem.clone().unwrap_or_default().to_string(),
                 false,
@@ -456,10 +593,19 @@ impl Preferences {
             ),
             None => (format!("{keys}, and then?"), false),
         };
+        let (text, can_use) = tell(&ui::readable_keys(&capture.keys).join(" "));
+        let (mut spoken, _) = tell(&ui::spoken_keys(&capture.keys));
+        if can_use {
+            // Every key is listened to, so nobody gets to the buttons with Tab.
+            let enter = ui::spoken_keys("enter");
+            spoken.push_str(&format!(
+                ". {enter} uses it here, Escape leaves it as it is."
+            ));
+        }
         let bar = div()
             .id("capture")
-            .role(Role::Status)
-            .named(text.clone())
+            .role(Role::Group)
+            .aria_label("New shortcut")
             .flex()
             .flex_none()
             .items_center()
@@ -468,18 +614,26 @@ impl Preferences {
             .px(px(side))
             .border_t_1()
             .border_color(skin.line)
-            .child(div().flex_1().min_w_0().child(text))
+            .child(
+                div()
+                    .id("what")
+                    .known_as(text.clone().into())
+                    .announces(spoken)
+                    .flex_1()
+                    .min_w_0()
+                    .child(text),
+            )
             .when(can_use, |this| {
                 this.child(
                     ui::button("use-shortcut", "Use It Here", true, cx)
                         .h(px(32.0))
-                        .on_click(cx.listener(|this, _, _, cx| this.use_shortcut(cx))),
+                        .on_press(cx.listener(|this, _, _, cx| this.use_shortcut(cx))),
                 )
             })
             .child(
                 ui::button("leave-shortcut", "Cancel", false, cx)
                     .h(px(32.0))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_press(cx.listener(|this, _, _, cx| {
                         this.capture = None;
                         cx.notify();
                     })),

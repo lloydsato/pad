@@ -6,11 +6,12 @@ mod shortcuts;
 
 use std::rc::Rc;
 
+use accesskit::Orientation;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
-    IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Subscription,
-    Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle, WindowOptions,
-    div, point, prelude::*, px, size,
+    AnyElement, App, AppContext, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
+    Subscription, Task, TitlebarOptions, Window, WindowBounds, WindowDecorations, WindowHandle,
+    WindowOptions, div, point, prelude::*, px, size,
 };
 use pad_core::command::Command;
 
@@ -25,7 +26,7 @@ use crate::{
     problems, scripts,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Rounding, Watched},
+    ui::{self, Named, Rounding, Spoken, Watched},
 };
 use rows::Row;
 use shortcuts::Capture;
@@ -108,6 +109,15 @@ pub struct Preferences {
     search: Entity<EditorView>,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    /// The names of the sections are one stop for the keyboard, and so are the
+    /// themes and the list of shortcuts.
+    sections: FocusHandle,
+    themes: FocusHandle,
+    list: FocusHandle,
+    /// The command in that list which the keyboard is at.
+    chosen: Option<String>,
+    page: FocusHandle,
+    parts: ui::Parts,
     picker: Option<(Entity<Picker>, Subscription)>,
     menu: Option<(Entity<Menu>, Subscription)>,
     grip: Grip,
@@ -134,8 +144,9 @@ pub struct Preferences {
 }
 
 impl Focusable for Preferences {
+    /// Where the keyboard is at first. Nothing shows it until a key is pressed.
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        self.sections.clone()
     }
 }
 
@@ -183,11 +194,22 @@ pub fn open(section: Section, cx: &mut App) {
 }
 
 impl Preferences {
+    #[cfg(test)]
+    pub fn has_keyboard(&self, window: &Window, cx: &App) -> bool {
+        self.focus.contains_focused(window, cx)
+    }
+
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = EditorView::field("Search settings", false, window, cx);
-        let pattern = EditorView::field("*.conf", true, window, cx);
-        let rulers = EditorView::field("80, 120", true, window, cx);
+        let search = EditorView::field("Search settings", "Search settings", false, window, cx);
+        let pattern = EditorView::field("File name or ending", "*.conf", true, window, cx);
+        let name = "Rulers: columns to draw a line at, separated by commas";
+        let rulers = EditorView::field(name, "80, 120", true, window, cx);
+        let stop = || cx.focus_handle().tab_stop(true);
+        let (sections, themes, list) = (stop(), stop(), stop());
         let subscriptions = vec![
+            cx.on_focus(&list, window, |this, window, cx| {
+                this.enter_list(window, cx)
+            }),
             cx.subscribe(&search, |this, _, event, cx| {
                 if matches!(event, ViewEvent::Edited) {
                     this.scroll.set_offset(point(px(0.0), px(0.0)));
@@ -210,7 +232,11 @@ impl Preferences {
             }),
             // A button that is gone once it was pressed takes the focus along.
             cx.on_focus_lost(window, |_, window, cx| {
-                cx.defer_in(window, |this, window, cx| window.focus(&this.focus, cx));
+                cx.defer_in(window, |this, window, cx| {
+                    if !this.parts.stay(window, cx) {
+                        window.focus(&this.sections, cx);
+                    }
+                });
             }),
             cx.observe_window_appearance(window, |_, window, cx| {
                 crate::state::apply_theme(window.appearance(), cx);
@@ -221,6 +247,12 @@ impl Preferences {
             search,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            sections,
+            themes,
+            list,
+            chosen: None,
+            page: cx.focus_handle(),
+            parts: ui::Parts::default(),
             picker: None,
             menu: None,
             grip: Grip::default(),
@@ -245,6 +277,8 @@ impl Preferences {
         self.capture = None;
         self.message = None;
         self.scroll.set_offset(point(px(0.0), px(0.0)));
+        // Where the keyboard was on one page means nothing on the next.
+        self.parts = ui::Parts::default();
         if !self.query(cx).is_empty() {
             self.search
                 .update(cx, |search, cx| search.set_text("", window, cx));
@@ -365,68 +399,120 @@ impl Preferences {
         cx.notify();
     }
 
+    /// Goes from the names of the sections to the search field, to the page and
+    /// around again.
+    fn go_to_part(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.picker.is_some() || self.menu.is_some() {
+            return;
+        }
+        let search = self.search.focus_handle(cx);
+        let parts = [self.sections.clone(), search, self.page.clone()];
+        let has_focus = |part: &FocusHandle| part.contains_focused(window, cx);
+        let here = parts.iter().position(has_focus);
+        let next = &parts[ui::next_part(here, back, parts.len())];
+        if *next == self.page {
+            ui::enter(next, window, cx);
+        } else {
+            window.focus(next, cx);
+        }
+    }
+
     // ----- drawing ----------------------------------------------------------------
 
-    fn navigation(&self, is_searching: bool, skin: &Skin, cx: &mut Context<Self>) -> AnyElement {
+    fn navigation(
+        &self,
+        is_searching: bool,
+        skin: &Skin,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let has_keyboard = ui::shows_focus(&self.sections, window);
         div()
             .id("navigation")
             .role(Role::TabList)
-            .named("Settings")
+            .aria_label("Settings")
+            .aria_size_of_set(Section::ALL.len())
+            .aria_orientation(Orientation::Vertical)
+            .track_focus(&self.sections)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let at = Section::ALL.iter().position(|it| *it == this.section);
+                if let Some(next) = ui::arrow_key(event, at, Section::ALL.len()) {
+                    cx.stop_propagation();
+                    this.show(Section::ALL[next], window, cx);
+                } else if matches!(event.keystroke.key.as_str(), "enter" | "space")
+                    && !event.keystroke.modifiers.modified()
+                {
+                    cx.stop_propagation();
+                    // What was found gives way to the section.
+                    this.show(this.section, window, cx);
+                    ui::enter(&this.page.clone(), window, cx);
+                }
+            }))
             .flex()
             .flex_col()
             .flex_none()
             .gap(px(2.0))
             .w(px(NAVIGATION))
             .px(px(12.0))
-            .children(Section::ALL.into_iter().map(|section| {
-                let is_on = self.section == section && !is_searching;
-                let ring = ui::focus_ring(skin);
-                let hover = skin.hover.opacity(0.6);
-                div()
-                    .id(section.title())
-                    .role(Role::Tab)
-                    .named(section.title())
-                    .aria_selected(is_on)
-                    .tab_index(0)
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .h(px(32.0))
-                    .px(px(10.0))
-                    .rounded(px(8.0))
-                    // What the app is comes last, a little apart.
-                    .when(section == Section::About, |this| this.mt(px(12.0)))
-                    .text_color(if is_on { skin.ink } else { skin.ink_soft })
-                    .when(is_on, |this| {
-                        this.bg(skin.hover).font_weight(FontWeight::SEMIBOLD)
-                    })
-                    .when(!is_on, |this| this.hover(move |style| style.bg(hover)))
-                    .focus_visible(move |style| style.shadow(ring.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show(section, window, cx);
-                    }))
-                    .child(
+            .children(
+                Section::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, section)| {
+                        let is_on = self.section == section && !is_searching;
+                        let ring = ui::focus_ring(skin);
+                        let hover = skin.hover.opacity(0.6);
                         div()
-                            .flex_none()
-                            .child(section.icon().show())
-                            .text_color(if is_on { skin.accent } else { skin.ink_soft }),
-                    )
-                    .child(section.title())
-            }))
+                            .id(section.title())
+                            .role(Role::Tab)
+                            .named(section.title())
+                            .aria_selected(is_on)
+                            .aria_position_in_set(index)
+                            .when(self.section == section, |this| {
+                                this.aria_active_descendant()
+                                    .when(has_keyboard, |this| this.shadow(ring))
+                            })
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .h(px(32.0))
+                            .px(px(10.0))
+                            .rounded(px(8.0))
+                            // What the app is comes last, a little apart.
+                            .when(section == Section::About, |this| this.mt(px(12.0)))
+                            .text_color(if is_on { skin.ink } else { skin.ink_soft })
+                            .when(is_on, |this| {
+                                this.bg(skin.hover).font_weight(FontWeight::SEMIBOLD)
+                            })
+                            .when(!is_on, |this| this.hover(move |style| style.bg(hover)))
+                            .on_press(cx.listener(move |this, _, window, cx| {
+                                this.show(section, window, cx);
+                            }))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .child(section.icon().show())
+                                    .text_color(if is_on { skin.accent } else { skin.ink_soft }),
+                            )
+                            .child(section.title())
+                    }),
+            )
             .into_any_element()
     }
 
     fn row(&self, row: Row, is_last: bool, skin: &Skin, cx: &App) -> AnyElement {
         let put_back = row.put_back.map(|put_back| {
             ui::icon_button(
-                SharedString::from(format!("put-back-{}", row.title)),
+                SharedString::from(format!("put-back-{}", row.spoken)),
                 Icon::Restore,
                 "Back to the usual setting",
                 24.0,
                 false,
                 cx,
             )
-            .on_click(move |_, _, cx| {
+            .aria_label(format!("{}: back to the usual setting", row.spoken))
+            .on_press(move |_, _, cx| {
                 crate::state::update_settings(cx, |settings| put_back(settings));
             })
         });
@@ -488,6 +574,8 @@ impl Preferences {
         let skin = cx.skin();
         let heading = |title: &'static str| {
             div()
+                .id(title)
+                .heads(title)
                 .flex_none()
                 .pt(px(18.0))
                 .pb(px(2.0))
@@ -514,11 +602,14 @@ impl Preferences {
             }
         }
         if parts.is_empty() {
+            let text = format!("No setting has to do with “{query}”");
             parts.push(
                 div()
+                    .id("nothing")
+                    .announces(text.clone())
                     .pt(px(40.0))
                     .text_color(skin.ink_soft)
-                    .child(format!("No setting has to do with “{query}”"))
+                    .child(text)
                     .into_any_element(),
             );
         }
@@ -543,8 +634,9 @@ impl Preferences {
         } else {
             self.found(&query, window, cx)
         };
-        div()
-            .id("settings")
+        self.parts.follow(&self.scroll, window, cx);
+        let parts = self.parts.of(parts, cx);
+        ui::watches(div().id("settings"), &self.page)
             .flex()
             .flex_col()
             .flex_1()
@@ -566,11 +658,9 @@ impl Preferences {
         value: impl Into<SharedString>,
         cx: &mut Context<Self>,
         open: impl Fn(&mut Self, Bounds<Pixels>, &mut Window, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let open = cx.listener(move |this, bounds, window, cx| open(this, *bounds, window, cx));
-        ui::drop_down(id, label, value, None, cx, open)
-            .w(px(200.0))
-            .into_any_element()
+        ui::drop_down(id, label, value, None, cx, open).w(px(200.0))
     }
 }
 
@@ -586,7 +676,7 @@ impl Render for Preferences {
         let contents = self.contents(window, cx);
         let buttons = frame::has_own_buttons(window).then(|| {
             let close = ui::icon_button("close-settings", Icon::Close, "Close", 28.0, false, cx);
-            frame::pressable(close).on_click(|_, window, _| window.remove_window())
+            frame::pressable(close).on_press(|_, window, _| window.remove_window())
         });
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
         let side = side(window);
@@ -608,7 +698,7 @@ impl Render for Preferences {
             .child(
                 div()
                     .id("title")
-                    .role(Role::Heading)
+                    .heads(title)
                     .flex_none()
                     .text_size(px(20.0))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -617,7 +707,6 @@ impl Render for Preferences {
             .child(
                 frame::pressable(div().w(px(220.0)).min_w(px(110.0))).child(ui::field_box(
                     &self.search,
-                    "Search settings",
                     Some(icon.into_any_element()),
                     None,
                     window,
@@ -627,7 +716,7 @@ impl Render for Preferences {
         let message = self.message.clone().map(|(text, failed)| {
             div()
                 .id("message")
-                .role(Role::Status)
+                .announces(text.clone())
                 .flex()
                 .flex_none()
                 .items_center()
@@ -653,6 +742,11 @@ impl Render for Preferences {
                         let focus = this.search.focus_handle(cx);
                         window.focus(&focus, cx);
                     }
+                    AppCommand::NextPart => this.go_to_part(false, window, cx),
+                    AppCommand::PreviousPart => this.go_to_part(true, window, cx),
+                    AppCommand::OpenMenu if this.list.is_focused(window) => {
+                        this.open_menu_here(window, cx);
+                    }
                     _ => cx.propagate(),
                 }),
             )
@@ -675,7 +769,7 @@ impl Render for Preferences {
                     .flex_col()
                     .flex_none()
                     .child(self.grip.bar(div().flex_none().h(px(48.0)).w_full()))
-                    .child(self.navigation(is_searching, &skin, cx)),
+                    .child(self.navigation(is_searching, &skin, window, cx)),
             )
             .child(
                 div()

@@ -13,10 +13,10 @@ use pad_core::{command::Command, fuzzy};
 
 use crate::{
     assets::Icon,
-    editor::{EditorView, Run, ViewEvent},
+    editor::{Chosen, EditorView, Run, ViewEvent},
     menu::Closed,
     skin::ActiveSkin,
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
 };
 
 const ROW: f32 = 28.0;
@@ -32,6 +32,13 @@ pub struct Choice {
 }
 
 impl Choice {
+    fn spoken(&self) -> SharedString {
+        match self.detail.is_empty() {
+            true => self.title.clone(),
+            false => format!("{}, {}", self.title, self.detail).into(),
+        }
+    }
+
     pub fn new(title: impl Into<SharedString>) -> Self {
         Self {
             title: title.into(),
@@ -105,7 +112,7 @@ impl Picker {
         cx: &mut App,
     ) -> Entity<Self> {
         let previous = window.focused(cx);
-        let field = EditorView::field("Type to narrow down", false, window, cx);
+        let field = EditorView::field(opening.label, "Type to narrow down", false, window, cx);
         let picker = cx.new(|cx: &mut Context<Self>| {
             let subscriptions = vec![
                 cx.subscribe_in(&field, window, |this: &mut Self, _, event, _, cx| {
@@ -225,7 +232,8 @@ impl Picker {
         div()
             .id(row)
             .role(Role::ListBoxOption)
-            .named(choice.title.clone())
+            .aria_position_in_set(row)
+            .named(choice.spoken())
             .aria_selected(is_chosen)
             .flex()
             .items_center()
@@ -271,7 +279,7 @@ impl Picker {
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _, window, cx| this.choose(row, window, cx)))
+            .on_press(cx.listener(move |this, _, window, cx| this.choose(row, window, cx)))
     }
 }
 
@@ -289,12 +297,20 @@ impl Render for Picker {
         )
         .track_scroll(&self.scroll)
         .h(px(total.min(10) as f32 * ROW));
+        let chosen = self.shown.get(self.chosen).map(|(index, _)| Chosen {
+            name: self.choices[*index].spoken(),
+            place: self.chosen,
+            count: total,
+            bounds: ui::row_bounds(&self.scroll, self.chosen, ROW),
+        });
+        self.field.update(cx, |field, _| field.chosen = chosen);
         let has_many = self.choices.len() > 10;
         let icon = Icon::Search.sized(15.0).text_color(skin.ink_soft);
         let panel = div()
             .id("picker")
             .role(Role::Dialog)
-            .named(self.label)
+            .aria_label(self.label)
+            .fact(|node| node.set_modal())
             .key_context(ui::IN_POPUP)
             .occlude()
             .flex()
@@ -322,7 +338,6 @@ impl Render for Picker {
                     })
                     .child(ui::field_box(
                         &self.field,
-                        self.label,
                         Some(icon.into_any_element()),
                         None,
                         window,
@@ -338,6 +353,8 @@ impl Render for Picker {
                         .justify_center()
                         .h(px(56.0))
                         .text_color(skin.ink_soft)
+                        .id("nothing")
+                        .announces("Nothing has a name like that")
                         .child("Nothing has a name like that"),
                 )
             })
@@ -346,7 +363,8 @@ impl Render for Picker {
                     div()
                         .id("choices-box")
                         .role(Role::ListBox)
-                        .named(self.label)
+                        .aria_label("Choices")
+                        .aria_size_of_set(total)
                         .pb(px(PAD))
                         .child(list),
                 )

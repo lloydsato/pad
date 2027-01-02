@@ -16,8 +16,10 @@ use ignore::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    Text,
     encoding::{Encoding, looks_binary},
     search::{Finder, Template},
+    storage::{self, Known, Versions},
 };
 
 /// Where to look.
@@ -195,7 +197,7 @@ pub fn search(
             },
         };
         searched.fetch_add(1, Ordering::Relaxed);
-        match search_text(finder, &text, MATCH_LIMIT - total) {
+        match search_text(finder, &text, MATCH_LIMIT - total, cancelled) {
             Ok(lines) if lines.is_empty() => {}
             Ok(lines) => {
                 let count: usize = lines.iter().map(|line| line.ranges.len()).sum();
@@ -221,9 +223,43 @@ pub fn search(
     }
 }
 
+/// Searches texts that are open. Gives the lines that match for each of them.
+pub fn search_texts(
+    texts: &[Text],
+    finder: &Finder,
+    cancelled: &AtomicBool,
+) -> (Vec<Vec<MatchingLine>>, Summary) {
+    let mut summary = Summary::default();
+    let mut look = |text: &Text| {
+        let room = MATCH_LIMIT - summary.matches;
+        if room == 0 || cancelled.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        summary.files_searched += 1;
+        let found = search_text(finder, &text.to_string(), room, cancelled);
+        let lines = found.unwrap_or_else(|message| {
+            summary.problem.get_or_insert(message);
+            Vec::new()
+        });
+        summary.files_matched += usize::from(!lines.is_empty());
+        let counts = lines.iter().map(|line| line.ranges.len());
+        summary.matches += counts.sum::<usize>();
+        lines
+    };
+    let lines = texts.iter().map(&mut look).collect();
+    summary.is_partial = summary.matches >= MATCH_LIMIT;
+    (lines, summary)
+}
+
 /// The lines of one text that match.
-pub fn search_text(finder: &Finder, text: &str, limit: usize) -> Result<Vec<MatchingLine>, String> {
-    let found = finder.find_all(text, 0..text.len(), limit, &|| false)?;
+fn search_text(
+    finder: &Finder,
+    text: &str,
+    limit: usize,
+    cancelled: &AtomicBool,
+) -> Result<Vec<MatchingLine>, String> {
+    let is_cancelled = || cancelled.load(Ordering::Relaxed);
+    let found = finder.find_all(text, 0..text.len(), limit, &is_cancelled)?;
     let mut lines: Vec<MatchingLine> = Vec::new();
     let bytes = text.as_bytes();
     // Counts line endings from one match to the next.
@@ -277,20 +313,27 @@ pub fn search_text(finder: &Finder, text: &str, limit: usize) -> Result<Vec<Matc
 
 /// Replaces every match in a file on disk, keeping its encoding and line
 /// endings. Returns how many there were.
+///
+/// With `versions`, how the file was is kept among them. It is left alone if
+/// that does not work, because there would be no way back.
 pub fn replace_in_file(
     path: &Path,
     finder: &Finder,
     with: &str,
-    preserve_case: bool,
+    versions: Option<&Versions>,
 ) -> Result<usize, String> {
-    use crate::{change::Transaction, document::Document, storage};
+    use crate::{change::Transaction, document::Document};
     let loaded = storage::load(path, None).map_err(|error| storage::explain(&error))?;
     if loaded.is_binary || loaded.has_errors {
         return Err("This does not look like text".to_owned());
     }
+    let known = Known {
+        stamp: loaded.stamp,
+        text: loaded.text.clone(),
+    };
     let mut text = loaded.text;
     let line_ending = text.line_endings().dominant().unwrap_or_default();
-    let template = Template::new(with, finder.query().mode, preserve_case, line_ending);
+    let template = Template::new(with, finder.query().mode, false, line_ending);
     let content = text.to_string();
     let edits = finder.replace_all(&content, &[0..content.len()], &template)?;
     let count = edits.len();
@@ -300,7 +343,16 @@ pub fn replace_in_file(
     Transaction::new(edits).apply(&mut text);
     let mut document = Document::plain(text);
     document.opened_as(loaded.encoding);
-    storage::save(path, &document.save_point()).map_err(|error| error.to_string())?;
+    if let Some(versions) = versions {
+        versions.keep(path).map_err(|error| {
+            let problem = storage::explain(&error);
+            format!("An older version of it could not be kept. {problem}")
+        })?;
+    }
+    known
+        .check(path, loaded.encoding)
+        .and_then(|()| storage::save(path, &document.save_point()))
+        .map_err(|error| error.to_string())?;
     Ok(count)
 }
 
@@ -425,7 +477,7 @@ mod tests {
     fn long_lines_are_cut_down_to_the_match() {
         let finder = Finder::new(&Query::text("needle")).unwrap();
         let text = format!("{}needle{}needle", "é".repeat(400), "x".repeat(900));
-        let lines = search_text(&finder, &text, 100).unwrap();
+        let lines = search_text(&finder, &text, 100, &AtomicBool::new(false)).unwrap();
         assert_eq!(lines.len(), 1);
         assert!(lines[0].text.len() < 300);
         assert_eq!(&lines[0].text[lines[0].ranges[0].clone()], "needle");
@@ -437,15 +489,59 @@ mod tests {
         let folder = folder();
         let finder = Finder::new(&Query::regex(r"(\w+)\(needle\)")).unwrap();
         let path = folder.path().join("src/a.rs");
-        assert_eq!(replace_in_file(&path, &finder, "x\\n$1", false), Ok(1));
+        assert_eq!(replace_in_file(&path, &finder, "x\\n$1", None), Ok(1));
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "fn needle() {}\r\n\r\n  x\r\nneedle\r\n"
         );
         let finder = Finder::new(&Query::text("needle")).unwrap();
         let latin = folder.path().join("src/latin.txt");
-        replace_in_file(&latin, &finder, "é", false).unwrap();
+        replace_in_file(&latin, &finder, "é", None).unwrap();
         assert_eq!(fs::read(&latin).unwrap(), b"caf\xe9 \xe9");
+    }
+
+    #[test]
+    fn nothing_is_replaced_without_a_way_back() {
+        let folder = folder();
+        let path = folder.path().join("src/deep/b.txt");
+        let finder = Finder::new(&Query::text("needle")).unwrap();
+        let replace = |versions: &Versions| replace_in_file(&path, &finder, "pin", Some(versions));
+        // There is a file where the folder for the versions would be.
+        let blocked = Versions::new(folder.path().join("src/a.rs/versions"));
+        let problem = replace(&blocked).unwrap_err();
+        assert!(problem.starts_with("An older version"), "{problem}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), "no\nneedle");
+
+        let versions = Versions::new(folder.path().join("versions"));
+        assert_eq!(replace(&versions), Ok(1));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "no\npin");
+        let kept = versions.list(&path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(fs::read_to_string(&kept[0].path).unwrap(), "no\nneedle");
+    }
+
+    #[test]
+    fn texts_are_searched_one_after_the_other() {
+        let texts = ["needle", "nothing", "a needle\na needle and a needle"].map(Text::from);
+        let finder = Finder::new(&Query::text("needle")).unwrap();
+        let (lines, summary) = search_texts(&texts, &finder, &AtomicBool::new(false));
+        let counts: Vec<usize> = lines.iter().map(Vec::len).collect();
+        assert_eq!(counts, [1, 0, 2]);
+        assert_eq!(
+            (summary.files_searched, summary.files_matched),
+            (3, 2),
+            "{summary:?}"
+        );
+        assert_eq!((summary.matches, summary.is_partial), (4, false));
+        // Not one after it was stopped.
+        let (lines, summary) = search_texts(&texts, &finder, &AtomicBool::new(true));
+        assert_eq!((lines.len(), summary.files_searched), (3, 0));
+
+        let many = Text::from("x ".repeat(MATCH_LIMIT + 5));
+        let finder = Finder::new(&Query::text("x")).unwrap();
+        let (_, summary) = search_texts(&[many.clone(), many], &finder, &AtomicBool::new(false));
+        assert_eq!((summary.matches, summary.is_partial), (MATCH_LIMIT, true));
+        assert_eq!(summary.files_searched, 1);
     }
 
     #[test]

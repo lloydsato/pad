@@ -1,7 +1,7 @@
 //! The whole app, used the way a person would, but without a screen. What runs
 //! in the background is put in another order each time, which is how races show.
 
-use std::{fs, time::Duration};
+use std::{collections::HashMap, fs, time::Duration};
 
 use gpui::{
     Action, AnyWindowHandle, Bounds, Modifiers, MouseButton, TestAppContext, WindowHandle, point,
@@ -18,7 +18,9 @@ use crate::{
 };
 
 mod everyday;
+mod keyboard;
 mod sizes;
+mod spoken;
 
 const CODE: &str = "use std::io;\n\n/// Says hello.\nfn main() {\n\tlet name = \"Zoë 👋🏽\";\n\tif name.is_empty() {\n\t\treturn;\n\t}\n\tprintln!(\"{name} {}\", 1 + 2);\n}\n\nstruct Note {\n    title: String,\n}\n";
 const TABLE: &str = "name,count,price\r\napples,3,1.50\r\n\"pears, ripe\",12,0.75\r\n";
@@ -31,9 +33,9 @@ struct Bench {
     window: WindowHandle<Workspace>,
     files: Rc<TempDir>,
     home: Rc<TempDir>,
-    /// What the strip of tabs looked like when it was last looked at, how far
-    /// it was scrolled, and whether that was done by hand.
-    strip: Option<(u64, Pixels, bool)>,
+    /// What the strip of tabs in each window looked like when it was last
+    /// looked at, how far it was scrolled, and whether that was done by hand.
+    strips: HashMap<AnyWindowHandle, (u64, Pixels, bool)>,
 }
 
 impl Bench {
@@ -63,13 +65,38 @@ impl Bench {
         });
         cx.run_until_parked();
         let window = cx.update(|cx| open_windows(cx)[0]);
-        Self {
+        let mut bench = Self {
             cx: cx.clone(),
             window,
             files,
             home,
-            strip: None,
+            strips: HashMap::new(),
+        };
+        bench.bring_to_front(window.into());
+        bench
+    }
+
+    /// The system does it for a new window and for one that is clicked, but the
+    /// test platform does not.
+    fn bring_to_front(&mut self, window: AnyWindowHandle) {
+        let activate = |_: gpui::AnyView, window: &mut Window, _: &mut App| {
+            let is_behind = !window.is_window_active();
+            if is_behind {
+                window.activate_window();
+            }
+            is_behind
+        };
+        if self.cx.update_window(window, activate).unwrap() {
+            self.settle();
         }
+    }
+
+    fn open_settings(&mut self, section: Section) -> AnyWindowHandle {
+        self.cx.update(|cx| crate::preferences::open(section, cx));
+        self.settle();
+        let window = self.settings_window().expect("no settings window").into();
+        self.bring_to_front(window);
+        window
     }
 
     /// Ends the app and starts it again.
@@ -170,7 +197,9 @@ impl Bench {
         let mut names = crate::ui::names::all();
         let first = pick(names.len().max(1));
         names.rotate_left(first);
-        names.retain(|name| name != "Quit Pad");
+        // The test platform has no windows that can be made small or large.
+        let left_out = ["Quit Pad", "Minimize", "Maximize", "Restore"];
+        names.retain(|name| !left_out.contains(&&**name));
         let shown = |name: &String| Some((self.place_of(name, window)?, name.clone()));
         if let Some((place, name)) = names.iter().find_map(shown) {
             println!("press {name}");
@@ -308,6 +337,13 @@ impl Bench {
                 assert!(workspace.tabs.iter().filter(|tab| tab.is_preview).count() <= 1);
                 assert!((1..=2).contains(&workspace.panes.len()));
                 assert!(workspace.active_pane < workspace.panes.len());
+                if let [first, second] = workspace.panes.as_slice()
+                    && first.tab == second.tab
+                {
+                    let tab = first.tab.and_then(|id| workspace.tab(id));
+                    let is_text = tab.is_some_and(|tab| tab.buffer().is_some());
+                    assert!(is_text, "a comparison on both sides");
+                }
                 for pane in &workspace.panes {
                     assert_eq!(pane.tab.is_none(), ids.is_empty(), "an empty side");
                     assert!(pane.tab.is_none_or(|tab| ids.contains(&tab)));
@@ -1401,16 +1437,24 @@ impl Bench {
 fn the_settings_window_shows_everything(cx: &mut TestAppContext) {
     let mut bench = Bench::new(cx);
     for section in Section::ALL {
-        bench.cx.update(|cx| crate::preferences::open(section, cx));
-        bench.settle();
+        bench.open_settings(section);
     }
-    let settings = bench.settings_window().expect("no settings window");
+    let settings = bench.open_settings(Section::General);
     for text in ["tab", "line end", "nothing like this", ""] {
-        bench.keys_in(settings.into(), "ctrl-a cmd-a backspace");
-        bench.cx.simulate_input(settings.into(), text);
+        bench.keys_in(settings, "ctrl-a cmd-a backspace");
+        bench.cx.simulate_input(settings, text);
     }
     for _ in 0..40 {
-        bench.keys_in(settings.into(), "tab space escape");
+        // One of the buttons closes the window where the app draws it itself.
+        let settings = match bench.settings_window() {
+            Some(window) => window.into(),
+            None => bench.open_settings(Section::Editor),
+        };
+        bench.keys_in(settings, "tab");
+        bench.keys_in(settings, "space");
+        if bench.cx.windows().contains(&settings) {
+            bench.keys_in(settings, "escape");
+        }
     }
 }
 
@@ -1418,9 +1462,10 @@ fn the_settings_window_shows_everything(cx: &mut TestAppContext) {
 /// once.
 fn wander_in_settings(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
     const KEYS: &str = "escape enter tab tab shift-tab up down left right space backspace delete \
-        ctrl-a cmd-a ctrl-shift-j cmd-shift-j ctrl-k f6";
+        home end pagedown ctrl-a cmd-a ctrl-shift-j cmd-shift-j ctrl-k f6 shift-f6 menu ctrl-enter";
     const TYPED: [&str; 8] = ["a", "tab", "line", "80, 100", "*.log", "é", "3", ","];
     let keys: Vec<&str> = KEYS.split_whitespace().collect();
+    let is_heard = pick(2) == 0;
     for _ in 0..steps {
         let Some(settings) = bench.settings_window() else {
             bench.run(A::Settings);
@@ -1474,12 +1519,14 @@ fn wander_in_settings(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> u
         bench.check();
         if let Some(settings) = bench.settings_window() {
             let look = |this: &mut Preferences, window: &mut Window, cx: &mut Context<_>| {
-                let focus = gpui::Focusable::focus_handle(this, cx);
-                focus.contains_focused(window, cx) || question::is_open(window, cx)
+                this.has_keyboard(window, cx) || question::is_open(window, cx)
             };
             let has_keyboard = settings.update(&mut bench.cx, look).unwrap();
             assert!(has_keyboard, "the keyboard is nowhere in the settings");
-            let (faults, _) = bench.look_at(settings.into());
+            let (mut faults, _) = bench.look_at(settings.into());
+            if is_heard {
+                faults.extend(bench.listen_to(settings.into()));
+            }
             assert!(faults.is_empty(), "{faults:#?}");
         }
     }
@@ -1542,13 +1589,18 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
     const KEYS: &str = "escape enter tab shift-tab up down left right backspace delete home end \
         pageup pagedown shift-down shift-right shift-end alt-up alt-down space f3 \
         ctrl-d ctrl-z ctrl-a ctrl-x ctrl-v ctrl-s ctrl-f ctrl-p \
-        cmd-d cmd-z cmd-a cmd-x cmd-v cmd-s cmd-f cmd-p";
+        cmd-d cmd-z cmd-a cmd-x cmd-v cmd-s cmd-f cmd-p \
+        f6 f6 f6 shift-f6 menu ctrl-enter ctrl-shift-pageup ctrl-shift-pagedown";
     const TYPED: [&str; 10] = ["a", "fn ", "{", "}", "\"", "1,2", "é", " ", "- ", "na"];
     let keys: Vec<&str> = KEYS.split_whitespace().collect();
+    // Whether somebody listens to the window.
+    let is_heard = pick(2) == 0;
     let names = ["main.rs", "table.csv", "data.json", "prose.md", "empty.txt"];
     let all: Vec<_> = commands().collect();
     for _ in 0..steps {
         let window = bench.window.into();
+        // Some commands open the settings in front of it.
+        bench.bring_to_front(window);
         // Not on the title bar, which the test platform cannot move windows by.
         let somewhere = || point(px(pick(1200) as f32), px(45.0 + pick(750) as f32));
         match pick(25) {
@@ -1647,7 +1699,11 @@ fn wander(bench: &mut Bench, steps: usize, pick: &dyn Fn(usize) -> usize) {
         bench.answer(pick);
         bench.find_window();
         bench.check();
-        let (faults, _) = bench.look_at(bench.window.into());
+        let window = bench.window.into();
+        let (mut faults, _) = bench.look_at(window);
+        if is_heard {
+            faults.extend(bench.listen_to(window));
+        }
         assert!(faults.is_empty(), "{faults:#?}");
     }
 }

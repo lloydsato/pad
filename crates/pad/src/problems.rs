@@ -10,7 +10,7 @@ use crate::{
     commands::{AppCommand, Do},
     skin::ActiveSkin,
     state::{AppState, State},
-    ui::{self, Named},
+    ui::{self, Spoken},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,19 +68,19 @@ pub fn bar(cx: &App) -> Option<Stateful<Div>> {
     let text = problem.text();
     let Problem { about, file, .. } = problem;
     let open = file.map(|file| {
-        ui::button("open-problem", "Open File", false, cx).on_click(move |_, window, cx| {
+        ui::button("open-problem", "Open File", false, cx).on_press(move |_, window, cx| {
             let open = AppCommand::OpenPath(file.clone());
             window.dispatch_action(Box::new(Do(open)), cx);
         })
     });
-    let fine = ui::button("forget-problem", "OK", false, cx).on_click(move |_, _, cx| {
+    let fine = ui::button("forget-problem", "OK", false, cx).on_press(move |_, _, cx| {
         forget(|problem| problem.about == about, cx);
     });
     Some(
         ui::notice(Icon::Alert, &text, open.into_iter().chain([fine]), &skin)
             .id("problem")
-            .role(Role::Alert)
-            .named(text)
+            .role(Role::Group)
+            .aria_label("Problem")
             .border_t_1(),
     )
 }

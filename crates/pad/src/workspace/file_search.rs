@@ -20,12 +20,17 @@ use pad_core::{
     Text,
     command::Command,
     editor::count,
-    files::{self, FileMatches, Scope, Summary},
+    files::{self, FileMatches, Scope},
     search::{Finder, Mode, Query, Template},
     session::remember,
 };
 
-use super::{Workspace, files::open_buffer, readable_path, results::Source};
+use super::{
+    Workspace,
+    files::open_buffer,
+    readable_path,
+    results::{Search, Source},
+};
 use crate::{
     assets::Icon,
     buffer::Buffer,
@@ -34,7 +39,7 @@ use crate::{
     question,
     skin::ActiveSkin,
     state::{self, AppState, State},
-    ui,
+    ui::{self, Spoken},
 };
 
 /// Where to search.
@@ -46,6 +51,15 @@ enum Place {
     /// In what is open in the window, saved or not.
     Documents,
     Folder(PathBuf),
+}
+
+/// What to look for, and where.
+#[derive(Clone, PartialEq)]
+struct Wanted {
+    query: Query,
+    scope: Scope,
+    /// In what is open, and not in the folders.
+    in_documents: bool,
 }
 
 pub struct FileSearch {
@@ -60,8 +74,9 @@ pub struct FileSearch {
     /// Tells the search that is running to stop.
     cancel: Arc<AtomicBool>,
     running: Option<Task<()>>,
-    /// What the results on show were searched with.
-    searched: Option<Query>,
+    /// What was searched last, and how the list knows it.
+    searched: Option<(Wanted, Search)>,
+    is_replacing: bool,
     problem: Option<SharedString>,
     _subscriptions: Vec<gpui::Subscription>,
 }
@@ -75,9 +90,15 @@ impl FileSearch {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let find = EditorView::field("Find", true, window, cx);
-        let replace = EditorView::field("Replace", true, window, cx);
-        let files = EditorView::field("All files, or *.txt", true, window, cx);
+        let find = EditorView::field("Find", "Find", true, window, cx);
+        let replace = EditorView::field("Replace with", "Replace", true, window, cx);
+        let files = EditorView::field(
+            "File names to search in",
+            "All files, or *.txt",
+            true,
+            window,
+            cx,
+        );
         let subscriptions = [&find, &replace, &files]
             .map(|field| cx.observe(field, |_, _, cx| cx.notify()))
             .into();
@@ -93,6 +114,7 @@ impl FileSearch {
             cancel: Arc::default(),
             running: None,
             searched: None,
+            is_replacing: false,
             problem: None,
             _subscriptions: subscriptions,
         }
@@ -246,13 +268,34 @@ impl FileSearch {
         }
     }
 
+    fn wanted(&self, cx: &App) -> Wanted {
+        let settings = cx.settings();
+        let folders = self.folders(cx);
+        let in_documents = self.searches_documents(&folders);
+        let scope = Scope {
+            folders: match &self.place {
+                Place::Folder(folder) => vec![folder.clone()],
+                Place::Folders => folders,
+                Place::Documents => Vec::new(),
+            },
+            files: self.files.read(cx).text(cx).to_string(),
+            skip_ignored: !settings.search_ignored_files,
+            include_hidden: settings.search_hidden_files,
+        };
+        Wanted {
+            query: self.query(cx),
+            scope,
+            in_documents,
+        }
+    }
+
     /// Searches, and then asks whether to replace if that is what was wanted.
     fn run(&mut self, then_replace: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let query = self.query(cx);
-        if query.find.is_empty() {
+        let wanted = self.wanted(cx);
+        if wanted.query.find.is_empty() {
             return;
         }
-        let finder = match Finder::new(&query) {
+        let finder = match Finder::new(&wanted.query) {
             Ok(finder) => finder,
             Err(message) => {
                 self.problem = Some(message.into());
@@ -263,34 +306,27 @@ impl FileSearch {
         self.problem = None;
         self.cancel.store(true, Ordering::Relaxed);
         self.cancel = Arc::default();
-        self.searched = Some(query.clone());
         cx.update_global(|state: &mut State, _| {
-            remember(&mut state.session.searches, query.find.clone(), 50);
+            remember(&mut state.session.searches, wanted.query.find.clone(), 50);
         });
-        let Ok((folders, buffers, results)) = self.workspace.update(cx, |workspace, cx| {
+        let Ok((buffers, results)) = self.workspace.update(cx, |workspace, cx| {
             let buffers: Vec<Entity<Buffer>> = workspace
                 .tabs
                 .iter()
                 .filter_map(|tab| tab.buffer().cloned())
                 .collect();
-            let results = workspace.show_results(cx);
-            (workspace.folders.clone(), buffers, results)
+            (buffers, workspace.show_results(window, cx))
         }) else {
             return;
         };
-        results.update(cx, |results, cx| results.begin(cx));
+        let search = results.update(cx, |results, cx| results.begin(cx));
+        self.searched = Some((wanted.clone(), search));
 
-        let settings = cx.settings();
-        let in_documents = self.searches_documents(&folders);
-        let scope = Scope {
-            folders: match &self.place {
-                Place::Folder(folder) => vec![folder.clone()],
-                _ => folders,
-            },
-            files: self.files.read(cx).text(cx).to_string(),
-            skip_ignored: !settings.search_ignored_files,
-            include_hidden: settings.search_hidden_files,
-        };
+        let Wanted {
+            scope,
+            in_documents,
+            ..
+        } = wanted;
         // Documents are looked for by name as well.
         let mut problem = None;
         let documents: Vec<(Entity<Buffer>, Text)> = buffers
@@ -323,28 +359,18 @@ impl FileSearch {
             let (batch, cancel, is_done) = (batch.clone(), cancel.clone(), is_done.clone());
             let texts: Vec<Text> = documents.iter().map(|(_, text)| text.clone()).collect();
             async move {
-                let mut in_buffers = Vec::new();
-                for text in &texts {
-                    match files::search_text(&finder, &text.to_string(), 100_000) {
-                        Ok(lines) => in_buffers.push(lines),
-                        Err(message) => {
-                            in_buffers.push(Vec::new());
-                            problem = Some(message);
-                        }
-                    }
-                }
-                let mut summary = if in_documents {
-                    Summary::default()
+                let (in_buffers, mut summary) = if in_documents {
+                    files::search_texts(&texts, &finder, &cancel)
                 } else {
-                    files::search(
+                    let summary = files::search(
                         &scope,
                         &finder,
                         &cancel,
                         &|path: &Path| open.get(path).map(ToString::to_string),
                         &|found| batch.lock().unwrap().push(found),
-                    )
+                    );
+                    (Vec::new(), summary)
                 };
-                summary.files_searched += texts.len();
                 summary.problem = summary.problem.or(problem);
                 is_done.store(true, Ordering::Release);
                 (summary, in_buffers)
@@ -357,15 +383,22 @@ impl FileSearch {
                 cx.background_executor().timer(pause).await;
                 pause = Duration::from_millis(80);
                 let found = take();
-                results.update(cx, |results, cx| results.add_files(found, cx));
+                let is_wanted = results.update(cx, |results, cx| {
+                    results.add_files(search, found, cx);
+                    results.is_of(search)
+                });
+                if !is_wanted {
+                    // The list shows something else by now.
+                    cancel.store(true, Ordering::Relaxed);
+                }
             }
             let (summary, in_buffers) = work.await;
             results.update(cx, |results, cx| {
-                results.add_files(take(), cx);
+                results.add_files(search, take(), cx);
                 for ((buffer, _), lines) in documents.iter().zip(in_buffers) {
-                    results.add_buffer(buffer, lines, cx);
+                    results.add_buffer(search, buffer, lines, cx);
                 }
-                results.finish(summary, cx);
+                results.finish(search, summary, cx);
             });
             let _ = this.update_in(cx, |this, window, cx| {
                 this.running = None;
@@ -385,41 +418,50 @@ impl FileSearch {
         cx.notify();
     }
 
-    /// Replaces in every file that is listed.
+    /// Replaces in everything that is listed, if that is what the form asks for.
+    /// Otherwise it is looked for first.
     fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.running.is_none() && self.searched.as_ref() == Some(&self.query(cx)) {
+        let wanted = self.wanted(cx);
+        let is_listed = self.running.is_none()
+            && self.searched.as_ref().is_some_and(|(searched, search)| {
+                *searched == wanted && self.listed(*search, cx).is_some()
+            });
+        if is_listed {
             self.ask_to_replace(window, cx);
         } else {
             self.run(true, window, cx);
         }
     }
 
+    /// Where a search found something, and how much. Nothing if the list that
+    /// can be seen is from another one.
+    fn listed(&self, search: Search, cx: &App) -> Option<(Vec<Source>, usize)> {
+        let workspace = self.workspace.upgrade()?;
+        let workspace = workspace.read(cx);
+        let results = workspace.results.read(cx);
+        (workspace.results_open && results.is_of(search)).then(|| {
+            let sources = results.groups.iter().map(|group| group.source.clone());
+            (sources.collect(), results.matches())
+        })
+    }
+
     fn ask_to_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(query) = self.searched.clone() else {
+        let Some((wanted, search)) = self.searched.clone() else {
             return;
         };
-        let with = self.replace.read(cx).text(cx).to_string();
-        let Ok(results) = self
-            .workspace
-            .read_with(cx, |workspace, _| workspace.results.clone())
-        else {
+        let Some((sources, matches)) = self.listed(search, cx) else {
             return;
         };
-        let (sources, matches) = {
-            let results = results.read(cx);
-            let sources: Vec<Source> = results
-                .groups
-                .iter()
-                .map(|group| group.source.clone())
-                .collect();
-            (sources, results.matches())
-        };
+        let (query, with) = (wanted.query, self.replace.read(cx).text(cx).to_string());
         if sources.is_empty() {
             self.problem = Some("Nothing was found to replace".into());
             cx.notify();
             return;
         }
-        let keeps_versions = cx.settings().keep_versions;
+        let way_back = match cx.settings().keep_versions {
+            true => "How they were is kept under Older Versions.",
+            false => "This cannot be undone for them.",
+        };
         let answer = question::ask(
             PromptLevel::Warning,
             &format!(
@@ -427,12 +469,10 @@ impl FileSearch {
                 count(matches, "match", "matches"),
                 count(sources.len(), "document", "documents")
             ),
-            if keeps_versions {
-                "Files that are not open are saved right away. How they were is kept under Older \
-                 Versions."
-            } else {
-                "Files that are not open are saved right away, and this cannot be undone for them."
-            },
+            &format!(
+                "{} Files that are not open are saved right away. {way_back}",
+                what_changes(&query, &with)
+            ),
             &["Replace All", "Cancel"],
             window,
             cx,
@@ -441,18 +481,21 @@ impl FileSearch {
             if answer.await != Some(0) {
                 return;
             }
-            let Ok(work) = this.update(cx, |this, cx| this.replace_in(sources, query, with, cx))
-            else {
+            let work = this.update(cx, |this, cx| {
+                // What is listed is not there any more.
+                this.searched = None;
+                this.is_replacing = true;
+                cx.notify();
+                this.replace_in(sources, query, with, cx)
+            });
+            let Ok(work) = work else {
                 return;
             };
             let (replaced, problems) = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.searched = None;
-                let message = match problems.first() {
-                    Some(problem) => format!("Replaced {replaced}, but {problem}"),
-                    None => format!("Replaced {replaced}"),
-                };
-                let failed = !problems.is_empty();
+                this.is_replacing = false;
+                cx.notify();
+                let (message, failed) = (outcome(replaced, &problems), !problems.is_empty());
                 let _ = this.workspace.update(cx, |workspace, cx| {
                     workspace.say(message, failed, cx);
                     workspace.check_files(cx);
@@ -463,19 +506,19 @@ impl FileSearch {
     }
 
     /// Replaces in documents that are open, where it can be undone, and then in
-    /// files. Gives what was replaced and what went wrong.
+    /// files. Gives how many matches were replaced, and which documents made
+    /// trouble.
     fn replace_in(
         &mut self,
         sources: Vec<Source>,
         query: Query,
         with: String,
         cx: &mut Context<Self>,
-    ) -> Task<(String, Vec<String>)> {
-        let mut problems = Vec::new();
+    ) -> Task<(usize, Vec<Problem>)> {
+        let (mut replaced, mut problems) = (0, Vec::new());
         let Ok(finder) = Finder::new(&query) else {
-            return Task::ready((count(0, "match", "matches"), problems));
+            return Task::ready((replaced, problems));
         };
-        let mut replaced = 0;
         let mut files = Vec::new();
         for source in sources {
             let buffer = match &source {
@@ -490,7 +533,7 @@ impl FileSearch {
             };
             let result = buffer.update(cx, |buffer, cx| {
                 if buffer.document.read_only {
-                    return Err(format!("{} is read-only", buffer.name()));
+                    return Err("It is read-only".to_owned());
                 }
                 let content = buffer.document.text().to_string();
                 let ending = buffer.document.line_ending();
@@ -502,7 +545,7 @@ impl FileSearch {
             });
             match result {
                 Ok(number) => replaced += number,
-                Err(problem) => problems.push(problem),
+                Err(problem) => problems.push((buffer.read(cx).name().to_string(), problem)),
             }
         }
         let versions = cx
@@ -511,23 +554,21 @@ impl FileSearch {
             .then(|| cx.state().versions.clone());
         let work = async move {
             for path in files {
-                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                if let Some(versions) = &versions {
-                    let _ = versions.record_file(&path);
-                }
-                match files::replace_in_file(&path, &finder, &with, false) {
+                match files::replace_in_file(&path, &finder, &with, versions.as_ref()) {
                     Ok(number) => replaced += number,
-                    Err(problem) => {
-                        problems.push(format!("{name} could not be changed: {problem}"))
-                    }
+                    Err(problem) => problems.push((name_of(&path), problem)),
                 }
             }
-            (count(replaced, "match", "matches"), problems)
+            (replaced, problems)
         };
         state::see_through(work, cx)
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.has_focus(window, cx) {
+            // The buttons are pressed with Enter, too.
+            return;
+        }
         let modifiers = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
             "enter" if !modifiers.modified() => {
@@ -548,6 +589,38 @@ impl FileSearch {
             }
             _ => {}
         }
+    }
+}
+
+/// The name of a document, and why it was left alone.
+type Problem = (String, String);
+
+/// What a replacement does, in words.
+fn what_changes(query: &Query, with: &str) -> String {
+    let short = |text: &str| match text.char_indices().nth(60) {
+        Some((end, _)) => format!("“{}…”", &text[..end]),
+        None => format!("“{text}”"),
+    };
+    let what = match query.mode {
+        Mode::Regex => format!("What matches {}", short(&query.find)),
+        Mode::Text | Mode::Escapes => short(&query.find),
+    };
+    match with {
+        "" => format!("{what} is removed."),
+        with => format!("{what} becomes {}.", short(with)),
+    }
+}
+
+/// What came of it.
+fn outcome(replaced: usize, problems: &[Problem]) -> String {
+    let replaced = format!("Replaced {}", count(replaced, "match", "matches"));
+    match problems {
+        [] => replaced,
+        [(name, problem)] => format!("{replaced}, but {name} was left alone. {problem}"),
+        [(name, problem), ..] => format!(
+            "{replaced}, but {} were left alone. {name}: {problem}",
+            count(problems.len(), "document", "documents")
+        ),
     }
 }
 
@@ -597,6 +670,7 @@ impl Render for FileSearch {
         let skin = cx.skin();
         let is_running = self.running.is_some();
         let can_search = !self.find.read(cx).text(cx).is_empty();
+        let can_replace = can_search && !is_running && !self.is_replacing;
         let toggles = div()
             .flex()
             .flex_none()
@@ -610,7 +684,7 @@ impl Render for FileSearch {
                     self.match_case,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.match_case = !this.match_case;
                     cx.notify();
                 })),
@@ -623,7 +697,7 @@ impl Render for FileSearch {
                     self.whole_word,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.whole_word = !this.whole_word;
                     cx.notify();
                 })),
@@ -636,7 +710,7 @@ impl Render for FileSearch {
                     self.is_regex,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.is_regex = !this.is_regex;
                     cx.notify();
                 })),
@@ -647,19 +721,13 @@ impl Render for FileSearch {
             false => Icon::Folder,
         };
         let choose = cx.listener(|this, at, window, cx| this.choose_place(*at, window, cx));
-        let place = ui::drop_down(
-            "place",
-            "Search in",
-            self.title(&folders),
-            Some(icon),
-            cx,
-            choose,
-        )
-        // Like the fields above it.
-        .h(px(34.0))
-        .px(px(10.0))
-        .gap(px(9.0))
-        .rounded(px(9.0));
+        let title = self.title(&folders);
+        let place = ui::drop_down("place", "Search in", title.clone(), Some(icon), cx, choose)
+            // Like the fields above it.
+            .h(px(34.0))
+            .px(px(10.0))
+            .gap(px(9.0))
+            .rounded(px(9.0));
         let place = match &self.place {
             Place::Folder(folder) => place.tooltip(ui::tooltip(readable_path(folder), None)),
             _ => place,
@@ -689,24 +757,15 @@ impl Render for FileSearch {
             }))
             .child(ui::field_box(
                 &self.find,
-                "Find",
                 None,
                 Some(toggles.into_any_element()),
                 window,
                 cx,
             ))
-            .child(ui::field_box(
-                &self.replace,
-                "Replace with",
-                None,
-                None,
-                window,
-                cx,
-            ))
+            .child(ui::field_box(&self.replace, None, None, window, cx))
             .child(
                 ui::field_box(
                     &self.files,
-                    "File names to search in",
                     Some(Icon::File.sized(14.0).into_any_element()),
                     None,
                     window,
@@ -726,21 +785,23 @@ impl Render for FileSearch {
                     .child(if is_running {
                         ui::button("stop-search", "Stop", false, cx)
                             .flex_1()
-                            .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
+                            .on_press(cx.listener(|this, _, _, cx| this.stop(cx)))
                     } else {
                         ui::button("start-search", "Find All", true, cx)
+                            .aria_label(format!("Find All in {title}"))
                             .flex_1()
-                            .when(!can_search, |this| this.opacity(0.5))
-                            .on_click(
+                            .in_use(can_search)
+                            .on_press(
                                 cx.listener(|this, _, window, cx| this.run(false, window, cx)),
                             )
                     })
                     .child(
                         ui::button("replace-in-files", "Replace All…", false, cx)
+                            .aria_label(format!("Replace All in {title}…"))
                             .flex_1()
-                            .when(!can_search || is_running, |this| this.opacity(0.5))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.running.is_none() {
+                            .in_use(can_replace)
+                            .on_press(cx.listener(move |this, _, window, cx| {
+                                if can_replace {
                                     this.replace_all(window, cx);
                                 }
                             })),
@@ -748,6 +809,8 @@ impl Render for FileSearch {
             )
             .children(self.problem.clone().map(|problem| {
                 div()
+                    .id("problem")
+                    .announces(problem.clone())
                     .flex_shrink_0()
                     .text_size(px(12.0))
                     .text_color(skin.on_removed)
@@ -759,6 +822,33 @@ impl Render for FileSearch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replacements_in_words() {
+        let words = |query: Query, with: &str| what_changes(&query, with);
+        assert_eq!(
+            words(Query::text("needle"), "pin"),
+            "“needle” becomes “pin”."
+        );
+        assert_eq!(words(Query::text("needle"), ""), "“needle” is removed.");
+        assert_eq!(
+            words(Query::regex(r"(\w+) "), "$1"),
+            r"What matches “(\w+) ” becomes “$1”."
+        );
+        let long = words(Query::text("é".repeat(61)), "x");
+        assert_eq!(long, format!("“{}…” becomes “x”.", "é".repeat(60)));
+
+        let problem = |name: &str| (name.to_owned(), "It is read-only".to_owned());
+        assert_eq!(outcome(1, &[]), "Replaced 1 match");
+        assert_eq!(
+            outcome(2, &[problem("a.txt")]),
+            "Replaced 2 matches, but a.txt was left alone. It is read-only"
+        );
+        assert_eq!(
+            outcome(0, &[problem("a.txt"), problem("b.txt")]),
+            "Replaced 0 matches, but 2 documents were left alone. a.txt: It is read-only"
+        );
+    }
 
     #[test]
     fn going_through_earlier_searches() {

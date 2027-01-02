@@ -8,6 +8,7 @@ mod map;
 mod mouse;
 mod region;
 mod same_text;
+mod spoken;
 
 use std::{
     ops::Range,
@@ -17,9 +18,10 @@ use std::{
 };
 
 use gpui::{
-    App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontFeatures, InteractiveElement, IntoElement, ParentElement, Pixels, Render, SharedString,
-    Styled, Subscription, Task, Window, div, px,
+    AccessibleAction, App, AppContext, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
+    Focusable, Font, FontFeatures, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    Render, Role, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window,
+    div, prelude::FluentBuilder, px,
 };
 use pad_core::{
     Bias, Selection, Selections, Text, WrapIndent,
@@ -32,6 +34,7 @@ use pad_core::{
 pub use assist::{Differences, Tint};
 pub use element::Frame;
 pub use map::FROM as MAP_FROM;
+pub use spoken::Chosen;
 
 use crate::{
     assets::CODE_FONT,
@@ -55,6 +58,8 @@ pub enum Kind {
     Side,
     /// A single line in a form.
     Field {
+        /// What it is for.
+        name: SharedString,
         placeholder: SharedString,
         /// For code rather than words.
         is_code: bool,
@@ -103,6 +108,9 @@ pub struct EditorView {
     measure: Option<Measure>,
     metrics: Option<Arc<FontMetrics>>,
     frame: Option<Rc<Frame>>,
+    told: spoken::Shared,
+    /// What is chosen in the list that belongs to a field.
+    pub chosen: Option<Chosen>,
     /// Text being composed with an input method, at every caret.
     composing: Option<Vec<Range<usize>>>,
     /// What it came to so far, and how many steps could be undone before it.
@@ -198,6 +206,8 @@ impl EditorView {
             measure: None,
             metrics: None,
             frame: None,
+            told: spoken::Shared::default(),
+            chosen: None,
             composing: None,
             composed: None,
             drag: None,
@@ -232,6 +242,7 @@ impl EditorView {
 
     /// A text field.
     pub fn field(
+        name: impl Into<SharedString>,
         placeholder: impl Into<SharedString>,
         is_code: bool,
         window: &mut Window,
@@ -240,6 +251,7 @@ impl EditorView {
         let language = pad_core::syntax::Language::plain();
         let buffer = Buffer::field(language, cx);
         let kind = Kind::Field {
+            name: name.into(),
             placeholder: placeholder.into(),
             is_code,
         };
@@ -250,8 +262,30 @@ impl EditorView {
         matches!(self.kind, Kind::Field { .. })
     }
 
+    /// What a person would call what is written here.
+    pub fn name(&self, cx: &App) -> SharedString {
+        match &self.kind {
+            Kind::Field { name, .. } => name.clone(),
+            _ => self.buffer.read(cx).name(),
+        }
+    }
+
     pub fn text(&self, cx: &gpui::App) -> Text {
         self.buffer.read(cx).document.text().clone()
+    }
+
+    /// Where a menu for the caret opens: below it, or at the top of the text if
+    /// it is scrolled out of sight.
+    pub fn below_caret(&self) -> Point<Pixels> {
+        let Some(frame) = &self.frame else {
+            return Point::default();
+        };
+        let seen = frame.text_bounds;
+        let place = frame.place_of(self.editor.selections().primary().head);
+        match place.filter(|place| seen.contains(&place.center())) {
+            Some(place) => place.bottom_left(),
+            None => seen.origin,
+        }
     }
 
     /// Replaces the contents of a field and selects all of it.
@@ -953,14 +987,37 @@ impl EditorView {
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let context = if self.is_field() { "Field" } else { "Editor" };
+        let (context, role, placeholder) = match &self.kind {
+            Kind::Field { placeholder, .. } => {
+                ("Field", Role::TextInput, Some(placeholder.clone()))
+            }
+            _ => ("Editor", Role::MultilineTextInput, None),
+        };
+        let view = cx.entity();
+        let told = self.told.clone();
+        let text = div()
+            .id("text")
+            .role(role)
+            .aria_label(self.name(cx))
+            .when_some(placeholder, |this, text| this.aria_placeholder(text))
+            .track_focus(&self.focus)
+            .size_full()
+            .a11y_synthetic_children(move |tree| told.borrow_mut().tell(tree))
+            .on_a11y_action(
+                AccessibleAction::SetTextSelection,
+                spoken::answer(&view, Self::select_told),
+            )
+            .on_a11y_action(
+                AccessibleAction::SetValue,
+                spoken::answer(&view, Self::write_told),
+            )
+            .child(element::EditorElement::new(view));
         div()
             .id("editor")
             .key_context(context)
-            .track_focus(&self.focus)
             .size_full()
             .on_action(cx.listener(Self::on_command))
-            .child(element::EditorElement::new(cx.entity()))
+            .child(text)
             .children(self.offers_list(window, cx))
     }
 }

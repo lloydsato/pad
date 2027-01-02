@@ -101,7 +101,6 @@ pub fn parse(
     })
 }
 
-/// Takes `file:12:8` apart, unless there is a file that is called just that.
 /// The files that a text from another app names, one in each line. `~` stands
 /// for the home folder.
 pub fn files_named_in(
@@ -118,6 +117,7 @@ pub fn files_named_in(
     named.filter(|target| exists(&target.path)).collect()
 }
 
+/// Takes `file:12:8` apart, unless there is a file that is called just that.
 fn target(
     value: &OsString,
     folder: &std::path::Path,
@@ -166,13 +166,14 @@ mod tests {
         )
     }
 
-    fn targets(arguments: &[&str]) -> Vec<(String, Option<(usize, usize)>)> {
+    fn file(path: &str, place: Option<(usize, usize)>) -> Target {
+        let path = path.into();
+        Target { path, place }
+    }
+
+    fn targets(arguments: &[&str]) -> Vec<Target> {
         match ask(arguments).unwrap() {
-            Wanted::Open { request, .. } => request
-                .targets
-                .into_iter()
-                .map(|target| (target.path.display().to_string(), target.place))
-                .collect(),
+            Wanted::Open { request, .. } => request.targets,
             other => panic!("{other:?}"),
         }
     }
@@ -180,24 +181,21 @@ mod tests {
     #[test]
     fn files_in_a_selection() {
         let exists = |path: &Path| path.starts_with("/home/ana");
-        let found = |text: &str| -> Vec<_> {
-            let found = files_named_in(text, Path::new("/home/ana"), exists);
-            let found = found.into_iter();
-            let shown = |target: Target| (target.path.display().to_string(), target.place);
-            found.map(shown).collect()
-        };
-        let file = |path: &str| (path.to_owned(), None);
-        assert_eq!(found(" /home/ana/a b.txt\n"), [file("/home/ana/a b.txt")]);
+        let found = |text: &str| files_named_in(text, Path::new("/home/ana"), exists);
+        assert_eq!(
+            found(" /home/ana/a b.txt\n"),
+            [file("/home/ana/a b.txt", None)]
+        );
         assert_eq!(
             found("“~/x.rs”\n\n/other/y\n/home/ana/z"),
-            [file("/home/ana/x.rs"), file("/home/ana/z")]
+            [file("/home/ana/x.rs", None), file("/home/ana/z", None)]
         );
         assert_eq!(found(""), []);
     }
 
     #[test]
     fn files_and_places() {
-        let found = |path: &str, place| vec![(path.to_owned(), place)];
+        let found = |path: &str, place| vec![file(path, place)];
         assert_eq!(targets(&["a.txt"]), found("/work/a.txt", None));
         assert_eq!(targets(&["a.txt:3"]), found("/work/a.txt", Some((3, 1))));
         assert_eq!(targets(&["a.txt:3:9"]), found("/work/a.txt", Some((3, 9))));

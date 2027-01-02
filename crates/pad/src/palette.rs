@@ -31,15 +31,19 @@ use crate::{
     assets::Icon,
     buffer::Buffer,
     commands,
-    editor::{EditorView, Run, ViewEvent, put_on_clipboard},
+    editor::{Chosen, EditorView, Run, ViewEvent, put_on_clipboard},
     frame, macros,
     menu::Closed,
     scripts,
     skin::{self, ActiveSkin, Skin},
     state::{AppState, State, update_settings},
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
     workspace::{Workspace, file_icon, readable_path},
 };
+
+/// What can be seen at the bottom, in words.
+const HINTS: &str = "Start with an at sign for a symbol, a colon for a line, \
+                     or a number sign for text in files";
 
 /// What the box is open for.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +94,30 @@ impl Mode {
             Self::Rename(_) => "New name",
             Self::NewFile(_) => "Name of the new file",
             Self::NewFolder(_) => "Name of the new folder",
+        }
+    }
+
+    /// What the box is called when it opens. Its field says what to type.
+    fn title(&self) -> &'static str {
+        match self {
+            Self::Commands | Self::Files => "Commands and files",
+            Self::Line => "Go to line",
+            Self::Symbols => "Go to symbol",
+            Self::Languages => "Language",
+            Self::Encodings => "Text encoding",
+            Self::LineEndings => "Line endings",
+            Self::Indents => "Indentation",
+            Self::Themes => "Theme",
+            Self::Versions => "Older versions",
+            Self::Statistics => "Statistics",
+            Self::Characters => "Characters",
+            Self::Snippets => "Insert snippet",
+            Self::Clips => "Paste from history",
+            Self::PlayMacro => "Play macro many times",
+            Self::SaveMacro => "Save macro",
+            Self::Rename(_) => "Rename",
+            Self::NewFile(_) => "New file",
+            Self::NewFolder(_) => "New folder",
         }
     }
 
@@ -163,6 +191,17 @@ impl Item {
         self
     }
 
+    /// Everything that its row shows.
+    fn spoken(&self) -> String {
+        let keys = self.keys.as_deref().map(ui::spoken_keys);
+        let current = self.is_current.then(|| "Current".to_owned());
+        let all = [self.title.to_string(), self.detail.to_string()];
+        let all = all.into_iter().chain(current).chain(keys);
+        all.filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn icon(mut self, icon: Icon) -> Self {
         self.icon = Some(icon);
         self
@@ -222,7 +261,8 @@ impl Palette {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = EditorView::field(mode.placeholder(), false, window, cx);
+        let name = mode.placeholder();
+        let field = EditorView::field(name, name, false, window, cx);
         let subscriptions = vec![
             cx.subscribe_in(&field, window, |this, _, event, window, cx| match event {
                 ViewEvent::Edited => {
@@ -1043,7 +1083,8 @@ impl Palette {
         div()
             .id(index)
             .role(Role::ListBoxOption)
-            .named(format!("{}, {}", item.title, item.detail))
+            .aria_position_in_set(index)
+            .named(item.spoken())
             .aria_selected(is_chosen)
             .h(px(ROW))
             .w_full()
@@ -1128,7 +1169,7 @@ impl Palette {
                     cx.notify();
                 }
             }))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.chosen = index;
                 this.confirm(window, cx);
             }))
@@ -1335,6 +1376,13 @@ impl Render for Palette {
         )
         .track_scroll(&self.scroll)
         .h(px(rows * ROW));
+        let chosen = self.items.get(self.chosen).map(|item| Chosen {
+            name: item.spoken().into(),
+            place: self.chosen,
+            count: total,
+            bounds: ui::row_bounds(&self.scroll, self.chosen, ROW),
+        });
+        self.field.update(cx, |field, _| field.chosen = chosen);
         let says_hints = matches!(self.mode, Mode::Commands | Mode::Files);
         let has_typed = !self.typed(cx).trim().is_empty();
         let is_empty = self.items.is_empty() && has_typed && !self.mode.is_question();
@@ -1360,10 +1408,14 @@ impl Render for Palette {
         let panel = div()
             .id("palette")
             .role(Role::Dialog)
-            .named(self.mode.placeholder())
-            .when_some(self.mode.explanation(), |this, text| {
-                this.aria_description(text)
-            })
+            .named(self.mode.title())
+            .when_some(
+                self.mode
+                    .explanation()
+                    .or_else(|| says_hints.then(|| HINTS.to_owned())),
+                |this, text| this.aria_description(text),
+            )
+            .fact(|node| node.set_modal())
             .key_context(ui::IN_POPUP)
             .occlude()
             .flex()
@@ -1404,16 +1456,22 @@ impl Render for Palette {
                     .child(
                         div()
                             .id("palette-field")
-                            .role(Role::ComboBox)
-                            .named(self.mode.placeholder())
+                            .known_as(self.mode.placeholder().into())
                             .flex_1()
                             .h(px(26.0))
                             .child(self.field.clone()),
                     ),
             )
             .when(total > 0, |this| {
-                this.child(line())
-                    .child(div().id("list").role(Role::ListBox).py(px(8.0)).child(list))
+                this.child(line()).child(
+                    div()
+                        .id("list")
+                        .role(Role::ListBox)
+                        .aria_label("Results")
+                        .aria_size_of_set(total)
+                        .py(px(8.0))
+                        .child(list),
+                )
             })
             .when(is_empty, |this| {
                 let text = if self.listing.is_some() {
@@ -1423,6 +1481,8 @@ impl Render for Palette {
                 };
                 this.child(line()).child(
                     div()
+                        .id("nothing")
+                        .announces(text)
                         .flex()
                         .items_center()
                         .justify_center()

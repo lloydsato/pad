@@ -15,7 +15,7 @@ use crate::{
     editor::Run,
     frame,
     skin::ActiveSkin,
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
 };
 
 /// The last question of every window. Its other end goes away with the answer.
@@ -157,7 +157,7 @@ impl Render for Question {
         let buttons = answers.map(|(number, (answer, focus))| {
             ui::button(("answer", number), answer.label().clone(), number == 0, cx)
                 .track_focus(focus)
-                .on_click(cx.listener(move |_, _, _, cx| cx.emit(PromptResponse(number))))
+                .on_press(cx.listener(move |_, _, _, cx| cx.emit(PromptResponse(number))))
         });
         let card = div()
             .id("question")

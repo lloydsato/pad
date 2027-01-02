@@ -5,6 +5,7 @@ mod chrome;
 pub mod file_search;
 mod files;
 mod find_bar;
+mod keyboard;
 mod restore;
 mod results;
 mod sidebar;
@@ -51,6 +52,7 @@ use crate::{
     state::{AppState, State, update_settings},
 };
 use find_bar::{FindBar, FindEvent};
+use keyboard::Places;
 use results::Results;
 use sidebar::{Section, Sidebar};
 
@@ -87,6 +89,35 @@ impl Tab {
             Content::Page(buffer) => buffer.read(cx).name(),
             Content::Compare(view) => view.read(cx).name(cx),
         }
+    }
+
+    /// Whether something would be lost without saving. Notes are kept anyway.
+    fn is_dirty(&self, cx: &App) -> bool {
+        self.buffer().is_some_and(|buffer| {
+            let buffer = buffer.read(cx);
+            buffer.needs_saving() && !buffer.is_note()
+        })
+    }
+
+    /// The name without signs that only the eye understands.
+    fn name_in_words(&self, cx: &App) -> String {
+        match &self.content {
+            Content::Page(buffer) => buffer.read(cx).name().to_string(),
+            Content::Compare(view) => view.read(cx).spoken_name(cx),
+        }
+    }
+
+    /// The same, and what a dot, a pin and slanted letters stand for.
+    fn spoken_name(&self, cx: &App) -> String {
+        let mut name = self.name_in_words(cx);
+        let more = [
+            (self.is_dirty(cx), ", unsaved changes"),
+            (self.is_pinned, ", pinned"),
+            (self.is_preview, ", preview"),
+        ];
+        let more = more.into_iter().filter(|(is_so, _)| *is_so);
+        name.extend(more.map(|(_, what)| what));
+        name
     }
 }
 
@@ -125,6 +156,11 @@ pub struct Workspace {
     find_open: bool,
     results: Entity<Results>,
     results_open: bool,
+    /// How high the results are in the window at the moment. Nothing if they are
+    /// closed, or if there is no room for them.
+    results_shown: Option<f32>,
+    /// The edge that the mouse moves. It is there as long as that goes on.
+    dragged: Option<gpui::WeakEntity<chrome::Edge>>,
     results_height: f32,
     palette: Option<(Entity<Palette>, Subscription)>,
     menu: Option<(Entity<Menu>, Subscription)>,
@@ -142,8 +178,10 @@ pub struct Workspace {
     /// view last.
     tabs_look: u64,
     focus: FocusHandle,
-    page_bounds: Option<gpui::Bounds<Pixels>>,
-    /// Where both sides of a split page are, without what is above and below.
+    places: Places,
+    /// What is left for the texts and the results, below the find bar.
+    below_find: Option<gpui::Bounds<Pixels>>,
+    /// Where the texts are, without what is above and below.
     sides_bounds: Option<gpui::Bounds<Pixels>>,
     /// Nothing is in it yet because what was open last time is being read.
     is_loading: bool,
@@ -174,7 +212,7 @@ impl Workspace {
         let this = cx.weak_entity();
         let sidebar = cx.new(|cx| Sidebar::new(this.clone(), window, cx));
         let find = cx.new(|cx| FindBar::new(window, cx));
-        let results = cx.new(|cx| Results::new(this.clone(), cx));
+        let results = cx.new(|cx| Results::new(this.clone(), window, cx));
         let watching = cx.spawn_in(window, async move |this, cx| {
             // Files change while this window is in front as well. Asking for
             // the time of a few open files costs next to nothing, and even less
@@ -191,8 +229,16 @@ impl Workspace {
                 }
             }
         });
+        let focus = cx.focus_handle();
         let subscriptions = vec![
             cx.subscribe_in(&find, window, Self::find_event),
+            // The window itself has the keyboard only while nothing is open. A
+            // menu from then gives it back there, whatever was opened meanwhile.
+            cx.on_focus(&focus, window, |this, window, cx| {
+                if this.active_view(cx).is_some() {
+                    this.focus_text(window, cx);
+                }
+            }),
             cx.observe_window_activation(window, |this, window, cx| {
                 if window.is_window_active() {
                     remember_position(window, cx);
@@ -235,6 +281,8 @@ impl Workspace {
             find_open: false,
             results,
             results_open: false,
+            results_shown: None,
+            dragged: None,
             results_height: 248.0,
             palette: None,
             menu: None,
@@ -247,8 +295,9 @@ impl Workspace {
             closed: Vec::new(),
             tab_scroll: ScrollHandle::new(),
             tabs_look: 0,
-            focus: cx.focus_handle(),
-            page_bounds: None,
+            focus,
+            places: Places::new(cx),
+            below_find: None,
             sides_bounds: None,
             is_loading: true,
             opening: 0,
@@ -484,15 +533,46 @@ impl Workspace {
         }
     }
 
-    /// Shows a tab on the active side.
+    /// Shows a tab on the active side, and goes there.
     pub fn activate(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_in_pane(self.active_pane, id, window, cx);
+        self.show_tab(id, window, cx);
         self.focus_text(window, cx);
+    }
+
+    fn show_tab(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.place_of_comparison(id) {
+            self.active_pane = pane;
+        }
+        self.show_in_pane(self.active_pane, id, window, cx);
         self.reveal_tab();
         self.aim_find(cx);
         self.update_title(window, cx);
         schedule_session_save(cx);
         cx.notify();
+    }
+
+    /// The side a comparison is on. It is in one place only, while every side
+    /// has a view of its own of a text.
+    fn place_of_comparison(&self, id: usize) -> Option<usize> {
+        let tab = self.tab(id)?;
+        let shows_it = |pane: &Pane| pane.tab == Some(id);
+        match tab.content {
+            Content::Compare(_) => self.panes.iter().position(shows_it),
+            Content::Page(_) => None,
+        }
+    }
+
+    /// Whether a side can show a tab without taking it from the other one.
+    fn is_free_for(&self, pane: usize, id: usize) -> bool {
+        self.place_of_comparison(id)
+            .is_none_or(|place| place == pane)
+    }
+
+    /// What a side can show that had the tab at this index until now.
+    fn neighbour(&self, pane: usize, index: usize) -> Option<usize> {
+        let (before, after) = self.tabs.split_at(index.min(self.tabs.len()));
+        let near = after.iter().chain(before.iter().rev()).map(|tab| tab.id);
+        near.into_iter().find(|&id| self.is_free_for(pane, id))
     }
 
     /// Tells the find bar which text it is for.
@@ -642,21 +722,20 @@ impl Workspace {
         if let Some(buffer) = removed {
             buffer.update(cx, Buffer::close_unless_shown);
         }
-        let neighbour = self
-            .tabs
-            .get(index)
-            .or_else(|| self.tabs.last())
-            .map(|tab| tab.id);
         for pane in 0..self.panes.len() {
             self.panes[pane].views.retain(|(tab, ..)| *tab != id);
             if self.panes[pane].tab == Some(id) {
                 self.panes[pane].tab = None;
-                if let Some(neighbour) = neighbour {
+                if let Some(neighbour) = self.neighbour(pane, index) {
                     self.show_in_pane(pane, neighbour, window, cx);
                 }
             }
         }
-        if self.tabs.is_empty() {
+        // A side with nothing in it is of no use.
+        if let Some(empty) = self.panes.iter().position(|pane| pane.tab.is_none())
+            && self.panes.len() > 1
+        {
+            self.active_pane = 1 - empty;
             self.close_split(window, cx);
         }
         self.back.retain(|place| place.tab != id);
@@ -693,13 +772,14 @@ impl Workspace {
         let Some(index) = self.tabs.iter().position(|tab| Some(tab.id) == active) else {
             return;
         };
-        let next = if forward {
-            (index + 1) % count
-        } else {
-            (index + count - 1) % count
-        };
-        let id = self.tabs[next].id;
-        self.activate(id, window, cx);
+        let mut others = (1..count).map(|step| match forward {
+            true => self.tabs[(index + step) % count].id,
+            false => self.tabs[(index + count - step) % count].id,
+        });
+        // A comparison on the other side can be seen already.
+        if let Some(next) = others.find(|&id| self.is_free_for(self.active_pane, id)) {
+            self.activate(next, window, cx);
+        }
     }
 
     /// Puts the focus into the text, or on the window if there is none.
@@ -740,7 +820,7 @@ impl Workspace {
     fn split(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.split_down = down;
         if self.panes.len() == 1 {
-            let Some(id) = self.active_tab().map(|tab| tab.id) else {
+            let Some(id) = self.for_second_side(cx) else {
                 return;
             };
             self.panes.push(Pane {
@@ -753,6 +833,22 @@ impl Workspace {
         }
         schedule_session_save(cx);
         cx.notify();
+    }
+
+    /// The same text as on the first side, or the one that is compared there.
+    fn for_second_side(&self, cx: &App) -> Option<usize> {
+        let tab = self.active_tab()?;
+        let Content::Compare(view) = &tab.content else {
+            return Some(tab.id);
+        };
+        let [old, new] = view.read(cx).sides();
+        let shows = |buffer: &Entity<Buffer>| {
+            let tab = self.tabs.iter().find(|tab| tab.buffer() == Some(buffer))?;
+            Some(tab.id)
+        };
+        shows(&new.read(cx).buffer)
+            .or_else(|| shows(&old.read(cx).buffer))
+            .or_else(|| self.neighbour(1, 0))
     }
 
     fn close_split(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -961,7 +1057,7 @@ impl Workspace {
             // Nothing was left to cancel in the text itself.
             if self.find_open {
                 self.hide_find(window, cx);
-            } else if self.results_open {
+            } else if self.results_shown.is_some() {
                 self.hide_results(window, cx);
             } else {
                 self.focus_text(window, cx);
@@ -1051,6 +1147,11 @@ impl Workspace {
                     cx.write_to_find_pasteboard(gpui::ClipboardItem::new_string(text));
                 }
             }
+            A::FindAll => {
+                self.open_find(false, window, cx);
+                let find = self.find.clone();
+                window.defer(cx, move |_, cx| find.update(cx, |find, cx| find.list(cx)));
+            }
             A::FindInFiles => self.open_sidebar(Section::Search, window, cx),
             A::FilterLines => {
                 self.open_find(false, window, cx);
@@ -1080,8 +1181,17 @@ impl Workspace {
                     self.reveal_tab();
                     self.focus_text(window, cx);
                     self.update_title(window, cx);
+                } else if let Some(Content::Compare(view)) =
+                    self.active_tab().map(|tab| tab.content.clone())
+                {
+                    view.update(cx, |view, cx| view.turn(window, cx));
                 }
             }
+            A::NextPart => self.go_to_part(false, window, cx),
+            A::PreviousPart => self.go_to_part(true, window, cx),
+            A::OpenMenu => self.open_menu_here(window, cx),
+            A::MoveTabLeft => self.shift_tab(true, cx),
+            A::MoveTabRight => self.shift_tab(false, cx),
 
             A::ToggleSidebar => {
                 // It may be open without having room.
@@ -1150,6 +1260,8 @@ impl Workspace {
             A::CompareWithFile => self.compare_with_file(window, cx),
             A::CompareWithClipboard => self.compare_with_clipboard(window, cx),
             A::CompareSides => self.compare_sides(window, cx),
+            A::UseLeftSide => self.take_side(0, window, cx),
+            A::UseRightSide => self.take_side(1, window, cx),
             A::Versions => self.open_palette(Mode::Versions, window, cx),
 
             A::Statistics => self.open_palette(Mode::Statistics, window, cx),
@@ -1316,44 +1428,45 @@ impl Workspace {
             FindEvent::Menu(lines, position) => {
                 self.open_menu(lines.clone(), *position, Anchor::TopLeft, window, cx);
             }
-            FindEvent::List(query) => self.list_matches(query, cx),
+            FindEvent::List(query) => self.list_matches(query, window, cx),
             FindEvent::Said(message, failed) => self.say(message.clone(), *failed, cx),
         }
     }
 
     /// Lists every match in the document that is being worked in.
-    fn list_matches(&mut self, query: &pad_core::search::Query, cx: &mut Context<Self>) {
+    fn list_matches(
+        &mut self,
+        query: &pad_core::search::Query,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(buffer), Ok(finder)) =
             (self.active_buffer(), pad_core::search::Finder::new(query))
         else {
             return;
         };
         let text = buffer.read(cx).document.text().clone();
-        let results = self.show_results(cx);
-        results.update(cx, |results, cx| results.begin(cx));
+        let results = self.show_results(window, cx);
+        let search = results.update(cx, |results, cx| results.begin(cx));
         let work = cx.background_spawn(async move {
-            pad_core::files::search_text(&finder, &text.to_string(), 100_000)
+            pad_core::files::search_texts(&[text], &finder, &false.into())
         });
         cx.spawn(async move |_, cx| {
-            let found = work.await;
+            let (found, summary) = work.await;
             results.update(cx, |results, cx| {
-                let mut summary = pad_core::files::Summary {
-                    files_searched: 1,
-                    ..Default::default()
-                };
-                match found {
-                    Ok(lines) => results.add_buffer(&buffer, lines, cx),
-                    Err(problem) => summary.problem = Some(problem),
+                for lines in found {
+                    results.add_buffer(search, &buffer, lines, cx);
                 }
-                results.finish(summary, cx);
+                results.finish(search, summary, cx);
             });
         })
         .detach();
     }
 
     /// Makes room for results below the text.
-    pub fn show_results(&mut self, cx: &mut Context<Self>) -> Entity<Results> {
+    pub fn show_results(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<Results> {
         self.results_open = true;
+        self.make_room_for_results(window);
         cx.notify();
         self.results.clone()
     }

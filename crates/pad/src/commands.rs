@@ -51,6 +51,7 @@ pub enum AppCommand {
     Replace,
     FindNext,
     FindPrevious,
+    FindAll,
     UseSelectionForFind,
     FindInFiles,
     FilterLines,
@@ -64,7 +65,12 @@ pub enum AppCommand {
     NextTab,
     PreviousTab,
     Tab(usize),
+    MoveTabLeft,
+    MoveTabRight,
     OtherSide,
+    NextPart,
+    PreviousPart,
+    OpenMenu,
 
     ToggleSidebar,
     ShowFiles,
@@ -90,6 +96,8 @@ pub enum AppCommand {
     CompareWithFile,
     CompareWithClipboard,
     CompareSides,
+    UseLeftSide,
+    UseRightSide,
     Versions,
 
     Statistics,
@@ -422,6 +430,7 @@ fn build() -> Vec<Entry> {
     app!("replace", "Find and Replace…", A::Replace, "cmd-alt-f", "ctrl-h");
     app!("find-next", "Find Next", A::FindNext, "cmd-g, f3", "f3");
     app!("find-previous", "Find Previous", A::FindPrevious, "cmd-shift-g, shift-f3", "shift-f3");
+    app!("find-all", "Find All in This Document", A::FindAll, "", "");
     app!("use-selection-for-find", "Use Selection for Find", A::UseSelectionForFind, "cmd-e", "=");
     app!("find-in-files", "Find in Files…", A::FindInFiles, "cmd-shift-f", "=");
     app!("filter-lines", "Filter Lines…", A::FilterLines, "cmd-alt-l", "=");
@@ -439,7 +448,12 @@ fn build() -> Vec<Entry> {
     page!("previous-change", "Previous Change", C::Move(M::PreviousChange), "ctrl-alt-up", "alt-shift-f5");
     app!("next-tab", "Next Tab", A::NextTab, "ctrl-tab, cmd-shift-]", "ctrl-tab, ctrl-pagedown");
     app!("previous-tab", "Previous Tab", A::PreviousTab, "ctrl-shift-tab, cmd-shift-[", "ctrl-shift-tab, ctrl-pageup");
+    app!("move-tab-left", "Move Tab Left", A::MoveTabLeft, "ctrl-shift-pageup", "=");
+    app!("move-tab-right", "Move Tab Right", A::MoveTabRight, "ctrl-shift-pagedown", "=");
     app!("other-side", "Other Side", A::OtherSide, "ctrl-`", "ctrl-`");
+    app!("next-part", "Next Part of Window", A::NextPart, "f6", "f6");
+    app!("previous-part", "Previous Part of Window", A::PreviousPart, "shift-f6", "shift-f6");
+    app!("open-menu", "Open Context Menu", A::OpenMenu, "ctrl-enter", "menu, shift-f10");
     app!("tab-1", "Tab 1", A::Tab(1), "cmd-1", "alt-1");
     app!("tab-2", "Tab 2", A::Tab(2), "cmd-2", "alt-2");
     app!("tab-3", "Tab 3", A::Tab(3), "cmd-3", "alt-3");
@@ -502,6 +516,8 @@ fn build() -> Vec<Entry> {
     app!("compare-with-file", "Compare with File…", A::CompareWithFile, "", "");
     app!("compare-with-clipboard", "Compare with Clipboard", A::CompareWithClipboard, "", "");
     app!("compare-sides", "Compare Both Sides", A::CompareSides, "", "");
+    app!("use-left-side", "Use the Left Side", A::UseLeftSide, "", "");
+    app!("use-right-side", "Use the Right Side", A::UseRightSide, "", "");
     app!("versions", "Older Versions…", A::Versions, "", "");
     page!("revert-change", "Revert This Change", C::RevertChange);
 
@@ -846,8 +862,8 @@ pub const MENUS: &[Layout] = &[
             "-", "close-tab", "reopen-closed", "Close:", "close-other-tabs", "close-tabs-right",
             "close-all-tabs", ".", "close-folder", "-", "save", "save-as", "save-all", "rename",
             "reload", "-", "versions", "Compare:", "compare-with-saved", "compare-with-file",
-            "compare-with-clipboard", "compare-sides", ".", "-", "reveal", "copy-path", "export",
-            "print",
+            "compare-with-clipboard", "compare-sides", "-", "use-left-side", "use-right-side", ".",
+            "-", "reveal", "copy-path", "export", "print",
         ],
     ),
     (
@@ -888,7 +904,8 @@ pub const MENUS: &[Layout] = &[
     (
         "Find",
         &[
-            "find", "replace", "find-next", "find-previous", "use-selection-for-find", "-",
+            "find", "replace", "find-next", "find-previous", "find-all",
+            "use-selection-for-find", "-",
             "find-in-files", "filter-lines", "-",
             "Bookmarks:", "toggle-bookmark", "next-bookmark", "previous-bookmark", "-",
             "copy-bookmarked", "cut-bookmarked", "remove-bookmarked", "keep-bookmarked",
@@ -914,7 +931,8 @@ pub const MENUS: &[Layout] = &[
         &[
             "command-palette", "go-to-file", "go-to-symbol", "go-to-line", "-", "go-back",
             "go-forward", "-", "matching-bracket", "open-link", "next-change",
-            "previous-change", "-", "next-tab", "previous-tab", "other-side",
+            "previous-change", "-", "next-tab", "previous-tab", "move-tab-left",
+            "move-tab-right", "-", "other-side", "next-part", "previous-part",
         ],
     ),
     (

@@ -19,6 +19,7 @@ runtime-shaders = ["gpui_platform/runtime_shaders"]
 
 [dependencies]
 pad-core.workspace = true
+accesskit.workspace = true
 anyhow.workspace = true
 dirs.workspace = true
 futures.workspace = true

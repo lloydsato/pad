@@ -2,11 +2,13 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use accesskit::{HasPopup, Live};
 use gpui::{
-    Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, BoxShadow, Context, Div,
-    ElementId, Entity, Font, FontWeight, Hsla, IntoElement, KeyContext, KeyDownEvent, MouseButton,
-    MouseDownEvent, PathBuilder, Pixels, Point, Render, Role, SharedString, Size, Stateful,
-    TextRun, Window, anchored, canvas, deferred, div, font, point, prelude::*, px,
+    AccessibleAction, Anchor, AnyElement, App, AppContext, AvailableSpace, Bounds, BoxShadow,
+    ClickEvent, Context, Div, ElementId, Entity, FocusHandle, Font, FontWeight, Hsla, IntoElement,
+    KeyContext, KeyDownEvent, MouseButton, MouseDownEvent, PathBuilder, Pixels, Point, Render,
+    Role, ScrollHandle, SharedString, Size, Stateful, TextRun, UniformListScrollHandle, Window,
+    anchored, canvas, deferred, div, font, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -56,16 +58,138 @@ fn width_of(text: &str, font: Font, size: f32, window: &Window) -> f32 {
 pub trait Named: StatefulInteractiveElement + ParentElement {
     fn named(self, name: impl Into<SharedString>) -> Self {
         let name = name.into();
+        self.known_as(name.clone()).aria_label(name)
+    }
+
+    /// For tests alone, as something inside of it has the name already.
+    fn known_as(self, name: SharedString) -> Self {
         #[cfg(test)]
         names::note(&name);
         let selector = name.clone();
         self.debug_selector(move || selector.to_string())
             .watched(|| name.to_string(), 16.0)
-            .aria_label(name)
     }
 }
 
 impl<E: StatefulInteractiveElement + ParentElement> Named for E {}
+
+/// What people are told who listen to a window instead of looking at it. What
+/// has no role is not there for them. Nothing of this is worked out unless
+/// somebody listens.
+pub trait Spoken: StatefulInteractiveElement + Styled + FluentBuilder {
+    /// A text that is only there to be read.
+    fn says(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        match text.is_empty() {
+            true => self,
+            // That is where the name of a text comes from.
+            false => self.role(Role::Label).aria_value(text),
+        }
+    }
+
+    /// The same, read out as soon as it appears or changes, wherever the
+    /// keyboard is.
+    fn announces(self, text: impl Into<SharedString>) -> Self {
+        self.says(text).fact(|node| node.set_live(Live::Polite))
+    }
+
+    /// The title of what follows.
+    fn heads(self, title: impl Into<SharedString>) -> Self {
+        self.role(Role::Heading).aria_label(title)
+    }
+
+    /// Something that is of no use at the moment. It keeps its place, but the
+    /// keyboard passes it by.
+    fn in_use(self, is_in_use: bool) -> Self {
+        self.when(!is_in_use, |this| {
+            this.opacity(0.45)
+                .tab_stop(false)
+                .fact(|node| node.set_disabled())
+        })
+    }
+
+    /// What the toolkit has no words for. There can be only one of these.
+    fn fact(self, tell: impl FnOnce(&mut accesskit::Node) + 'static) -> Self {
+        self.a11y_synthetic_children(move |tree| {
+            let node = tree.parent_node();
+            tell(node);
+            #[cfg(test)]
+            names::note_fact(node);
+        })
+    }
+
+    /// A click, the keyboard, or a press by a screen reader. The toolkit turns
+    /// that one into a click at the middle of the element, which is something
+    /// else if the element is covered or scrolled out of sight.
+    fn on_press(self, act: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        let act = Rc::new(act);
+        let pressed = act.clone();
+        self.on_click(move |event, window, cx| act(event, window, cx))
+            .on_a11y_action(AccessibleAction::Click, move |_, window, cx| {
+                pressed(&ClickEvent::default(), window, cx);
+            })
+    }
+
+    /// The same for what opens something beside it. It is told where the
+    /// element is.
+    fn on_open(
+        self,
+        open: impl Fn(Bounds<Pixels>, &ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self
+    where
+        Self: ParentElement,
+    {
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let placed = place.clone();
+        self.child(
+            canvas(move |bounds, _, _| placed.set(bounds), |_, (), _, _| {})
+                .absolute()
+                .inset_0()
+                .size_full(),
+        )
+        .on_press(move |event, window, cx| open(place.get(), event, window, cx))
+    }
+}
+
+impl<E: StatefulInteractiveElement + Styled + FluentBuilder> Spoken for E {}
+
+/// A name with more that belongs to it, which cannot be told in another way.
+pub fn spoken_with(name: impl Into<String>, more: &[&str]) -> String {
+    let mut name = name.into();
+    for more in more.iter().filter(|more| !more.is_empty()) {
+        name.push_str(", ");
+        name.push_str(more);
+    }
+    name
+}
+
+/// The number that a helper wants something to be.
+pub fn number_in(data: Option<&accesskit::ActionData>) -> Option<f32> {
+    match data {
+        Some(accesskit::ActionData::NumericValue(value)) => Some(*value as f32),
+        Some(accesskit::ActionData::Value(text)) => text.trim().parse().ok(),
+        _ => None,
+    }
+    .filter(|value| value.is_finite())
+}
+
+/// Whether something is open, or opens something. What is between us and the
+/// screen readers passes that on to none but those on Windows.
+pub fn open_state(state: &str) -> &str {
+    if cfg!(target_os = "windows") {
+        ""
+    } else {
+        state
+    }
+}
+
+/// What a check mark says. Only on a Mac it is not passed on.
+pub fn checked_state(is_checked: bool) -> &'static str {
+    match is_checked && cfg!(target_os = "macos") {
+        true => "checked",
+        false => "",
+    }
+}
 
 /// Lets tests see where something is drawn, and how much of it is visible.
 pub trait Watched: ParentElement + Sized {
@@ -109,6 +233,7 @@ pub mod names {
     thread_local! {
         static ALL: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
         static PLACES: RefCell<Vec<Place>> = const { RefCell::new(Vec::new()) };
+        static UNUSABLE: RefCell<BTreeSet<String>> = const { RefCell::new(BTreeSet::new()) };
     }
 
     /// Where something was drawn, and through which opening it can be seen.
@@ -143,6 +268,18 @@ pub mod names {
         PLACES.with(|places| places.take())
     }
 
+    /// The toolkit does not show tests everything that it tells.
+    pub fn note_fact(node: &accesskit::Node) {
+        if let Some(name) = node.label().filter(|_| node.is_disabled()) {
+            UNUSABLE.with(|all| all.borrow_mut().insert(name.to_owned()));
+        }
+    }
+
+    /// The names of what was told to be of no use since the last time.
+    pub fn take_unusable() -> BTreeSet<String> {
+        UNUSABLE.with(|all| all.take())
+    }
+
     pub fn note(name: &str) {
         ALL.with(|all| {
             if !all.borrow().contains(name) {
@@ -158,6 +295,7 @@ pub mod names {
     pub fn forget() {
         ALL.with(|all| all.borrow_mut().clear());
         take_places();
+        take_unusable();
     }
 }
 
@@ -189,12 +327,55 @@ pub fn readable_keys(keys: &str) -> Vec<String> {
     keys.split_whitespace().map(readable_stroke).collect()
 }
 
-fn readable_stroke(stroke: &str) -> String {
-    let (modifiers, key) = match stroke.strip_suffix('-') {
+/// A shortcut in words, for those who hear it: `Command Shift P`.
+pub fn spoken_keys(keys: &str) -> String {
+    let is_mac = cfg!(target_os = "macos");
+    let word = |part: &str| {
+        let word = match part {
+            "cmd" if is_mac => "Command",
+            "cmd" if cfg!(windows) => "Windows",
+            "cmd" => "Super",
+            "ctrl" if is_mac => "Control",
+            "alt" if is_mac => "Option",
+            "enter" if is_mac => "Return",
+            "pageup" => "Page Up",
+            "pagedown" => "Page Down",
+            "up" => "Up Arrow",
+            "down" => "Down Arrow",
+            "left" => "Left Arrow",
+            "right" => "Right Arrow",
+            part => return capitalized(part),
+        };
+        word.to_owned()
+    };
+    let strokes = keys.split_whitespace().map(|stroke| {
+        let (modifiers, key) = split_stroke(stroke);
+        let modifiers = modifiers.split('-').filter(|name| !name.is_empty());
+        let words: Vec<String> = modifiers.chain([key]).map(word).collect();
+        words.join(" ")
+    });
+    strokes.collect::<Vec<_>>().join(", ")
+}
+
+/// The modifiers, and the key.
+fn split_stroke(stroke: &str) -> (&str, &str) {
+    match stroke.strip_suffix('-') {
         // The key itself is a minus.
         Some(rest) => (rest.trim_end_matches('-'), "-"),
         None => stroke.rsplit_once('-').unwrap_or(("", stroke)),
-    };
+    }
+}
+
+fn capitalized(word: &str) -> String {
+    let mut letters = word.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => String::new(),
+    }
+}
+
+fn readable_stroke(stroke: &str) -> String {
+    let (modifiers, key) = split_stroke(stroke);
     let has = |name: &str| modifiers.split('-').any(|modifier| modifier == name);
     let is_mac = cfg!(target_os = "macos");
     let key = match key {
@@ -212,13 +393,7 @@ fn readable_stroke(stroke: &str) -> String {
         "pagedown" => "Page Down".to_owned(),
         "space" => "Space".to_owned(),
         "backspace" => "Backspace".to_owned(),
-        key => {
-            let mut letters = key.chars();
-            letters
-                .next()
-                .map(|first| first.to_uppercase().chain(letters).collect())
-                .unwrap_or_default()
-        }
+        key => capitalized(key),
     };
     if is_mac {
         let signs = [
@@ -294,6 +469,110 @@ pub fn move_focus(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
         window.focus_next(cx);
     }
     cx.stop_propagation();
+}
+
+/// Where the arrow keys go to from one of several that are one stop for the
+/// keyboard, such as tabs.
+pub fn arrow_key(event: &KeyDownEvent, from: Option<usize>, count: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    if event.keystroke.modifiers.modified() {
+        return None;
+    }
+    match event.keystroke.key.as_str() {
+        "left" | "up" => Some(from.map_or(last, |from| from.saturating_sub(1))),
+        "right" | "down" => Some(from.map_or(0, |from| (from + 1).min(last))),
+        "home" => Some(0),
+        "end" => Some(last),
+        _ => None,
+    }
+}
+
+/// Which of several parts is the next one, or the one before. After the last
+/// one comes the first.
+pub fn next_part(here: Option<usize>, back: bool, count: usize) -> usize {
+    match (here, back) {
+        (Some(here), false) => (here + 1) % count,
+        (Some(here), true) => (here + count - 1) % count,
+        (None, false) => 0,
+        (None, true) => count - 1,
+    }
+}
+
+/// Lets an element know whether the keyboard is somewhere in it. It never goes
+/// to the element itself, and a press there leaves it where it is.
+pub fn watches<E: InteractiveElement>(element: E, focus: &FocusHandle) -> E {
+    element
+        .track_focus(focus)
+        .on_any_mouse_down(|_, window, _| window.prevent_default())
+}
+
+/// Goes to the first thing that can be used in such an element.
+pub fn enter(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(focus, cx);
+    window.focus_next(cx);
+}
+
+/// Whether what has the keyboard is to be shown. Someone who works with the
+/// mouse knows where they are.
+pub fn shows_focus(focus: &FocusHandle, window: &Window) -> bool {
+    focus.is_focused(window) && window.last_input_was_keyboard()
+}
+
+/// The parts of a page that can be scrolled. The one that the keyboard goes to
+/// comes into view.
+#[derive(Default)]
+pub struct Parts {
+    all: Vec<FocusHandle>,
+    last: Option<FocusHandle>,
+    /// The part that had the keyboard last.
+    at: Option<usize>,
+}
+
+impl Parts {
+    /// They have to be children of what is scrolled, in this order.
+    pub fn of(
+        &mut self,
+        parts: impl IntoIterator<Item = AnyElement>,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        let parts = parts.into_iter().enumerate().map(|(index, part)| {
+            if index == self.all.len() {
+                self.all.push(cx.focus_handle());
+            }
+            watches(div(), &self.all[index])
+                .flex_none()
+                .w_full()
+                .child(part)
+                .into_any_element()
+        });
+        parts.collect()
+    }
+
+    /// Has to be called each time before the page is made.
+    pub fn follow(&mut self, scroll: &ScrollHandle, window: &Window, cx: &App) {
+        let focus = window.focused(cx);
+        if focus == self.last {
+            return;
+        }
+        self.last = focus;
+        let has_focus = |part: &FocusHandle| part.contains_focused(window, cx);
+        self.at = self.all.iter().position(has_focus);
+        // What was pressed with the mouse is in view.
+        let is_by_key = window.last_input_was_keyboard() || window.is_a11y_active();
+        if let Some(index) = self.at.filter(|_| is_by_key) {
+            scroll.scroll_to_item(index);
+        }
+    }
+
+    /// Goes back to the part where the keyboard was, when what had it is gone.
+    /// Says whether there is one.
+    pub fn stay(&self, window: &mut Window, cx: &mut App) -> bool {
+        let part = self.at.and_then(|at| self.all.get(at));
+        if let Some(part) = part {
+            enter(part, window, cx);
+        }
+        part.is_some()
+    }
 }
 
 // ----- tooltips ------------------------------------------------------------------
@@ -414,6 +693,22 @@ pub fn plain_button(
     cx: &App,
 ) -> Stateful<Div> {
     let skin = cx.skin();
+    let ring = match look {
+        Look::Filled => outer_focus_ring(&skin, true),
+        _ => focus_ring(&skin),
+    };
+    as_button(icon_face(id, icon, size, look, cx), label, ring)
+}
+
+/// What such a button looks like, for one that is part of something else.
+pub fn icon_face(
+    id: impl Into<ElementId>,
+    icon: Icon,
+    size: f32,
+    look: Look,
+    cx: &App,
+) -> Stateful<Div> {
+    let skin = cx.skin();
     let (ground, ink) = match look {
         Look::Quiet { is_on: true } => (None, skin.ink),
         Look::Quiet { is_on: false } => (None, skin.ink_soft),
@@ -424,11 +719,8 @@ pub fn plain_button(
         Some(ground) => (ground, ink),
         None => (skin.hover, skin.ink),
     };
-    let ring = match look {
-        Look::Filled => outer_focus_ring(&skin, true),
-        _ => focus_ring(&skin),
-    };
-    as_button(div().id(id), label, ring)
+    div()
+        .id(id)
         .flex()
         .flex_none()
         .items_center()
@@ -480,7 +772,7 @@ pub fn command_button(
     let what = entry.what.clone();
     plain_button(id, icon, title.into(), size, Look::Quiet { is_on }, cx)
         .tooltip(tooltip(title, keys_for(id, cx)))
-        .on_click(move |_, window, cx| window.dispatch_action(what.action(), cx))
+        .on_press(move |_, window, cx| window.dispatch_action(what.action(), cx))
 }
 
 /// A button with words on it.
@@ -573,7 +865,8 @@ pub fn switch(
         }))
 }
 
-/// A choice between a few things, all of them visible.
+/// A choice between a few things, all of them visible. It is one stop for the
+/// keyboard, where the arrow keys choose something else.
 pub fn choices<T: Clone + PartialEq + 'static>(
     id: &'static str,
     label: &'static str,
@@ -581,26 +874,48 @@ pub fn choices<T: Clone + PartialEq + 'static>(
     chosen: &T,
     cx: &App,
     choose: impl Fn(&T, &mut Window, &mut App) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let skin = cx.skin();
-    let choose = Rc::new(choose);
+    let ring = outer_focus_ring(&skin, false);
+    let at = options.iter().position(|(value, _)| value == chosen);
+    let values: Rc<[T]> = options.iter().map(|(value, _)| value.clone()).collect();
+    let choose = Rc::new(move |index: usize, window: &mut Window, cx: &mut App| {
+        choose(&values[index], window, cx);
+    });
+    let (by_key, count) = (choose.clone(), options.len());
     div()
+        .id(id)
+        .role(Role::RadioGroup)
+        .aria_label(label)
+        .aria_size_of_set(count)
+        .tab_index(0)
+        .focus_visible(move |style| style.shadow(ring.clone()))
+        .on_mouse_down(MouseButton::Left, keep_press)
+        .on_key_down(move |event, window, cx| {
+            if let Some(next) = arrow_key(event, at, count) {
+                cx.stop_propagation();
+                if Some(next) != at {
+                    by_key(next, window, cx);
+                }
+            }
+        })
         .flex()
         .flex_none()
         .p(px(3.0))
         .gap(px(2.0))
         .rounded(px(9.0))
         .bg(skin.hover)
-        .children(options.iter().enumerate().map(|(index, (value, title))| {
-            let is_on = value == chosen;
-            let (value, choose) = (value.clone(), choose.clone());
-            let ring = focus_ring(&skin);
+        .children(options.iter().enumerate().map(|(index, (_, title))| {
+            let is_on = Some(index) == at;
+            let choose = choose.clone();
             div()
-                .id((id, index))
+                .id(index)
                 .role(Role::RadioButton)
-                .named(format!("{label}: {title}"))
+                .known_as(format!("{label}: {title}").into())
+                .aria_label(*title)
                 .aria_toggled(is_on.into())
-                .tab_index(0)
+                .aria_position_in_set(index)
+                .when(is_on, |this| this.aria_active_descendant())
                 .flex()
                 .items_center()
                 .h(px(26.0))
@@ -611,8 +926,7 @@ pub fn choices<T: Clone + PartialEq + 'static>(
                 .when(is_on, |this| {
                     this.bg(skin.sheet).shadow(vec![small_shadow(&skin)])
                 })
-                .focus_visible(move |style| style.shadow(ring.clone()))
-                .on_click(move |_, window, cx| choose(&value, window, cx))
+                .on_press(move |_, window, cx| choose(index, window, cx))
                 .child(*title)
         }))
 }
@@ -631,8 +945,6 @@ pub fn drop_down(
     let value = value.into();
     let ring = outer_focus_ring(&skin, false);
     let hover = skin.hover;
-    let place = Rc::new(Cell::new(Bounds::default()));
-    let placed = place.clone();
     div()
         .id(id)
         .role(Role::ComboBox)
@@ -655,13 +967,8 @@ pub fn drop_down(
         .hover(move |style| style.bg(hover))
         .focus_visible(move |style| style.shadow(ring.clone()))
         .on_mouse_down(MouseButton::Left, keep_press)
-        .on_click(move |_, window, cx| open(&place.get(), window, cx))
-        .child(
-            canvas(move |bounds, _, _| placed.set(bounds), |_, (), _, _| {})
-                .absolute()
-                .inset_0()
-                .size_full(),
-        )
+        .fact(|node| node.set_has_popup(HasPopup::Listbox))
+        .on_open(move |place, _, window, cx| open(&place, window, cx))
         .children(icon.map(|icon| {
             div()
                 .flex_none()
@@ -680,7 +987,6 @@ pub fn drop_down(
 /// The box around a text field, with something in front of it and after it.
 pub fn field_box(
     view: &Entity<EditorView>,
-    label: impl Into<SharedString>,
     before: Option<AnyElement>,
     after: Option<AnyElement>,
     window: &Window,
@@ -689,12 +995,9 @@ pub fn field_box(
     let skin = cx.skin();
     let focus = gpui::Focusable::focus_handle(view, cx);
     let has_focus = focus.is_focused(window) && window.is_window_active();
-    let text = view.read(cx).text(cx).to_string();
     div()
         .id(("field", view.entity_id()))
-        .role(Role::TextInput)
-        .named(label)
-        .aria_value(text)
+        .known_as(view.read(cx).name(cx))
         .flex()
         .flex_shrink_0()
         .items_center()
@@ -740,6 +1043,24 @@ impl Rounding {
     }
 }
 
+/// Where a row of a list was drawn the last time, as far as it can be seen.
+pub fn row_bounds(
+    scroll: &UniformListScrollHandle,
+    index: usize,
+    height: f32,
+) -> Option<Bounds<Pixels>> {
+    let list = scroll.0.borrow().base_handle.clone();
+    let bounds = list.bounds();
+    if bounds.is_empty() {
+        return None;
+    }
+    let height = px(height).min(bounds.size.height);
+    let top = bounds.top() + list.offset().y + height * index as f32;
+    let top = top.max(bounds.top()).min(bounds.bottom() - height);
+    let origin = point(bounds.left(), top);
+    Some(Bounds::new(origin, size(bounds.size.width, height)))
+}
+
 /// A strip that says something and has buttons for what can be done about it.
 /// Where it is narrow they go below the text.
 pub fn notice(
@@ -777,6 +1098,8 @@ pub fn notice(
                 .child(div().flex_none().child(icon.show()))
                 .child(
                     div()
+                        .id("what")
+                        .announces(text.to_owned())
                         .flex_1()
                         .min_w_0()
                         .readable(text)
@@ -941,7 +1264,8 @@ fn beside(line: Bounds<Pixels>, needed: Size<Pixels>, room: Bounds<Pixels>) -> P
         (_, true) => above,
         _ => level,
     };
-    point(x, y)
+    // The line itself may be scrolled out of its menu.
+    point(x, y.min(lowest).max(highest))
 }
 
 /// The shadow under things that float: menus, the palette, dialogs.

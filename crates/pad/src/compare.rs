@@ -3,9 +3,9 @@
 use std::{ops::Range, time::Duration};
 
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, FontWeight, IntoElement,
-    Pixels, Render, Role, ScrollEvent, SharedString, Subscription, Task, Window, div, prelude::*,
-    px, relative,
+    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, Pixels, Render, Role, ScrollEvent, SharedString, Subscription, Task, Window, div,
+    prelude::*, px, relative,
 };
 use pad_core::{
     Text,
@@ -19,7 +19,7 @@ use crate::{
     buffer::Buffer,
     editor::{Differences, EditorView, Kind, Run, Tint, ViewEvent},
     skin::{ActiveSkin, Skin},
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
     workspace::file_search::field_toggle,
 };
 
@@ -39,6 +39,8 @@ pub struct CompareView {
     comparing: Option<Task<()>>,
     /// How much room there is, told by whoever shows this.
     pub width: f32,
+    /// Knows whether the keyboard is at the buttons above the texts.
+    pub tools: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,6 +88,7 @@ impl CompareView {
             is_ready: false,
             comparing: None,
             width: 0.0,
+            tools: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         view.compare(Duration::ZERO, true, cx);
@@ -98,6 +101,45 @@ impl CompareView {
             side.buffer.read(cx).name()
         });
         format!("{left} ↔ {right}").into()
+    }
+
+    /// The same in words.
+    pub fn spoken_name(&self, cx: &App) -> String {
+        let [left, right] = self.sides.each_ref().map(|side| side.read(cx).name(cx));
+        format!("{left} compared with {right}")
+    }
+
+    /// Goes to the other side.
+    pub fn turn(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.active = 1 - self.active;
+        window.focus(&self.active_side().focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    /// Makes the other side like this one where the caret is, or else at the
+    /// difference that was gone to last.
+    pub fn take_side(&mut self, from: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let line = {
+            let side = self.sides[self.active].read(cx);
+            let text = side.text(cx);
+            text.line_of(side.selections().primary().head.min(text.len()))
+        };
+        let here = self.hunks.iter().position(|hunk| {
+            let lines = match self.active {
+                0 => &hunk.base,
+                _ => &hunk.current,
+            };
+            // Where lines are missing there are none to be in.
+            lines.contains(&line) || (lines.is_empty() && lines.start == line)
+        });
+        let Some(index) = here.or(self.chosen) else {
+            return false;
+        };
+        if !self.can_edit(1 - from, cx) {
+            return false;
+        }
+        self.carry_over(index, 1 - from, window, cx);
+        true
     }
 
     pub fn sides(&self) -> &[Entity<EditorView>; 2] {
@@ -344,13 +386,13 @@ impl CompareView {
         let can_step = !self.hunks.is_empty();
         let step = |id: &'static str, icon: Icon, label: &'static str, back: bool| {
             ui::icon_button(id, icon, label, BUTTON, false, cx)
-                .when(!can_step, |this| this.opacity(0.4))
-                .on_click(cx.listener(move |this, _, window, cx| this.step(back, window, cx)))
+                .in_use(can_step)
+                .on_press(cx.listener(move |this, _, window, cx| this.step(back, window, cx)))
         };
         let status = div()
             .id("compare-status")
-            .role(Role::Status)
-            .named(found.clone())
+            .known_as(found.clone().into())
+            .announces(found.clone())
             .min_w_0()
             .truncate()
             .text_color(skin.ink_soft)
@@ -381,7 +423,7 @@ impl CompareView {
                     cx,
                 )
                 .ml(px(6.0))
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.set_ignore(|ignore| ignore.blanks = !ignore.blanks, cx);
                 })),
             )
@@ -393,7 +435,7 @@ impl CompareView {
                     self.ignore.case,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.set_ignore(|ignore| ignore.case = !ignore.case, cx);
                 })),
             );
@@ -429,7 +471,7 @@ impl CompareView {
             ),
             false => (None, Some(tools.absolute().right_0().top_0().h(px(HEADER)))),
         };
-        div()
+        ui::watches(div(), &self.tools)
             .flex()
             .flex_col()
             .flex_none()
@@ -504,11 +546,16 @@ impl CompareView {
             let arrows = arrows
                 .into_iter()
                 .filter(|(_, to, ..)| self.can_edit(*to, cx));
+            let line = self.hunks[index].current.start + 1;
             let arrows = arrows.map(|(from, to, icon, label)| {
                 let id = ("carry-over", index * 2 + from);
                 ui::icon_button(id, icon, label, 17.0, false, cx)
+                    .aria_label(format!("{label}, line {line}"))
+                    // Tab does not lead out of the text beside it. There are
+                    // commands that do the same.
+                    .tab_stop(false)
                     .rounded(px(5.0))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_press(cx.listener(move |this, _, window, cx| {
                         this.carry_over(index, to, window, cx);
                     }))
             });
@@ -590,6 +637,9 @@ impl Render for CompareView {
         let skin = cx.skin();
         let side = |index: usize| {
             div()
+                .id(("side", index))
+                .role(Role::Group)
+                .aria_label(["Left side", "Right side"][index])
                 .flex_1()
                 .min_w_0()
                 .h_full()

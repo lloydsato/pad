@@ -1,10 +1,10 @@
 //! Drawing a window.
 
 use gpui::{
-    Anchor, AnyElement, App, AppContext, Bounds, ClickEvent, Context, CursorStyle, Div, Entity,
-    ExternalPaths, FontWeight, Hsla, IntoElement, MouseButton, MouseDownEvent, PathBuilder, Pixels,
-    Render, Role, SharedString, Stateful, Window, WindowControlArea, canvas, div, linear_gradient,
-    point, prelude::*, px, relative,
+    AccessibleAction, Anchor, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
+    CursorStyle, Div, Entity, ExternalPaths, FontWeight, Hsla, IntoElement, KeyDownEvent,
+    MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window,
+    WindowControlArea, canvas, div, linear_gradient, point, prelude::*, px, relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -20,7 +20,7 @@ use crate::{
     problems, question,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Rounding, Watched},
+    ui::{self, Named, Rounding, Spoken, Watched},
 };
 
 const TITLE_BAR: f32 = 44.0;
@@ -31,8 +31,17 @@ const RADIUS: f32 = 10.0;
 /// The least width of the sidebar and of the page.
 const SIDEBAR: f32 = 180.0;
 const PAGE: f32 = 340.0;
+/// The most that the sidebar can get.
+const SIDEBAR_MOST: f32 = 520.0;
 /// The least width and height of each side of a split page.
 const SIDE: (f32, f32) = (200.0, 96.0);
+/// What a text needs at least in a low window: a few lines, or half of a notice
+/// with its buttons. A comparison has more above its texts.
+const LOW: (f32, f32) = (58.0, 90.0);
+/// The least height of the results.
+const RESULTS: f32 = 96.0;
+/// How far an arrow key moves an edge.
+const PUSH: f32 = 16.0;
 /// The icons in the title bar, and the one after the tabs.
 const ICON: f32 = 28.0;
 const PLUS: f32 = 26.0;
@@ -101,12 +110,25 @@ impl Workspace {
 
     fn least_page(&self) -> f32 {
         let is_split = self.panes.len() > 1 && !self.split_down;
-        let compares = |tab: &super::Tab| matches!(tab.content, Content::Compare(_));
-        match self.active_tab().is_some_and(compares) {
+        match self.has_comparison() {
             _ if is_split => PAGE.max(2.0 * SIDE.0),
             true => PAGE.max(2.0 * SIDE.0 + compare::LANE),
             false => PAGE,
         }
+    }
+
+    /// The least height of a side.
+    fn least_side(&self) -> f32 {
+        match self.has_comparison() {
+            true => LOW.1,
+            false => LOW.0,
+        }
+    }
+
+    fn has_comparison(&self) -> bool {
+        let compares = |tab: &super::Tab| matches!(tab.content, Content::Compare(_));
+        let mut shown = self.panes.iter().filter_map(|pane| self.tab(pane.tab?));
+        shown.any(compares)
     }
 
     /// Makes a window wider if it is too narrow for the sidebar.
@@ -118,6 +140,41 @@ impl Workspace {
         }
     }
 
+    /// How high the results can be now, if they are open at all. In a low window
+    /// they give way to the text, until there is nothing left of them.
+    fn room_for_results(&self) -> Option<f32> {
+        let is_enough = self.most_results() >= RESULTS;
+        (self.results_open && is_enough).then(|| self.results_height.min(self.most_results()))
+    }
+
+    /// As much as they can get without leaving too little of the text.
+    fn most_results(&self) -> f32 {
+        let room = self
+            .below_find
+            .map_or(f32::MAX, |room| room.size.height.into());
+        (room - SIDE.1).max(RESULTS.min(room - self.least_side()))
+    }
+
+    /// Makes a window higher if it is too low for the results.
+    pub(super) fn make_room_for_results(&self, window: &mut Window) {
+        if let (None, Some(room)) = (self.room_for_results(), self.below_find) {
+            let missing = px(RESULTS + self.least_side()) - room.size.height;
+            let size = window.viewport_size();
+            window.resize(gpui::size(size.width, size.height + missing));
+        }
+    }
+
+    /// Whether there is room for both sides of a split page. Otherwise only the
+    /// active one is shown.
+    pub(super) fn shows_both(&self) -> bool {
+        let height = self
+            .below_find
+            .map_or(f32::MAX, |room| room.size.height.into());
+        let rest = height - self.results_shown.unwrap_or(0.0);
+        let is_enough = rest > 2.0 * self.least_side();
+        self.panes.len() > 1 && (!self.split_down || is_enough)
+    }
+
     /// Whether the first tab is the active one and right above the corner of the
     /// page, so that both have to be drawn as one shape.
     fn first_tab_is_flush(&self) -> bool {
@@ -127,7 +184,7 @@ impl Workspace {
             && self.tab_scroll.offset().x >= px(-0.5)
     }
 
-    fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn title_bar(&mut self, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let skin = cx.skin();
         let has_lights = IS_MAC && !window.is_fullscreen();
         let start = if has_lights { 78.0 } else { 14.0 };
@@ -149,7 +206,7 @@ impl Workspace {
             })
             .children((!IS_MAC).then(|| {
                 let menu = ui::icon_button("main-menu", Icon::Menu, "Menu", ICON, false, cx);
-                frame::pressable(menu).on_click(cx.listener(|this, _, window, cx| {
+                frame::pressable(menu).on_press(cx.listener(|this, _, window, cx| {
                     let lines = commands::menus(cx)
                         .into_iter()
                         .map(|(title, lines)| Line::Submenu {
@@ -169,13 +226,10 @@ impl Workspace {
                     this.open_menu(lines, position, Anchor::TopLeft, window, cx);
                 }))
             }))
-            .child(frame::pressable(ui::command_button(
-                "toggle-sidebar",
-                Icon::PanelLeft,
-                ICON,
-                false,
-                cx,
-            )));
+            .child(frame::pressable(
+                ui::command_button("toggle-sidebar", Icon::PanelLeft, ICON, false, cx)
+                    .aria_toggled(self.sidebar_shown.is_some().into()),
+            ));
 
         // What is at the right gives way to the tabs if it is of little use.
         let is_split = self.panes.len() > 1;
@@ -201,13 +255,17 @@ impl Workspace {
         let map = has_map.then(|| {
             let is_on = cx.settings().document_map;
             let map = ui::command_button("toggle-map", Icon::Map, ICON, is_on, cx);
-            frame::pressable(map)
+            frame::pressable(map.aria_toggled(is_on.into()))
         });
-        let bar = div().flex().flex_none().items_end().h(px(TITLE_BAR));
+        let bar = div().id("title-bar").flex().flex_none().items_end();
+        let bar = ui::watches(bar, &self.places.title_bar)
+            .role(Role::Toolbar)
+            .aria_label("Title bar")
+            .h(px(TITLE_BAR));
         self.grip
             .bar(bar)
             .child(side)
-            .child(self.tab_strip(room, &skin, cx))
+            .child(self.tab_strip(room, &skin, window, cx))
             .child(
                 div()
                     .flex()
@@ -239,8 +297,9 @@ impl Workspace {
     }
 
     /// `room` is for the tabs alone.
-    fn tab_strip(&self, room: f32, skin: &Skin, cx: &mut Context<Self>) -> Div {
+    fn tab_strip(&self, room: f32, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> Div {
         let active = self.active_tab().map(|tab| tab.id);
+        let has_keyboard = ui::shows_focus(&self.places.tabs, window);
         let tabs = self.tabs.iter().enumerate().map(|(index, tab)| {
             let is_active = Some(tab.id) == active;
             let (is_first, is_last) = (index == 0, index + 1 == self.tabs.len());
@@ -261,7 +320,20 @@ impl Workspace {
             };
             // All of the active one is in view, with the button that closes it.
             let most = (room - 2.0 * FADE).clamp(64.0, 240.0);
-            let tab = self.tab_button(tab, is_active, is_flush, skin, cx);
+            let tab = self
+                .tab_button(tab, is_active, is_flush, skin, cx)
+                .aria_position_in_set(index)
+                .when(is_active, |this| this.aria_active_descendant())
+                .when(is_active && has_keyboard, |this| {
+                    this.child(
+                        div()
+                            .absolute()
+                            .inset(px(4.0))
+                            .rounded(px(7.0))
+                            .border_2()
+                            .border_color(skin.accent),
+                    )
+                });
             wrapper.child(tab.max_w(px(most)))
         });
         let tabs: Vec<_> = tabs.collect();
@@ -286,6 +358,10 @@ impl Workspace {
                     .id("tabs")
                     .role(Role::TabList)
                     .aria_label("Open documents")
+                    .aria_size_of_set(self.tabs.len())
+                    .track_focus(&self.places.tabs)
+                    .on_any_mouse_down(|_, window, _| window.prevent_default())
+                    .on_key_down(cx.listener(Self::on_tabs_key))
                     .flex()
                     .flex_initial()
                     .min_w_0()
@@ -410,7 +486,7 @@ impl Workspace {
                 .named(label)
                 .child(sign)
                 .tooltip(ui::tooltip(label, None))
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_press(cx.listener(move |this, _, _, cx| {
                     this.tab_scroll.scroll_to_item(next);
                     cx.notify();
                 }));
@@ -434,20 +510,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let id = tab.id;
-        let name = tab.name(cx);
-        let (path, is_dirty) = match &tab.content {
-            Content::Page(buffer) => {
-                let buffer = buffer.read(cx);
-                let path = buffer.path.as_deref().map(readable_path);
-                (path, buffer.needs_saving() && !buffer.is_note())
-            }
-            Content::Compare(_) => (None, false),
-        };
-        let hint = path.unwrap_or_else(|| match &tab.content {
-            Content::Page(_) => "Kept between launches, no file needed".to_owned(),
+        let (name, is_dirty) = (tab.name(cx), tab.is_dirty(cx));
+        let hint = match &tab.content {
+            Content::Page(buffer) => match &buffer.read(cx).path {
+                Some(path) => readable_path(path),
+                None => "Kept between launches, no file needed".to_owned(),
+            },
             Content::Compare(_) => "A comparison".to_owned(),
-        });
-        let ring = ui::focus_ring(skin);
+        };
         let group = SharedString::from(format!("tab-{id}"));
         let sheet = skin.sheet;
         let hover = skin.hover.opacity(0.7);
@@ -491,7 +561,8 @@ impl Workspace {
                         div()
                             .id(("close", id))
                             .role(Role::Button)
-                            .named(format!("Close {name}"))
+                            .known_as(format!("Close {name}").into())
+                            .aria_label(format!("Close {}", tab.name_in_words(cx)))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -500,7 +571,7 @@ impl Workspace {
                             .text_color(skin.ink_soft)
                             .hover(|style| style.bg(skin.hover).text_color(skin.ink))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                            .on_press(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.close_tab(id, window, cx);
                             }))
@@ -510,13 +581,9 @@ impl Workspace {
         frame::pressable(div().id(("tab", id)))
             .group(group)
             .role(Role::Tab)
-            .named(if is_dirty {
-                format!("{name}, unsaved changes")
-            } else {
-                name.to_string()
-            })
+            .named(tab.spoken_name(cx))
+            .aria_description(hint.clone())
             .aria_selected(is_active)
-            .tab_index(0)
             .relative()
             .flex()
             .flex_none()
@@ -554,7 +621,6 @@ impl Workspace {
                         }),
                 )
             })
-            .focus_visible(move |style| style.rounded(px(8.0)).shadow(ring.clone()))
             .child(div().relative().truncate().child(name))
             .child(end)
             .tooltip(ui::tooltip(hint, None))
@@ -580,7 +646,7 @@ impl Workspace {
                     this.open_tab_menu(event.position, window, cx);
                 }),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.activate(id, window, cx)))
+            .on_press(cx.listener(move |this, _, window, cx| this.activate(id, window, cx)))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .drag_over::<DraggedTab>(move |style, _, _, _| style.border_l_2().border_color(line))
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
@@ -620,20 +686,19 @@ impl Workspace {
     fn page(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let skin = cx.skin();
         let left = self.sidebar_shown.unwrap_or(GAP);
-        let size = frame::size(window);
-        let width = f32::from(size.width) - left - GAP;
+        let width = f32::from(frame::size(window).width) - left - GAP;
         self.find.update(cx, |find, _| find.width = width);
         let flush = self.first_tab_is_flush();
         let rounding = Rounding {
             top_left: if flush { 0.0 } else { RADIUS },
             ..Rounding::all(RADIUS)
         };
-        let this = cx.weak_entity();
         let content = if self.tabs.is_empty() {
             self.welcome(&skin, cx).into_any_element()
         } else {
-            self.panes(width, window, cx).into_any_element()
+            self.panes(width, window, cx)
         };
+        let measure = Self::measure(|this| &mut this.below_find, cx);
         div()
             .relative()
             .flex()
@@ -643,42 +708,66 @@ impl Workspace {
             .h_full()
             .bg(skin.sheet)
             .overflow_hidden()
-            .child(
-                canvas(
-                    move |bounds, _, cx| {
-                        let _ = this.update(cx, |this, _| this.page_bounds = Some(bounds));
-                    },
-                    |_, (), _, _| {},
-                )
-                .absolute()
-                .inset_0()
-                .size_full(),
-            )
-            .when(self.find_open, |this| this.child(self.find.clone()))
-            .child(div().flex().flex_1().min_h_0().w_full().child(content))
-            .when(self.results_open, |this| {
-                // Some of the text stays visible in a low window.
-                let most = f32::from(size.height) - TITLE_BAR - 28.0 - 140.0;
-                let height = self.results_height.min(most.max(96.0));
-                this.child(self.results_panel(height, &skin, cx))
+            .when(self.find_open, |this| {
+                let find = ui::watches(div().w_full().flex_none(), &self.places.find);
+                this.child(find.child(self.find.clone()))
             })
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(measure)
+                    .child(div().flex().flex_1().min_h_0().w_full().child(content))
+                    .when_some(self.results_shown, |this, height| {
+                        this.child(self.results_panel(height, &skin, window, cx))
+                    }),
+            )
             .children(problems::bar(cx))
             .child(ui::corner_covers(rounding, skin.desk))
     }
 
-    fn panes(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+    /// Something that only notes where it is, in the size of what it is in.
+    fn measure(
+        place: fn(&mut Self) -> &mut Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let this = cx.weak_entity();
+        let measure = move |bounds, _: &mut Window, cx: &mut App| {
+            let note = |this: &mut Self, _: &mut Context<Self>| {
+                place(this).replace(bounds) != Some(bounds)
+            };
+            if this.update(cx, note).unwrap_or(false) {
+                // While a window is drawn, a notice alone would be seen only
+                // when something else changes.
+                let this = this.clone();
+                cx.defer(move |cx| {
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                });
+            }
+        };
+        canvas(measure, |_, (), _, _| {})
+            .absolute()
+            .inset_0()
+            .size_full()
+    }
+
+    fn panes(&self, width: f32, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let skin = cx.skin();
-        let is_split = self.panes.len() > 1;
-        let (left, right) = if is_split && !self.split_down {
+        if !self.shows_both() {
+            let active = self.pane(self.active_pane, width, window, cx);
+            return active.size_full().into_any_element();
+        }
+        let (left, right) = if self.split_down {
+            (width, width)
+        } else {
             let left = first_share(self.split, width, SIDE.0);
             (left, width - left)
-        } else {
-            (width, width)
         };
         let first = self.pane(0, left, window, cx);
-        if !is_split {
-            return first.size_full();
-        }
         let second = self.pane(1, right, window, cx);
         let (first, second) = if self.split_down {
             let height = match self.sides_bounds {
@@ -698,34 +787,21 @@ impl Workspace {
                 second.h_full().flex_1().min_w_0(),
             )
         };
-        let this = cx.weak_entity();
-        let measure = move |bounds, _: &mut Window, cx: &mut App| {
-            let note = |this: &mut Self, _: &mut Context<Self>| {
-                this.sides_bounds.replace(bounds) != Some(bounds)
-            };
-            if this.update(cx, note).unwrap_or(false) {
-                // While a window is drawn, a notice alone would be seen only
-                // when something else changes.
-                let this = this.clone();
-                cx.defer(move |cx| {
-                    let _ = this.update(cx, |_, cx| cx.notify());
-                });
-            }
-        };
         div()
             .relative()
             .flex()
             .size_full()
             .when(self.split_down, |this| this.flex_col())
-            .child(
-                canvas(measure, |_, (), _, _| {})
-                    .absolute()
-                    .inset_0()
-                    .size_full(),
-            )
+            .child(Self::measure(|this| &mut this.sides_bounds, cx))
             .child(first)
-            .child(self.divider(Edge::Split, !self.split_down, &skin, cx))
+            .child(self.divider(Edge::Split, !self.split_down, &skin, window, cx))
             .child(second)
+            .into_any_element()
+    }
+
+    fn is_dragged(&self, edge: Edge, cx: &App) -> bool {
+        let dragged = self.dragged.as_ref().and_then(|edge| edge.upgrade());
+        dragged.is_some_and(|dragged| *dragged.read(cx) == edge)
     }
 
     /// A line that can be dragged. It is one point wide, but easy to get hold
@@ -735,6 +811,7 @@ impl Workspace {
         edge: Edge,
         is_vertical: bool,
         skin: &Skin,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let name = match edge {
@@ -742,9 +819,86 @@ impl Workspace {
             Edge::Split => "split-edge",
             Edge::Results => "results-edge",
         };
-        let accent = skin.accent.opacity(0.5);
+        let label = match edge {
+            Edge::Sidebar => "Width of the sidebar",
+            Edge::Split => "Size of the first side",
+            Edge::Results => "Height of the results",
+        };
+        // The share of a side says more than its size.
+        let scale = match edge {
+            Edge::Split => self.length_of_sides() / 100.0,
+            Edge::Sidebar | Edge::Results => 1.0,
+        };
+        let (size, least, most) = self.size_at(edge);
+        let told = |size: f32| f64::from((size / scale).round());
+        let set = cx.listener(move |this, told: &f32, _, cx| {
+            this.set_size(edge, told * scale, cx);
+        });
+        let resize = |more: bool| {
+            let this = cx.weak_entity();
+            move |_: Option<&accesskit::ActionData>, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| this.push_edge(edge, more, cx));
+            }
+        };
+        let this = cx.weak_entity();
+        let drag = move |edge: &Edge, _, _: &mut Window, cx: &mut App| {
+            let dragged = cx.new(|_| *edge);
+            let _ = this.update(cx, |this, _| this.dragged = Some(dragged.downgrade()));
+            dragged
+        };
+        let focus = &self.places.edges[edge as usize];
+        // It ends where the corners of the page begin.
+        let is_in_use = ui::shows_focus(focus, window) || self.is_dragged(edge, cx);
+        let hovered = skin.accent.opacity(if is_in_use { 1.0 } else { 0.5 });
+        let bar = div()
+            .absolute()
+            .rounded_full()
+            .map(|this| {
+                if is_vertical {
+                    this.top(px(RADIUS))
+                        .bottom(px(RADIUS))
+                        .left(px(2.0))
+                        .w(px(3.0))
+                } else {
+                    this.left(px(RADIUS))
+                        .right(px(RADIUS))
+                        .top(px(2.0))
+                        .h(px(3.0))
+                }
+            })
+            .when(is_in_use, |this| this.bg(skin.accent))
+            .group_hover(name, move |style| style.bg(hovered));
         let grip = div()
             .id((name, 1usize))
+            .group(name)
+            .track_focus(focus)
+            .role(Role::Splitter)
+            .aria_label(label)
+            .aria_numeric_value(told(size))
+            .aria_min_numeric_value(told(least))
+            .aria_max_numeric_value(told(most))
+            .aria_numeric_value_step(told(PUSH))
+            .on_a11y_action(AccessibleAction::Increment, resize(true))
+            .on_a11y_action(AccessibleAction::Decrement, resize(false))
+            .on_a11y_action(AccessibleAction::SetValue, move |data, window, cx| {
+                if let Some(size) = ui::number_in(data) {
+                    set(&size, window, cx);
+                }
+            })
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    _ if event.keystroke.modifiers.modified() => return,
+                    "left" if is_vertical => this.push_edge(edge, false, cx),
+                    "right" if is_vertical => this.push_edge(edge, true, cx),
+                    // What is moved is above the edge, or below it.
+                    "up" if !is_vertical => this.push_edge(edge, edge == Edge::Results, cx),
+                    "down" if !is_vertical => this.push_edge(edge, edge != Edge::Results, cx),
+                    "enter" | "home" => this.put_edge_back(edge, cx),
+                    _ => return,
+                }
+                cx.stop_propagation();
+            }))
             .absolute()
             .occlude()
             .map(|this| {
@@ -762,16 +916,11 @@ impl Workspace {
                         .cursor(CursorStyle::ResizeUpDown)
                 }
             })
-            .hover(move |style| style.bg(accent))
-            .on_drag(edge, |edge, _, _, cx| cx.new(|_| *edge))
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+            .child(bar)
+            .on_drag(edge, drag)
+            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
                 if event.click_count() == 2 {
-                    match edge {
-                        Edge::Sidebar => this.sidebar_width = 248.0,
-                        Edge::Split => this.split = 0.5,
-                        Edge::Results => this.results_height = 248.0,
-                    }
-                    cx.notify();
+                    this.put_edge_back(edge, cx);
                 }
             }));
         div()
@@ -789,6 +938,66 @@ impl Workspace {
             .child(gpui::deferred(grip))
     }
 
+    fn put_edge_back(&mut self, edge: Edge, cx: &mut Context<Self>) {
+        match edge {
+            Edge::Sidebar => self.sidebar_width = 248.0,
+            Edge::Split => self.split = 0.5,
+            Edge::Results => self.results_height = 248.0,
+        }
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    /// How large what an edge belongs to is on the screen, and the least and the
+    /// most that it can be.
+    fn size_at(&self, edge: Edge) -> (f32, f32, f32) {
+        match edge {
+            Edge::Sidebar => {
+                let width = self.sidebar_shown.unwrap_or(self.sidebar_width);
+                (width, SIDEBAR, SIDEBAR_MOST)
+            }
+            Edge::Split => {
+                let length = self.length_of_sides();
+                let least = if self.split_down { SIDE.1 } else { SIDE.0 };
+                let size = first_share(self.split, length, least);
+                let least = least.min(length / 2.0);
+                (size, least, length - least)
+            }
+            Edge::Results => {
+                let height = self.results_shown.unwrap_or(self.results_height);
+                (height, RESULTS, self.most_results().max(RESULTS))
+            }
+        }
+    }
+
+    /// From one end of a split page to the other.
+    fn length_of_sides(&self) -> f32 {
+        let sides = self.sides_bounds.unwrap_or_default().size;
+        let length = match self.split_down {
+            true => sides.height,
+            false => sides.width,
+        };
+        f32::from(length).max(1.0)
+    }
+
+    fn set_size(&mut self, edge: Edge, size: f32, cx: &mut Context<Self>) {
+        let (_, least, most) = self.size_at(edge);
+        let size = size.clamp(least, most);
+        match edge {
+            Edge::Sidebar => self.sidebar_width = size,
+            Edge::Split => self.split = size / self.length_of_sides(),
+            Edge::Results => self.results_height = size,
+        }
+        schedule_session_save(cx);
+        cx.notify();
+    }
+
+    /// Makes something a little larger or smaller without a mouse.
+    fn push_edge(&mut self, edge: Edge, more: bool, cx: &mut Context<Self>) {
+        let (size, ..) = self.size_at(edge);
+        self.set_size(edge, if more { size + PUSH } else { size - PUSH }, cx);
+    }
+
     fn drag_edge(
         &mut self,
         event: &gpui::DragMoveEvent<Edge>,
@@ -797,39 +1006,44 @@ impl Workspace {
     ) {
         let position = event.event.position;
         let edge = *event.drag(cx);
-        match edge {
+        let size = match edge {
             Edge::Sidebar => {
-                let width = f32::from(position.x - frame::inset(window).x);
+                let width = position.x - frame::inset(window).x;
                 // Dragging it almost shut closes it.
-                self.sidebar_open = width > 110.0;
-                self.sidebar_width = width.clamp(SIDEBAR, 520.0);
+                self.sidebar_open = width > px(110.0);
+                width
             }
             Edge::Split => {
-                if let Some(sides) = self.sides_bounds {
-                    let (at, length, least) = match self.split_down {
-                        true => (position.y - sides.top(), sides.size.height, SIDE.1),
-                        false => (position.x - sides.left(), sides.size.width, SIDE.0),
-                    };
-                    let length = f32::from(length).max(1.0);
-                    let first = first_share(f32::from(at) / length, length, least);
-                    self.split = first / length;
+                let sides = self.sides_bounds.unwrap_or_default();
+                match self.split_down {
+                    true => position.y - sides.top(),
+                    false => position.x - sides.left(),
                 }
             }
-            Edge::Results => {
-                if let Some(page) = self.page_bounds {
-                    let height = f32::from(page.bottom() - position.y);
-                    let most = f32::from(page.size.height) - 160.0;
-                    self.results_height = height.clamp(96.0, most.max(96.0));
-                }
-            }
-        }
-        schedule_session_save(cx);
-        cx.notify();
+            Edge::Results => self.below_find.unwrap_or_default().bottom() - position.y,
+        };
+        self.set_size(edge, size.into(), cx);
     }
 
-    fn pane(&self, index: usize, width: f32, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn pane(
+        &self,
+        index: usize,
+        width: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let pane = &self.panes[index];
-        let base = div().flex().flex_col().min_w_0().overflow_hidden();
+        let base = div().id(("side", index)).flex().flex_col().min_w_0();
+        let side = match (self.split_down, index) {
+            (false, 0) => "Left side",
+            (false, _) => "Right side",
+            (true, 0) => "Upper side",
+            (true, _) => "Lower side",
+        };
+        let is_split = self.panes.len() > 1;
+        let base = base
+            .overflow_hidden()
+            .when(is_split, |this| this.role(Role::Group).aria_label(side));
         let Some(tab) = pane.tab.and_then(|id| self.tab(id)) else {
             return base;
         };
@@ -868,7 +1082,7 @@ impl Workspace {
         skin: &Skin,
         window: &Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> Stateful<Div> {
         const SPACE: f32 = 5.0;
         const SIGN: f32 = 11.0;
         const MARGIN: f32 = 18.0;
@@ -894,6 +1108,9 @@ impl Workspace {
             let line = text.line_of(view.read(cx).selections().primary().head.min(text.len()));
             (parts, name, enclosing_symbols(&buffer.symbols, line))
         };
+        let whole = folders.iter().map(String::as_str).chain([name.as_str()]);
+        let whole: Vec<&str> = whole.chain(symbols.iter().map(AsRef::as_ref)).collect();
+        let whole = whole.join(", ");
         // Folders give way first, from the left, and then symbols. What is left
         // after that gets shorter, the name of the file last of all.
         let space = |text: &str| ui::text_width(text, 12.0, window) + SIGN + 2.0 * SPACE;
@@ -952,6 +1169,8 @@ impl Workspace {
             );
         }
         div()
+            .id("breadcrumbs")
+            .says(format!("Here: {whole}"))
             .flex()
             .flex_none()
             .items_center()
@@ -969,13 +1188,13 @@ impl Workspace {
     fn notice(&self, buffer: &Entity<Buffer>, skin: &Skin, cx: &App) -> Option<Stateful<Div>> {
         let state = buffer.read(cx);
         let command = |id: &'static str, title: &'static str, command: AppCommand| {
-            ui::button(id, title, false, cx).on_click(move |_, window, cx| {
+            ui::button(id, title, false, cx).on_press(move |_, window, cx| {
                 window.dispatch_action(Box::new(Do(command.clone())), cx);
             })
         };
         let dismiss = |id: &'static str, title: &'static str| {
             let buffer = buffer.clone();
-            ui::button(id, title, false, cx).on_click(move |_, _, cx| {
+            ui::button(id, title, false, cx).on_press(move |_, _, cx| {
                 buffer.update(cx, |buffer, cx| {
                     match buffer.conflict {
                         Some(_) => buffer.conflict = None,
@@ -1023,19 +1242,27 @@ impl Workspace {
         let notice = ui::notice(icon, text, buttons, skin).border_b_1();
         // In a page that is both narrow and low it leaves room for the text.
         let notice = notice.id("notice").max_h(relative(0.5)).overflow_y_scroll();
-        Some(notice.role(Role::Alert).named(text))
+        Some(notice.role(Role::Group).aria_label("Notice"))
     }
 
-    fn results_panel(&self, height: f32, skin: &Skin, cx: &mut Context<Self>) -> Div {
+    fn results_panel(
+        &self,
+        height: f32,
+        skin: &Skin,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         div()
             .flex()
             .flex_col()
             .flex_none()
             .w_full()
             .h(px(height))
-            .child(self.divider(Edge::Results, false, skin, cx))
+            .child(self.divider(Edge::Results, false, skin, window, cx))
             .child(
-                div()
+                ui::watches(div().id("results-panel"), &self.places.results)
+                    .role(Role::Group)
+                    .aria_label("Results")
                     .flex_1()
                     .min_h_0()
                     .w_full()
@@ -1049,7 +1276,10 @@ impl Workspace {
             let entry = commands::find(id).expect("the command exists");
             let what = entry.what.clone();
             let keys = entry.keys(&cx.settings()).into_iter().next();
+            let spoken = keys.as_deref().map(ui::spoken_keys).unwrap_or_default();
             ui::as_button(div().id(id), entry.title, ui::focus_ring(skin))
+                .aria_label(ui::spoken_with(entry.title, &[&spoken]))
+                .aria_keyshortcuts(spoken)
                 .flex()
                 .items_center()
                 .justify_between()
@@ -1057,7 +1287,7 @@ impl Workspace {
                 .px(px(12.0))
                 .rounded(px(8.0))
                 .hover(|style| style.bg(skin.hover))
-                .on_click(move |_, window, cx| window.dispatch_action(what.action(), cx))
+                .on_press(move |_, window, cx| window.dispatch_action(what.action(), cx))
                 .child(entry.title)
                 .children(keys.map(|keys| ui::key_caps(&keys, skin)))
         };
@@ -1070,6 +1300,7 @@ impl Workspace {
             let folder = path.parent().map(readable_path).unwrap_or_default();
             let row = div().id(("recent", index));
             ui::as_button(row, name.clone(), ui::focus_ring(skin))
+                .aria_description(format!("In {folder}"))
                 .flex()
                 .items_center()
                 .gap(px(10.0))
@@ -1077,7 +1308,7 @@ impl Workspace {
                 .px(px(12.0))
                 .rounded(px(8.0))
                 .hover(|style| style.bg(skin.hover))
-                .on_click(cx.listener(move |this, _, window, cx| {
+                .on_press(cx.listener(move |this, _, window, cx| {
                     this.open_paths(vec![path.clone()], window, cx);
                 }))
                 .child(div().min_w_0().truncate().readable(&name).child(name))
@@ -1090,9 +1321,13 @@ impl Workspace {
                 )
         });
         let recent: Vec<_> = recent.collect();
-        div()
-            .id("welcome")
+        ui::watches(div().id("welcome"), &self.places.welcome)
+            .role(Role::Group)
+            .aria_label("Nothing is open")
+            // A page that is too long for the window starts at its top only if it
+            // is centred along the main axis.
             .flex()
+            .flex_col()
             .size_full()
             .overflow_y_scroll()
             .text_size(px(13.0))
@@ -1110,6 +1345,8 @@ impl Workspace {
                     .when(!recent.is_empty(), |this| {
                         this.child(
                             div()
+                                .id("recent-title")
+                                .heads("Recent")
                                 .px(px(12.0))
                                 .pt(px(18.0))
                                 .pb(px(4.0))
@@ -1127,7 +1364,7 @@ impl Workspace {
 
     /// What matters most of this is there however narrow the window is, and
     /// nothing is ever cut off but a message.
-    fn status_bar(&self, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn status_bar(&self, skin: &Skin, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let mut items: Vec<Status> = Vec::new();
         let button = |id: &'static str, text: String, command: AppCommand| {
             ui::as_button(div().id(id), text.clone(), ui::focus_ring(skin))
@@ -1139,19 +1376,29 @@ impl Workspace {
                 .mx(px(-6.0))
                 .rounded(px(5.0))
                 .hover(|style| style.bg(skin.hover).text_color(skin.ink))
-                .on_click(move |_, window, cx| {
+                .on_press(move |_, window, cx| {
                     window.dispatch_action(Box::new(Do(command.clone())), cx);
                 })
                 .child(text)
         };
         let width = |text: &str| ui::text_width(text, STATUS, window) + 1.0;
-        let plain = |matters: u8, id: &'static str, text: String, command: AppCommand| Status {
-            matters,
-            width: width(&text),
-            least: None,
-            is_right: false,
-            element: button(id, text, command).into_any_element(),
-        };
+        // What a word stands for can only be seen from where it is.
+        let plain =
+            |matters: u8, id: &'static str, what: &str, text: String, command: AppCommand| {
+                let name = match what.is_empty() {
+                    true => text.clone(),
+                    false => format!("{what}: {text}"),
+                };
+                Status {
+                    matters,
+                    width: width(&text),
+                    least: None,
+                    is_right: false,
+                    element: button(id, text, command)
+                        .aria_label(name)
+                        .into_any_element(),
+                }
+            };
         if let Some(number) = macros::recording(cx) {
             let text = match number {
                 0 => "Recording macro".to_owned(),
@@ -1179,7 +1426,7 @@ impl Workspace {
             let text = buffer.document.text();
             let mut summary = selection_summary(view.selections(), text).into_iter();
             if let Some(caret) = summary.next() {
-                let mut item = plain(80, "status-caret", caret, AppCommand::GoToLine);
+                let mut item = plain(80, "status-caret", "", caret, AppCommand::GoToLine);
                 // As much as it can become while typing, so that nothing else
                 // comes and goes all the time.
                 let lines = pad_core::editor::grouped(text.line_count());
@@ -1187,12 +1434,19 @@ impl Workspace {
                 item.width = item.width.max(width(&most));
                 items.push(item);
             }
-            items.extend(summary.map(|more| Status {
-                matters: 75,
-                width: width(&more),
-                least: None,
-                is_right: false,
-                element: div().flex_none().child(more).into_any_element(),
+            items.extend(summary.enumerate().map(|(index, more)| {
+                Status {
+                    matters: 75,
+                    width: width(&more),
+                    least: None,
+                    is_right: false,
+                    element: div()
+                        .id(("status-more", index))
+                        .says(more.clone())
+                        .flex_none()
+                        .child(more)
+                        .into_any_element(),
+                }
             }));
         }
         for script in self.scripts.iter().filter(|script| script.is_shown) {
@@ -1224,7 +1478,7 @@ impl Workspace {
                             .bg(skin.on_removed),
                     )
                     .child(div().truncate().child(text))
-                    .on_click(cx.listener(move |this, _, _, cx| this.stop_script(id, cx)))
+                    .on_press(cx.listener(move |this, _, _, cx| this.stop_script(id, cx)))
                     .into_any_element(),
             });
         }
@@ -1240,8 +1494,7 @@ impl Workspace {
                 is_right: false,
                 element: div()
                     .id("status-message")
-                    .role(Role::Status)
-                    .named(message.text.clone())
+                    .announces(message.text.clone())
                     .truncate()
                     .text_color(color)
                     .child(message.text.clone())
@@ -1259,11 +1512,11 @@ impl Workspace {
                     Some(shown) => format!("{} of {all}", pad_core::editor::grouped(shown)),
                     None => all,
                 };
-                items.push(plain(35, "status-lines", lines, AppCommand::Statistics));
+                items.push(plain(35, "status-lines", "", lines, AppCommand::Statistics));
             }
             if self.active_tab().is_some_and(|tab| tab.follows) {
                 let text = "Following new lines".to_owned();
-                items.push(plain(65, "status-follow", text, AppCommand::FollowFile));
+                items.push(plain(65, "status-follow", "", text, AppCommand::FollowFile));
             }
             if buffer.is_note() && is_quiet {
                 let text = "Kept between launches, no file needed";
@@ -1273,6 +1526,8 @@ impl Workspace {
                     least: None,
                     is_right: false,
                     element: div()
+                        .id("status-note")
+                        .says(text)
                         .flex_none()
                         .text_color(skin.ink_faint)
                         .child(text)
@@ -1292,13 +1547,37 @@ impl Workspace {
             let language = document.language().name.clone();
             let read_only = document.read_only.then(|| {
                 let text = "Read-only".to_owned();
-                plain(60, "status-read-only", text, AppCommand::ToggleReadOnly)
+                plain(60, "status-read-only", "", text, AppCommand::ToggleReadOnly)
             });
             let right = read_only.into_iter().chain([
-                plain(40, "status-indent", indent, AppCommand::ChooseIndent),
-                plain(50, "status-encoding", encoding, AppCommand::ChooseEncoding),
-                plain(45, "status-ending", ending, AppCommand::ChooseLineEnding),
-                plain(70, "status-language", language, AppCommand::ChooseLanguage),
+                plain(
+                    40,
+                    "status-indent",
+                    "Indentation",
+                    indent,
+                    AppCommand::ChooseIndent,
+                ),
+                plain(
+                    50,
+                    "status-encoding",
+                    "Text encoding",
+                    encoding,
+                    AppCommand::ChooseEncoding,
+                ),
+                plain(
+                    45,
+                    "status-ending",
+                    "Line endings",
+                    ending,
+                    AppCommand::ChooseLineEnding,
+                ),
+                plain(
+                    70,
+                    "status-language",
+                    "Language",
+                    language,
+                    AppCommand::ChooseLanguage,
+                ),
             ]);
             items.extend(right.map(|item| Status {
                 is_right: true,
@@ -1328,7 +1607,9 @@ impl Workspace {
                 left = left.child(element);
             }
         }
-        div()
+        ui::watches(div().id("status-bar"), &self.places.status_bar)
+            .role(Role::Group)
+            .aria_label("Status bar")
             .flex()
             .flex_none()
             .items_center()
@@ -1576,11 +1857,11 @@ fn window_buttons(window: &Window, cx: &App) -> Div {
                 "Minimize",
                 WindowControlArea::Min,
             )
-            .on_click(|_, window, _| window.minimize_window()),
+            .on_press(|_, window, _| window.minimize_window()),
         )
         .child(
             button("window-maximize", icon, label, WindowControlArea::Max)
-                .on_click(|_, window, _| window.zoom_window()),
+                .on_press(|_, window, _| window.zoom_window()),
         )
         .child(
             button(
@@ -1589,7 +1870,7 @@ fn window_buttons(window: &Window, cx: &App) -> Div {
                 "Close",
                 WindowControlArea::Close,
             )
-            .on_click(close),
+            .on_press(close),
         )
 }
 
@@ -1600,16 +1881,16 @@ impl Render for Workspace {
         if let Some(width) = self.sidebar_shown {
             self.sidebar.update(cx, |sidebar, _| sidebar.width = width);
         }
+        self.results_shown = self.room_for_results();
         if window.is_window_active() {
             let on = self.switched_on(window, cx);
             if cx.state().switched_on != on {
                 cx.defer(move |cx| commands::show_switches(on, cx));
             }
         }
-        let root = question::guard(div())
-            .id("window")
+        let root = ui::watches(question::guard(div().id("window")), &self.focus)
             .key_context("Workspace")
-            .track_focus(&self.focus)
+            .on_key_down(ui::move_focus)
             .on_action(cx.listener(Self::act))
             .on_action(cx.listener(Self::run_in_text))
             .on_drag_move(cx.listener(Self::drag_edge))
@@ -1633,7 +1914,9 @@ impl Render for Workspace {
                     .w_full()
                     .when_some(self.sidebar_shown, |this, width| {
                         this.child(
-                            div()
+                            ui::watches(div().id("sidebar"), &self.places.sidebar)
+                                .role(Role::Group)
+                                .aria_label("Sidebar")
                                 .flex()
                                 .flex_none()
                                 .h_full()
@@ -1644,6 +1927,7 @@ impl Render for Workspace {
                             Edge::Sidebar,
                             true,
                             &skin,
+                            window,
                             cx,
                         ))
                     })

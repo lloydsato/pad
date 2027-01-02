@@ -32,9 +32,7 @@ impl Stamp {
             length: metadata.len(),
         })
     }
-}
 
-impl Stamp {
     pub fn length(&self) -> u64 {
         self.length
     }
@@ -295,6 +293,10 @@ impl Versions {
         if bytes.len() > VERSION_LIMIT {
             return Ok(());
         }
+        self.add(path, bytes, now)
+    }
+
+    fn add(&self, path: &Path, bytes: &[u8], now: SystemTime) -> io::Result<()> {
         let folder = self.folder(path);
         let versions = self.list(path);
         if let Some(last) = versions.first()
@@ -314,16 +316,26 @@ impl Versions {
             .unwrap_or_default()
             .as_millis();
         write_atomically(&folder.join(format!("{stamp}.version")), bytes)?;
+        // One that stays too long does no harm.
         for version in surplus(&self.list(path), now) {
-            fs::remove_file(&version.path)?;
+            let _ = fs::remove_file(&version.path);
         }
         Ok(())
     }
 
     /// Keeps a copy of what is in a file, before it is written over.
     pub fn record_file(&self, path: &Path) -> io::Result<()> {
+        if fs::metadata(path)?.len() > VERSION_LIMIT as u64 {
+            return Ok(());
+        }
+        self.keep(path)
+    }
+
+    /// The same, however large the file is. For changes that nothing else can
+    /// undo.
+    pub fn keep(&self, path: &Path) -> io::Result<()> {
         let metadata = fs::metadata(path)?;
-        if metadata.len() == 0 || metadata.len() > VERSION_LIMIT as u64 {
+        if metadata.len() == 0 {
             return Ok(());
         }
         let bytes = fs::read(path)?;
@@ -333,7 +345,7 @@ impl Versions {
             Some(last) => written.max(last.time + Duration::from_millis(1)),
             None => written,
         };
-        self.record(path, &bytes, time)
+        self.add(path, &bytes, time)
     }
 
     /// The versions of a file, newest first.

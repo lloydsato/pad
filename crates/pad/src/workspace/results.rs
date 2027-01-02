@@ -4,8 +4,8 @@ use std::{ops::Range, path::PathBuf};
 
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    IntoElement, KeyDownEvent, Render, Role, ScrollHandle, SharedString, StyledText, WeakEntity,
-    Window, div, prelude::*, px,
+    IntoElement, KeyDownEvent, Render, Role, ScrollHandle, SharedString, StyledText, Subscription,
+    WeakEntity, Window, div, prelude::*, px,
 };
 use pad_core::{
     editor::{count, grouped},
@@ -14,11 +14,11 @@ use pad_core::{
 
 use super::{GoTo, Workspace, readable_path};
 use crate::{
-    assets::{CODE_FONT, Icon},
+    assets::Icon,
     buffer::Buffer,
     skin::{ActiveSkin, Skin},
     state::AppState,
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
 };
 
 const GROUP: f32 = 28.0;
@@ -40,14 +40,21 @@ pub struct Group {
     is_closed: bool,
 }
 
+/// One search. What it finds is only taken while its list is the one on show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Search(usize);
+
 pub struct Results {
     workspace: WeakEntity<Workspace>,
+    /// The one that the list is from.
+    search: Search,
     pub groups: Vec<Group>,
     pub summary: Option<Summary>,
     pub is_running: bool,
     scroll: ScrollHandle,
     focus: FocusHandle,
     chosen: Option<(usize, Option<usize>)>,
+    _subscriptions: [Subscription; 2],
 }
 
 impl Focusable for Results {
@@ -57,30 +64,55 @@ impl Focusable for Results {
 }
 
 impl Results {
-    pub fn new(workspace: WeakEntity<Workspace>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        workspace: WeakEntity<Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle().tab_stop(true);
+        let subscriptions = [
+            cx.on_focus(&focus, window, |this, window, cx| {
+                // The mouse is at a row already.
+                if this.chosen.is_none() && window.last_input_was_keyboard() {
+                    this.chosen = this.rows().first().copied();
+                }
+                cx.notify();
+            }),
+            cx.on_blur(&focus, window, |_, _, cx| cx.notify()),
+        ];
         Self {
             workspace,
+            search: Search::default(),
             groups: Vec::new(),
             summary: None,
             is_running: false,
             scroll: ScrollHandle::new(),
-            focus: cx.focus_handle().tab_stop(true),
+            focus,
             chosen: None,
+            _subscriptions: subscriptions,
         }
     }
 
-    /// Makes room for a new search.
-    pub fn begin(&mut self, cx: &mut Context<Self>) {
+    /// Makes room for a new search. Nothing is taken from earlier ones that are
+    /// still going on.
+    pub fn begin(&mut self, cx: &mut Context<Self>) -> Search {
+        self.search.0 += 1;
         self.groups.clear();
         self.summary = None;
         self.is_running = true;
         self.scroll = ScrollHandle::new();
         self.chosen = None;
         cx.notify();
+        self.search
     }
 
-    pub fn add_files(&mut self, found: Vec<FileMatches>, cx: &mut Context<Self>) {
-        if found.is_empty() {
+    /// Whether the list is that of a search, and not of a later one.
+    pub fn is_of(&self, search: Search) -> bool {
+        self.search == search
+    }
+
+    pub fn add_files(&mut self, search: Search, found: Vec<FileMatches>, cx: &mut Context<Self>) {
+        if found.is_empty() || !self.is_of(search) {
             return;
         }
         let roots = self
@@ -120,11 +152,12 @@ impl Results {
     /// The matches in a document that is open.
     pub fn add_buffer(
         &mut self,
+        search: Search,
         buffer: &Entity<Buffer>,
         lines: Vec<MatchingLine>,
         cx: &mut Context<Self>,
     ) {
-        if lines.is_empty() {
+        if lines.is_empty() || !self.is_of(search) {
             return;
         }
         let state = buffer.read(cx);
@@ -146,7 +179,10 @@ impl Results {
         cx.notify();
     }
 
-    pub fn finish(&mut self, summary: Summary, cx: &mut Context<Self>) {
+    pub fn finish(&mut self, search: Search, summary: Summary, cx: &mut Context<Self>) {
+        if !self.is_of(search) {
+            return;
+        }
         self.summary = Some(summary);
         self.is_running = false;
         cx.notify();
@@ -299,7 +335,14 @@ impl Results {
         (title, rest)
     }
 
-    fn group_row(&self, index: usize, skin: &Skin, cx: &mut Context<Self>) -> AnyElement {
+    fn group_row(
+        &self,
+        index: usize,
+        position: usize,
+        has_keyboard: bool,
+        skin: &Skin,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let group = &self.groups[index];
         let is_chosen = self.chosen == Some((index, None));
         let icon = if group.is_closed {
@@ -307,21 +350,38 @@ impl Results {
         } else {
             Icon::ChevronDown
         };
+        let state = if group.is_closed {
+            "collapsed"
+        } else {
+            "expanded"
+        };
         let matches = count(group.matches, "match", "matches");
+        let mut spoken = format!("{}, {matches}", group.name);
+        if !group.folder.is_empty() {
+            spoken = format!("{spoken}, {}", group.folder);
+        }
         div()
             .id(("group", index))
             .role(Role::ListItem)
-            .named(format!("{}, {matches}", group.name))
+            .aria_position_in_set(position)
+            .known_as(spoken.clone().into())
+            .aria_label(ui::spoken_with(spoken, &[ui::open_state(state)]))
             .aria_expanded(!group.is_closed)
+            .when(is_chosen, |this| this.aria_active_descendant())
             .flex()
             .items_center()
             .gap(px(8.0))
             .h(px(GROUP))
-            .px(px(18.0))
+            .mx(px(8.0))
+            .px(px(10.0))
+            .rounded(px(6.0))
             .text_size(px(13.0))
             .when(is_chosen, |this| this.bg(skin.hover))
+            .when(is_chosen && has_keyboard, |this| {
+                this.shadow(ui::focus_ring(skin))
+            })
             .hover(|style| style.bg(skin.hover.opacity(0.5)))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_press(cx.listener(move |this, _, window, cx| {
                 this.chosen = Some((index, None));
                 this.open((index, None), false, window, cx);
             }))
@@ -362,6 +422,8 @@ impl Results {
         &self,
         group: usize,
         index: usize,
+        position: usize,
+        has_keyboard: bool,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -383,18 +445,24 @@ impl Results {
         div()
             .id(("line", group * 1_000_003 + index))
             .role(Role::ListItem)
+            .aria_position_in_set(position)
             .named(format!("Line {}: {text}", line.line + 1))
+            .when(is_chosen, |this| this.aria_active_descendant())
             .flex()
             .items_center()
             .gap(px(14.0))
             .h(px(LINE))
-            .pl(px(18.0))
-            .pr(px(18.0))
+            .mx(px(8.0))
+            .px(px(10.0))
+            .rounded(px(6.0))
             .font_family(SharedString::from(cx.settings().font.clone()))
             .text_size(px(12.5))
             .when(is_chosen, |this| this.bg(skin.hover))
+            .when(is_chosen && has_keyboard, |this| {
+                this.shadow(ui::focus_ring(skin))
+            })
             .hover(|style| style.bg(skin.hover.opacity(0.5)))
-            .on_click(
+            .on_press(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.chosen = Some(row);
                     this.open(row, event.click_count() > 1, window, cx);
@@ -436,16 +504,23 @@ impl Render for Results {
             .as_ref()
             .and_then(|summary| summary.problem.clone())
             .filter(|_| !self.groups.is_empty());
+        let spoken: Vec<&str> = [title.as_str(), rest.as_str()]
+            .into_iter()
+            .chain(problem.as_deref().map(|_| ". "))
+            .chain(problem.as_deref())
+            .collect();
+        let spoken = spoken.concat();
         let scroll = self.scroll.clone();
-        let _ = CODE_FONT;
+        let has_keyboard = ui::shows_focus(&self.focus, window);
         let list = ui::long_list("results", &scroll, &heights, window, |index| {
             match rows[index] {
-                (group, None) => self.group_row(group, &skin, cx),
-                (group, Some(line)) => self.line_row(group, line, &skin, cx),
+                (group, None) => self.group_row(group, index, has_keyboard, &skin, cx),
+                (group, Some(line)) => self.line_row(group, line, index, has_keyboard, &skin, cx),
             }
         })
         .role(Role::List)
-        .named("Matches")
+        .aria_label("Matches")
+        .aria_size_of_set(rows.len())
         .track_focus(&self.focus)
         .on_key_down(cx.listener(Self::on_key));
         div()
@@ -465,7 +540,12 @@ impl Render for Results {
                     .child(
                         div()
                             .id("results-title")
-                            .role(Role::Status)
+                            // While it goes on, it is there to be read, but
+                            // nobody wants to hear it count.
+                            .map(|this| match self.is_running {
+                                true => this.says(spoken),
+                                false => this.announces(spoken),
+                            })
                             .flex()
                             .min_w_0()
                             .child(
@@ -499,7 +579,7 @@ impl Render for Results {
                             false,
                             cx,
                         )
-                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                        .on_press(cx.listener(|this, _, window, cx| this.close(window, cx))),
                     ),
             )
             .child(div().flex_1().min_h_0().w_full().pb(px(6.0)).child(list))

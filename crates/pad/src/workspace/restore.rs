@@ -624,13 +624,13 @@ impl Workspace {
             let tab = pane
                 .document
                 .and_then(|document| tabs.get(&document).copied());
-            match tab.or(self.tabs.first().map(|tab| tab.id)) {
+            match tab.or_else(|| self.neighbour(index, 0)) {
                 Some(tab) => self.show_in_pane(index, tab, window, cx),
                 None => self.panes[index].tab = None,
             }
         }
         if self.panes[0].tab.is_none()
-            && let Some(first) = self.tabs.first().map(|tab| tab.id)
+            && let Some(first) = self.neighbour(0, 0)
         {
             self.show_in_pane(0, first, window, cx);
         }

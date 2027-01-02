@@ -32,6 +32,7 @@ pub mod selection;
 pub mod session;
 pub mod settings;
 pub mod snippets;
+pub mod spoken;
 pub mod stats;
 pub mod storage;
 pub mod syntax;

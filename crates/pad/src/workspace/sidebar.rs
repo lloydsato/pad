@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use gpui::{
     Anchor, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
     IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, Render, Role, ScrollHandle,
-    SharedString, Stateful, WeakEntity, Window, div, prelude::*, px,
+    SharedString, Stateful, WeakEntity, Window, div, point, prelude::*, px,
 };
 use pad_core::{
     fuzzy::fuzzy_match,
@@ -27,7 +27,7 @@ use crate::{
     menu::Line,
     palette::Mode,
     skin::{ActiveSkin, Skin},
-    ui::{self, Named, Watched},
+    ui::{self, Named, Spoken, Watched},
 };
 
 const ROW: f32 = 26.0;
@@ -98,7 +98,7 @@ impl Row {
     fn is_choosable(&self) -> bool {
         !matches!(
             self,
-            Self::Title { .. } | Self::Note(_) | Self::Tree(TreeRow::Note { .. })
+            Self::Title { folder: None, .. } | Self::Note(_) | Self::Tree(TreeRow::Note { .. })
         )
     }
 }
@@ -113,6 +113,8 @@ pub struct Sidebar {
     symbol_filter: Entity<EditorView>,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    /// The sections are one stop for the keyboard.
+    sections: FocusHandle,
     /// The row the keyboard is at.
     chosen: Option<Row>,
     _subscriptions: Vec<gpui::Subscription>,
@@ -130,7 +132,8 @@ impl Sidebar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let symbol_filter = EditorView::field("Filter symbols", false, window, cx);
+        let symbol_filter =
+            EditorView::field("Filter symbols", "Filter symbols", false, window, cx);
         let search = cx.new(|cx| FileSearch::new(workspace.clone(), window, cx));
         let focus = cx.focus_handle().tab_stop(true);
         let subscriptions = vec![
@@ -142,7 +145,9 @@ impl Sidebar {
             }),
             cx.on_focus(&focus, window, |this, window, cx| {
                 // The mouse is at a row already.
-                if this.chosen.is_none() && window.last_input_was_keyboard() {
+                let rows = this.rows(cx);
+                let is_there = this.chosen.as_ref().is_some_and(|row| rows.contains(row));
+                if !is_there && window.last_input_was_keyboard() {
                     this.chosen = this.current_row(cx);
                 }
                 cx.notify();
@@ -158,6 +163,7 @@ impl Sidebar {
             symbol_filter,
             scroll: ScrollHandle::new(),
             focus,
+            sections: cx.focus_handle().tab_stop(true),
             chosen: None,
             _subscriptions: subscriptions,
         }
@@ -225,7 +231,28 @@ impl Sidebar {
         cx.notify();
     }
 
-    /// Whether the keyboard is somewhere in the sidebar.
+    /// Puts the keyboard into what is shown.
+    pub fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(self.section, None, true, window, cx);
+    }
+
+    /// Opens the menu of the row that the keyboard is at.
+    pub fn open_menu_here(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(row) = self.chosen.clone() else {
+            return;
+        };
+        let rows = self.rows(cx);
+        let Some(index) = rows.iter().position(|other| *other == row) else {
+            return;
+        };
+        let above: f32 = rows[..=index].iter().map(Row::height).sum();
+        let list = self.scroll.bounds();
+        let below = list.top() + self.scroll.offset().y + px(above);
+        let below = below.max(list.top()).min(list.bottom());
+        self.open_row_menu(&row, point(list.left() + px(27.0), below), window, cx);
+    }
+
+    /// Whether the keyboard is in what is shown.
     pub fn has_focus(&self, window: &Window, cx: &App) -> bool {
         self.focus.is_focused(window)
             || self.symbol_filter.focus_handle(cx).is_focused(window)
@@ -407,6 +434,8 @@ impl Sidebar {
                 self.toggle_folder(&path, cx);
                 schedule_session_save(cx);
             }
+            // There is nothing else to do with it.
+            Row::Title { .. } => self.open_menu_here(window, cx),
             row => {
                 window.defer(cx, move |window, cx| {
                     let _ = workspace.update(cx, |workspace, cx| match row {
@@ -675,9 +704,26 @@ impl Sidebar {
 
     // ----- drawing ------------------------------------------------------------------------------
 
-    fn section_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn section_tabs(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_keyboard = ui::shows_focus(&self.sections, window);
+        let ring = ui::focus_ring(&cx.skin());
+        let count = Section::ALL.len();
         div()
             .id("sections")
+            .track_focus(&self.sections)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let is_here = |(section, ..): &(Section, _, _)| *section == this.section;
+                let at = Section::ALL.iter().position(is_here);
+                if let Some(next) = ui::arrow_key(event, at, Section::ALL.len()) {
+                    cx.stop_propagation();
+                    this.show(Section::ALL[next].0, None, false, window, cx);
+                    schedule_session_save(cx);
+                } else if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.enter(window, cx);
+                }
+            }))
             .flex()
             .flex_none()
             .gap(px(4.0))
@@ -686,17 +732,25 @@ impl Sidebar {
             .pb(px(4.0))
             .role(Role::TabList)
             .named("Sidebar sections")
-            .children(Section::ALL.into_iter().map(|(section, icon, label)| {
+            .aria_size_of_set(count)
+            .children(Section::ALL.into_iter().enumerate().map(|(index, entry)| {
+                let (section, icon, label) = entry;
                 let is_on = self.section == section;
                 let look = if is_on {
                     ui::Look::Raised
                 } else {
                     ui::Look::Quiet { is_on }
                 };
-                ui::shaped_button(label, icon, label, 32.0, look, cx)
+                ui::icon_face(label, icon, 32.0, look, cx)
                     .role(Role::Tab)
+                    .named(label)
                     .aria_selected(is_on)
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .aria_position_in_set(index)
+                    .when(is_on, |this| this.aria_active_descendant())
+                    .when(is_on && has_keyboard, |this| this.shadow(ring.clone()))
+                    .tooltip(ui::tooltip(label, None))
+                    .on_mouse_down(MouseButton::Left, ui::keep_press)
+                    .on_press(cx.listener(move |this, _, window, cx| {
                         let take_focus = section == Section::Search;
                         this.show(section, None, take_focus, window, cx);
                         schedule_session_save(cx);
@@ -723,13 +777,13 @@ impl Sidebar {
         index: usize,
         row: &Row,
         step: f32,
+        has_keyboard: bool,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if let Row::Title { text, folder } = row {
-            return self.title_row(index, text, folder.as_deref(), skin, cx);
+            return self.title_row(index, text, folder.as_deref(), has_keyboard, skin, cx);
         }
-        let has_keyboard = self.chosen.as_ref() == Some(row);
         let hover = skin.hover.opacity(0.6);
         let base = div()
             .id(("row", index))
@@ -740,17 +794,31 @@ impl Sidebar {
             .h(px(ROW))
             .mx(px(8.0))
             .pr(px(8.0))
-            .rounded(px(6.0))
-            .when(row.is_choosable(), |this| {
-                this.role(Role::ListItem)
-                    .hover(move |style| style.bg(hover))
-            })
-            .when(has_keyboard, |this| {
-                this.border_1().border_color(skin.accent)
-            });
+            .rounded(px(6.0));
+        let note = match row {
+            Row::Note(text) => Some((text.clone(), 10.0)),
+            Row::Tree(TreeRow::Note { text, depth }) => {
+                Some((text.clone().into(), 27.0 + *depth as f32 * step))
+            }
+            _ => None,
+        };
+        if let Some((text, left)) = note {
+            return base
+                .says(text.clone())
+                .pl(px(left))
+                .text_color(skin.ink_faint)
+                .child(div().truncate().child(text.clone()))
+                .into_any_element();
+        }
         let clicked = row.clone();
         let base = base
-            .on_click(
+            .role(Role::ListItem)
+            .aria_position_in_set(index)
+            .hover(move |style| style.bg(hover))
+            .when(has_keyboard, |this| {
+                this.shadow(ui::focus_ring(skin)).aria_active_descendant()
+            })
+            .on_press(
                 cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     this.chosen = None;
                     // A file that was clicked once is only looked at. A second click
@@ -782,12 +850,7 @@ impl Sidebar {
                     None => base.into_any_element(),
                 }
             }
-            Row::Note(text) => base
-                .pl(px(10.0))
-                .text_color(skin.ink_faint)
-                .child(div().truncate().child(text.clone()))
-                .into_any_element(),
-            Row::Title { .. } => base.into_any_element(),
+            Row::Title { .. } | Row::Note(_) => base.into_any_element(),
         }
     }
 
@@ -796,14 +859,20 @@ impl Sidebar {
         index: usize,
         text: &SharedString,
         folder: Option<&Path>,
+        has_keyboard: bool,
         skin: &Skin,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let group = SharedString::from(format!("title-{index}"));
         let folder = folder.map(Path::to_owned);
+        let row = Row::Title {
+            text: text.clone(),
+            folder: folder.clone(),
+        };
         div()
             .id(("title", index))
             .group(group.clone())
+            .relative()
             .flex()
             .items_center()
             .h(px(TITLE))
@@ -813,33 +882,43 @@ impl Sidebar {
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(skin.ink_soft)
+            .map(|this| match folder {
+                Some(_) => this
+                    .role(Role::ListItem)
+                    .aria_position_in_set(index)
+                    .aria_label(format!("{text}, folder")),
+                None => this.heads(text.clone()),
+            })
             .child(div().flex_1().truncate().child(text.clone()))
+            .when(has_keyboard, |this| {
+                let ring = div().absolute().top(px(6.0)).bottom_0();
+                let ring = ring.left(px(8.0)).right(px(8.0)).rounded(px(6.0));
+                this.aria_active_descendant()
+                    .child(ring.shadow(ui::focus_ring(skin)))
+            })
             .when_some(folder, |this, folder| {
-                let row = Row::Title {
-                    text: text.clone(),
-                    folder: Some(folder.clone()),
-                };
                 let workspace = self.workspace.clone();
+                let ring = ui::focus_ring(skin);
+                let add = ui::icon_button(
+                    ("new-file", index),
+                    Icon::FilePlus,
+                    "New File in This Folder",
+                    24.0,
+                    false,
+                    cx,
+                );
                 this.child(
-                    div()
-                        .opacity(0.0)
+                    // Only there for the eye when it can be of use.
+                    add.opacity(0.0)
                         .group_hover(group, |style| style.opacity(1.0))
-                        .child(
-                            ui::icon_button(
-                                ("new-file", index),
-                                Icon::FilePlus,
-                                "New File in This Folder",
-                                22.0,
-                                false,
-                                cx,
-                            )
-                            .on_click(move |_, window, cx| {
-                                let mode = Mode::NewFile(folder.clone());
-                                let _ = workspace.update(cx, |workspace, cx| {
-                                    workspace.open_palette(mode, window, cx);
-                                });
-                            }),
-                        ),
+                        .focus_visible(move |style| style.opacity(1.0).shadow(ring.clone()))
+                        .aria_label(format!("New File in {text}"))
+                        .on_press(move |_, window, cx| {
+                            let mode = Mode::NewFile(folder.clone());
+                            let _ = workspace.update(cx, |workspace, cx| {
+                                workspace.open_palette(mode, window, cx);
+                            });
+                        }),
                 )
                 .on_mouse_down(
                     MouseButton::Right,
@@ -867,26 +946,17 @@ impl Sidebar {
             return base.into_any_element();
         };
         let is_active = workspace.active_tab().is_some_and(|tab| tab.id == id);
-        let name = tab.name(cx);
-        let (icon, is_dirty) = match &tab.content {
-            Content::Page(buffer) => {
-                let buffer = buffer.read(cx);
-                let icon = if buffer.is_note() {
-                    Icon::Notebook
-                } else {
-                    file_icon(&buffer.name())
-                };
-                (icon, buffer.needs_saving() && !buffer.is_note())
-            }
-            Content::Compare(_) => (Icon::FileDiff, false),
+        let (name, is_dirty) = (tab.name(cx), tab.is_dirty(cx));
+        let icon = match &tab.content {
+            Content::Page(buffer) => match buffer.read(cx).is_note() {
+                true => Icon::Notebook,
+                false => file_icon(&name),
+            },
+            Content::Compare(_) => Icon::FileDiff,
         };
         let close = self.workspace.clone();
         base.pl(px(27.0))
-            .named(if is_dirty {
-                format!("{name}, unsaved changes")
-            } else {
-                name.to_string()
-            })
+            .named(tab.spoken_name(cx))
             .aria_selected(is_active)
             .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
             .child(icon.sized(15.0))
@@ -922,14 +992,15 @@ impl Sidebar {
                                 div()
                                     .id(("close", id))
                                     .role(Role::Button)
-                                    .named(format!("Close {name}"))
+                                    .known_as(format!("Close {name}").into())
+                                    .aria_label(format!("Close {}", tab.name_in_words(cx)))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .size(px(16.0))
                                     .rounded(px(5.0))
                                     .hover(|style| style.bg(skin.line).text_color(skin.ink))
-                                    .on_click(move |_, window, cx| {
+                                    .on_press(move |_, window, cx| {
                                         cx.stop_propagation();
                                         let _ = close.update(cx, |workspace, cx| {
                                             workspace.close_tab(id, window, cx);
@@ -951,11 +1022,7 @@ impl Sidebar {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         match row {
-            TreeRow::Note { text, depth } => base
-                .pl(px(27.0 + *depth as f32 * step))
-                .text_color(skin.ink_faint)
-                .child(div().truncate().child(text.clone()))
-                .into_any_element(),
+            TreeRow::Note { .. } => base.into_any_element(),
             TreeRow::Node {
                 path,
                 name,
@@ -978,9 +1045,16 @@ impl Sidebar {
                     _ => file_icon(name),
                 };
                 let is_hidden = name.starts_with('.');
+                let state = match (is_folder, is_expanded) {
+                    (true, true) => "expanded",
+                    (true, false) => "collapsed",
+                    _ => "",
+                };
                 base.pl(px(8.0 + *depth as f32 * step))
-                    .named(name.clone())
-                    .aria_level(depth + 1)
+                    .known_as(name.clone().into())
+                    .aria_label(ui::spoken_with(name.clone(), &[ui::open_state(state)]))
+                    .aria_level(*depth)
+                    .aria_selected(is_active)
                     .when(*is_folder, |this| this.aria_expanded(*is_expanded))
                     .when(is_active, |this| this.bg(skin.hover).text_color(skin.ink))
                     .child(
@@ -1177,7 +1251,7 @@ impl Render for Sidebar {
             .size_full()
             .text_size(px(13.0))
             .text_color(skin.ink_soft)
-            .child(self.section_tabs(cx));
+            .child(self.section_tabs(window, cx));
         if self.section == Section::Search {
             return base.child(div().flex_1().min_h_0().child(self.search.clone()));
         }
@@ -1189,14 +1263,18 @@ impl Render for Sidebar {
             .workspace
             .read_with(cx, |workspace, _| !workspace.folders.is_empty())
             .unwrap_or(false);
-        if !has_focus {
-            self.chosen = None;
-        }
         let step = indent(self.width, self.deepest(&rows, cx));
         let list = ui::long_list("rows", &scroll, &heights, window, |index| {
-            self.row(index, &rows[index], step, &skin, cx)
+            let has_keyboard = has_focus && self.chosen.as_ref() == Some(&rows[index]);
+            self.row(index, &rows[index], step, has_keyboard, &skin, cx)
         })
         .role(Role::List)
+        .aria_size_of_set(rows.len())
+        .aria_label(match self.section {
+            Section::Files => "Files",
+            Section::Symbols => "Symbols",
+            _ => "Bookmarks and highlights",
+        })
         .track_focus(&self.focus)
         .pb(px(8.0))
         .on_key_down(cx.listener(Self::on_key));
@@ -1204,7 +1282,7 @@ impl Render for Sidebar {
         base.when(self.section == Section::Symbols, |this| {
             let icon = Icon::Filter.sized(14.0).into_any_element();
             let filter = &self.symbol_filter;
-            let field = ui::field_box(filter, "Filter symbols", Some(icon), None, window, cx)
+            let field = ui::field_box(filter, Some(icon), None, window, cx)
                 .h(px(30.0))
                 .rounded(px(8.0));
             this.child(
@@ -1226,7 +1304,7 @@ impl Render for Sidebar {
                 div().flex_none().p(px(12.0)).child(
                     ui::button("sidebar-open-folder", "Open Folder…", false, cx)
                         .w_full()
-                        .on_click(move |_, window, cx| {
+                        .on_press(move |_, window, cx| {
                             window.dispatch_action(what.action(), cx);
                         }),
                 ),

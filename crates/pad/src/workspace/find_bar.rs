@@ -10,9 +10,11 @@ use std::{
     time::Duration,
 };
 
+use accesskit::HasPopup;
 use gpui::{
-    App, BorrowAppContext, ClickEvent, Context, Entity, EventEmitter, Focusable, IntoElement,
-    KeyDownEvent, Render, Role, SharedString, Task, Window, div, point, prelude::*, px,
+    App, BorrowAppContext, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
+    KeyDownEvent, Pixels, Point, Render, Role, SharedString, Task, Window, div, point, prelude::*,
+    px,
 };
 use pad_core::{
     Selections,
@@ -30,7 +32,7 @@ use crate::{
     menu::Line,
     skin::ActiveSkin,
     state::{AppState, State},
-    ui::{self, Named},
+    ui::{self, Named, Spoken},
 };
 
 /// More matches than this are not shown one by one.
@@ -47,6 +49,12 @@ pub enum FindEvent {
     /// Lists the matches below the text.
     List(Query),
     Said(SharedString, bool),
+}
+
+impl Focusable for FindBar {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.find.focus_handle(cx)
+    }
 }
 
 pub struct FindBar {
@@ -85,8 +93,8 @@ impl EventEmitter<FindEvent> for FindBar {}
 
 impl FindBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let find = EditorView::field("Find", true, window, cx);
-        let replace = EditorView::field("Replace", true, window, cx);
+        let find = EditorView::field("Find", "Find", true, window, cx);
+        let replace = EditorView::field("Replace with", "Replace", true, window, cx);
         let subscriptions = vec![
             cx.subscribe(&find, |this, _, event, cx| match event {
                 ViewEvent::Edited => {
@@ -498,6 +506,10 @@ impl FindBar {
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let modifiers = event.keystroke.modifiers;
         let in_replace = self.replace.focus_handle(cx).is_focused(window);
+        if !in_replace && !self.find.focus_handle(cx).is_focused(window) {
+            // The buttons are pressed with Enter, too.
+            return;
+        }
         match event.keystroke.key.as_str() {
             "enter" if modifiers.alt => self.select_all(window, cx),
             "enter" if in_replace && modifiers.secondary(cx) => self.replace_all(window, cx),
@@ -532,7 +544,7 @@ impl FindBar {
     }
 
     /// Shows every match in the panel below.
-    fn list(&mut self, cx: &mut Context<Self>) {
+    pub fn list(&mut self, cx: &mut Context<Self>) {
         let query = self.query(cx);
         self.keep_search(cx);
         if !query.find.is_empty() {
@@ -540,7 +552,7 @@ impl FindBar {
         }
     }
 
-    fn open_menu(&mut self, event: &ClickEvent, cx: &mut Context<Self>) {
+    fn open_menu(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
         let this = cx.entity();
         let line = |title: &str, act: fn(&mut Self, &mut Window, &mut Context<Self>)| {
             let this = this.clone();
@@ -636,7 +648,6 @@ impl FindBar {
                 lines: recent.collect(),
             },
         ];
-        let position = event.position() + point(px(-12.0), px(18.0));
         cx.emit(FindEvent::Menu(lines, position));
     }
 
@@ -765,7 +776,7 @@ impl Render for FindBar {
                     self.match_case,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.match_case = !this.match_case;
                     this.search(true, Duration::ZERO, cx);
                     cx.notify();
@@ -779,7 +790,7 @@ impl Render for FindBar {
                     self.whole_word,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
+                .on_press(cx.listener(|this, _, _, cx| {
                     this.whole_word = !this.whole_word;
                     this.search(true, Duration::ZERO, cx);
                     cx.notify();
@@ -793,12 +804,12 @@ impl Render for FindBar {
                     self.is_regex,
                     cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.set_regex(!this.is_regex, cx))),
+                .on_press(cx.listener(|this, _, _, cx| this.set_regex(!this.is_regex, cx))),
             );
-        let field = |view: &Entity<EditorView>, label: &'static str, icon: Icon, after| {
+        let field = |view: &Entity<EditorView>, icon: Icon, after| {
             let icon = div().text_color(skin.ink_faint).child(icon.sized(15.0));
             let before = Some(icon.into_any_element());
-            ui::field_box(view, label, before, after, window, cx)
+            ui::field_box(view, before, after, window, cx)
                 .flex_none()
                 .w(px(layout.field))
         };
@@ -829,7 +840,7 @@ impl Render for FindBar {
                     .bg(skin.pens[pen])
                     .border_1()
                     .border_color(skin.ink.opacity(0.18))
-                    .when(!has_matches, |this| this.opacity(0.45))
+                    .in_use(has_matches)
                     .when(is_on, |this| {
                         this.shadow(vec![
                             gpui::BoxShadow {
@@ -849,21 +860,22 @@ impl Render for FindBar {
                         ])
                     })
                     .tooltip(ui::tooltip(label, None))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_press(cx.listener(move |this, _, window, cx| {
                         this.mark(pen as u8, window, cx);
                     }))
             }));
+        let told: SharedString = match &self.problem {
+            Some(problem) => problem.clone(),
+            None => status.clone().into(),
+        };
         let status = div()
             .id("find-status")
-            .role(Role::Status)
+            .known_as(told.clone())
+            .announces(told)
             .flex_none()
             .w(px(layout.status))
             .px(px(STATUS_MARGIN))
             .whitespace_nowrap()
-            .named(match &self.problem {
-                Some(problem) => problem.clone(),
-                None => status.clone().into(),
-            })
             .when_some(self.problem.clone(), |this, problem| {
                 this.tooltip(ui::tooltip(problem, None))
             })
@@ -875,15 +887,15 @@ impl Render for FindBar {
             .child(status);
         let controls = [
             icon("find-up", Icon::ArrowUp, "Previous Match", false)
-                .on_click(cx.listener(|this, _, window, cx| this.go(true, window, cx)))
+                .on_press(cx.listener(|this, _, window, cx| this.go(true, window, cx)))
                 .into_any_element(),
             icon("find-down", Icon::ArrowDown, "Next Match", false)
-                .on_click(cx.listener(|this, _, window, cx| this.go(false, window, cx)))
+                .on_press(cx.listener(|this, _, window, cx| this.go(false, window, cx)))
                 .into_any_element(),
         ];
         let find_all = layout.shows_find_all.then(|| {
             ui::button("find-all", "Find All", false, cx)
-                .on_click(cx.listener(|this, _, _, cx| this.list(cx)))
+                .on_press(cx.listener(|this, _, _, cx| this.list(cx)))
                 .into_any_element()
         });
         let more = [
@@ -894,7 +906,7 @@ impl Render for FindBar {
                 self.filters,
             )
             .aria_toggled(self.filters.into())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_filter(cx)))
+            .on_press(cx.listener(|this, _, _, cx| this.toggle_filter(cx)))
             .into_any_element(),
             icon(
                 "find-scope",
@@ -903,30 +915,37 @@ impl Render for FindBar {
                 has_scope,
             )
             .aria_toggled(has_scope.into())
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_scope(cx)))
+            .on_press(cx.listener(|this, _, _, cx| this.toggle_scope(cx)))
             .into_any_element(),
-            icon("find-replace", Icon::Replace, "Replace", self.shows_replace)
-                .aria_toggled(self.shows_replace.into())
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.shows_replace = !this.shows_replace;
-                    cx.notify();
-                }))
-                .into_any_element(),
+            icon(
+                "find-replace",
+                Icon::Replace,
+                "Show Replace",
+                self.shows_replace,
+            )
+            .aria_toggled(self.shows_replace.into())
+            .on_press(cx.listener(|this, _, _, cx| {
+                this.shows_replace = !this.shows_replace;
+                cx.notify();
+            }))
+            .into_any_element(),
             icon("find-more", Icon::More, "More", false)
-                .on_click(cx.listener(|this, event, _, cx| this.open_menu(event, cx)))
+                .fact(|node| node.set_has_popup(HasPopup::Menu))
+                .on_open({
+                    let this = cx.weak_entity();
+                    move |place, _, _, cx| {
+                        let at = place.bottom_left() + point(px(0.0), px(4.0));
+                        let _ = this.update(cx, |this, cx| this.open_menu(at, cx));
+                    }
+                })
                 .into_any_element(),
         ];
         let controls = controls.into_iter().chain(find_all).chain(more);
         let close = icon("find-close", Icon::Close, "Close", false)
             .mr(px(-8.0))
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close)));
+            .on_press(cx.listener(|_, _, _, cx| cx.emit(FindEvent::Close)));
         let row = |gap: f32| div().flex().w_full().items_center().gap(px(gap));
-        let find = field(
-            &self.find,
-            "Find",
-            Icon::Search,
-            Some(toggles.into_any_element()),
-        );
+        let find = field(&self.find, Icon::Search, Some(toggles.into_any_element()));
         let rows = if layout.is_stacked {
             vec![
                 row(GAP).child(find).child(close),
@@ -948,19 +967,19 @@ impl Render for FindBar {
         };
         let replace = row(8.0)
             .child(
-                field(&self.replace, "Replace with", Icon::Replace, None)
+                field(&self.replace, Icon::Replace, None)
                     .when(layout.is_stacked, |this| this.flex_1().min_w_0()),
             )
             .child(
                 ui::button("replace-one", "Replace", false, cx)
                     .ml(px(2.0))
-                    .when(!has_matches, |this| this.opacity(0.5))
-                    .on_click(cx.listener(|this, _, window, cx| this.replace_one(window, cx))),
+                    .in_use(has_matches)
+                    .on_press(cx.listener(|this, _, window, cx| this.replace_one(window, cx))),
             )
             .child(
                 ui::button("replace-all", "Replace All", false, cx)
-                    .when(!has_matches, |this| this.opacity(0.5))
-                    .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
+                    .in_use(has_matches)
+                    .on_press(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
             );
         div()
             .id("find-bar")
