@@ -94,7 +94,7 @@ fn is_hard_to_hit(one: &Place, other: &Place) -> bool {
 
 impl Bench {
     /// Draws a window, and tells where everything is.
-    fn places(&mut self, window: AnyWindowHandle) -> Vec<Place> {
+    pub(super) fn places(&mut self, window: AnyWindowHandle) -> Vec<Place> {
         let draw = |_: gpui::AnyView, window: &mut Window, cx: &mut App| {
             names::take_places();
             window.draw(cx).clear(cx);
@@ -843,6 +843,86 @@ fn buttons_reach_the_corners(cx: &mut TestAppContext) {
         }
     }
     crate::frame::tests::LAYOUT.set(None);
+}
+
+/// A window is moved by its title bar, but not by what is in it. Windows decides
+/// that on its own: a tab could not be dragged, and no text be selected.
+#[gpui::test]
+fn only_the_title_bar_is_the_title_bar(cx: &mut TestAppContext) {
+    use crate::frame::tests::BAR_HEARD;
+    let mut bench = Bench::new(cx);
+    for name in ["main.rs", "prose.md", "data.json"] {
+        bench.open(name);
+    }
+    bench.run(A::Settings);
+    let settings = bench.settings_window().unwrap().into();
+    for (window, height, least) in [(bench.window.into(), 44.0, 9), (settings, 64.0, 2)] {
+        let borders = Decorations::Client {
+            tiling: Tiling::tiled(),
+        };
+        bench.cx.simulate_window_decorations_change(window, borders);
+        bench.settle();
+        let places = bench.places(window);
+        let bar = places.iter().filter(|place| {
+            place.bounds.bottom() <= px(height) && place.bounds.size.width < px(300.0)
+        });
+        let mut pressed = Vec::new();
+        for place in bar {
+            BAR_HEARD.set(false);
+            bench.scroll(window, place.bounds.center(), px(0.0));
+            assert!(!BAR_HEARD.get(), "{window:?}: {place:?}");
+            pressed.push(place.name.clone());
+        }
+        assert!(pressed.len() >= least, "{pressed:?}");
+        // Between the tabs and the buttons at the end.
+        let (plus, next) = match least {
+            9 => ("New Note", "Split Side by Side"),
+            _ => ("Search settings", "Close"),
+        };
+        let right = |name| bench.place_of(name, window).unwrap();
+        let (plus, next) = (right(plus), right(next));
+        let free = point((plus.right() + next.left()) / 2.0, px(20.0));
+        BAR_HEARD.set(false);
+        bench.scroll(window, free, px(0.0));
+        assert!(BAR_HEARD.get(), "{free:?} of {window:?}");
+    }
+}
+
+/// The wheel works over the tabs themselves, and over the buttons that lie on
+/// them at the ends.
+#[gpui::test]
+fn the_wheel_scrolls_the_tabs(cx: &mut TestAppContext) {
+    let mut bench = Bench::with_long_names(cx);
+    for name in ["main.rs", REPORT, "data.json", JAPANESE, "table.csv", LONG] {
+        bench.open(name);
+    }
+    let window: AnyWindowHandle = bench.window.into();
+    bench
+        .cx
+        .simulate_window_resize(window, size(px(700.0), px(500.0)));
+    bench.settle();
+    let offset = |bench: &mut Bench| {
+        let look = |workspace: &mut Workspace, _: &mut Window, _: &mut Context<Workspace>| {
+            workspace.tab_scroll.offset().x
+        };
+        bench.window.update(&mut bench.cx, look).unwrap()
+    };
+    let at_end = offset(&mut bench);
+    assert!(at_end < px(-100.0), "{at_end:?}");
+    let more = bench.place_of("Earlier Tabs", window).unwrap();
+    bench.scroll(window, more.center(), px(30.0));
+    assert_eq!(offset(&mut bench), at_end + px(30.0));
+    bench.scroll(window, more.center() + point(px(90.0), px(0.0)), px(40.0));
+    assert_eq!(offset(&mut bench), at_end + px(70.0));
+    // Not farther than there are tabs.
+    bench.scroll(window, more.center() + point(px(90.0), px(0.0)), px(9000.0));
+    assert_eq!(offset(&mut bench), px(0.0));
+    bench.scroll(
+        window,
+        more.center() + point(px(90.0), px(0.0)),
+        px(-9000.0),
+    );
+    assert_eq!(offset(&mut bench), at_end);
 }
 
 /// Lists that open at the bottom of a window with borders of its own. The

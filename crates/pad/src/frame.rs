@@ -59,6 +59,8 @@ impl Grip {
     /// Makes an element part of the title bar.
     pub fn bar<E: InteractiveElement>(&self, element: E) -> E {
         let is_held = self.0.clone();
+        #[cfg(test)]
+        let element = element.on_scroll(|_, _, _| tests::BAR_HEARD.set(true));
         element
             .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(MouseButton::Right, |event, window, _| {
@@ -125,9 +127,10 @@ impl FullScreen {
 }
 
 /// For what can be pressed in a title bar, which is no place to move the window
-/// by. Some systems decide that before the app hears of the press.
+/// by. Windows decides that before the app hears of the press, by whatever else
+/// is under the mouse. So nothing may be, not even for the wheel.
 pub fn pressable<E: InteractiveElement>(element: E) -> E {
-    element.block_mouse_except_scroll()
+    element.occlude()
 }
 
 /// What the window has to be for the corners outside of the frame to be clear.
@@ -514,6 +517,9 @@ pub mod tests {
     thread_local! {
         /// Where the desktop has the buttons of windows.
         pub static LAYOUT: Cell<Option<WindowButtonLayout>> = const { Cell::new(None) };
+        /// Whether the wheel got through to a title bar, which Windows then
+        /// takes for what is under the mouse.
+        pub static BAR_HEARD: Cell<bool> = const { Cell::new(false) };
     }
 
     #[test]

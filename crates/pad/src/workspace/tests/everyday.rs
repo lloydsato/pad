@@ -7,6 +7,7 @@ use gpui::{Pixels, Point};
 use pad_core::selection::Selection;
 
 use super::{super::results::Source, *};
+use crate::ui::names::Place;
 
 impl Bench {
     /// Where something in the text is on the screen.
@@ -399,6 +400,66 @@ fn no_filter_in_a_comparison(cx: &mut TestAppContext) {
     );
     bench.run(A::CloseTab);
     assert_eq!(rows(&mut bench), some);
+}
+
+#[gpui::test]
+fn tabs_go_where_they_are_dropped(cx: &mut TestAppContext) {
+    let mut bench = Bench::new(cx);
+    for name in ["main.rs", "prose.md", "data.json"] {
+        bench.open(name);
+    }
+    let mut drag = |name: &str, to: &str, along: f32| {
+        let window = bench.window.into();
+        // The sidebar has the same names.
+        let places = bench.places(window);
+        let place = |name: &str| {
+            let is_it = |place: &&Place| place.name == name && place.bounds.bottom() <= px(44.0);
+            places.iter().find(is_it).expect("there is a tab").bounds
+        };
+        let from = place(name);
+        let from = point(from.left() + px(20.0), from.center().y);
+        let to = place(to);
+        let to = point(to.left() + to.size.width * along, to.center().y);
+        let (left, none) = (MouseButton::Left, Modifiers::none());
+        let mut cx = gpui::VisualTestContext::from_window(window, &bench.cx);
+        cx.simulate_mouse_move(from, None, none);
+        cx.simulate_mouse_down(from, left, none);
+        cx.simulate_mouse_move(from + (to - from) * 0.5, left, none);
+        cx.simulate_mouse_move(to, left, none);
+        cx.simulate_mouse_up(to, left, none);
+        bench.settle();
+        let look = |workspace: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>| {
+            let names = workspace.tabs.iter().map(|tab| tab.name(cx).to_string());
+            names.collect::<Vec<_>>().join(" ")
+        };
+        bench.window.update(&mut bench.cx, look).unwrap()
+    };
+    // Neighbours change places, wherever on the other one it is dropped.
+    assert_eq!(
+        drag("main.rs", "prose.md", 0.2),
+        "prose.md main.rs data.json"
+    );
+    assert_eq!(
+        drag("main.rs", "prose.md", 0.8),
+        "main.rs prose.md data.json"
+    );
+    assert_eq!(
+        drag("main.rs", "data.json", 0.5),
+        "prose.md data.json main.rs"
+    );
+    assert_eq!(
+        drag("main.rs", "prose.md", 0.5),
+        "main.rs prose.md data.json"
+    );
+    // Nothing happens where it is already.
+    assert_eq!(
+        drag("main.rs", "main.rs", 0.6),
+        "main.rs prose.md data.json"
+    );
+    assert_eq!(
+        drag("main.rs", "New Note", 2.5),
+        "prose.md data.json main.rs"
+    );
 }
 
 /// A submenu must not open right under the pointer.

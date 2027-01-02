@@ -4,8 +4,9 @@ use accesskit::HasPopup;
 use gpui::{
     AccessibleAction, Anchor, AnyElement, App, AppContext, Bounds, ClickEvent, Context,
     CursorStyle, Div, Entity, ExternalPaths, FontWeight, Hsla, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role, SharedString, Stateful, Window,
-    WindowButton, canvas, div, linear_gradient, point, prelude::*, px, relative,
+    MouseButton, MouseDownEvent, PathBuilder, Pixels, Render, Role, ScrollEvent, SharedString,
+    Stateful, StyleRefinement, Window, WindowButton, canvas, div, linear_gradient, point,
+    prelude::*, px, relative,
 };
 use pad_core::{editor::count, stats::Sum, text::Point as TextPoint};
 
@@ -69,6 +70,8 @@ fn first_share(share: f32, length: f32, least: f32) -> f32 {
 #[derive(Clone)]
 struct DraggedTab {
     id: usize,
+    /// Its place among the others.
+    index: usize,
     name: SharedString,
 }
 
@@ -343,7 +346,7 @@ impl Workspace {
             // All of the active one is in view, with the button that closes it.
             let most = (room - 2.0 * END).clamp(64.0, 240.0);
             let tab = self
-                .tab_button(tab, is_active, is_flush, skin, cx)
+                .tab_button(index, tab, is_active, is_flush, skin, cx)
                 .aria_position_in_set(index)
                 .when(is_active, |this| this.aria_active_descendant())
                 .when(is_active && has_keyboard, |this| {
@@ -515,6 +518,7 @@ impl Workspace {
                     this.tab_scroll.scroll_to_item(next);
                     cx.notify();
                 }));
+            let button = button.on_scroll(cx.listener(Self::scroll_tabs));
             let end = div().absolute().inset_0();
             Some(end.children(fade).child(frame::pressable(button)))
         };
@@ -526,8 +530,22 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// For the wheel over what lies on the strip of tabs, which hears nothing of
+    /// it then.
+    fn scroll_tabs(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = event.delta.pixel_delta(window.line_height());
+        let by = if delta.x == px(0.0) { delta.y } else { delta.x };
+        let now = self.tab_scroll.offset();
+        let x = (now.x + by).clamp(-self.tab_scroll.max_offset().x, px(0.0));
+        if x != now.x {
+            self.tab_scroll.set_offset(point(x, now.y));
+            cx.notify();
+        }
+    }
+
     fn tab_button(
         &self,
+        index: usize,
         tab: &super::Tab,
         is_active: bool,
         is_flush: bool,
@@ -548,9 +566,15 @@ impl Workspace {
         let hover = skin.hover.opacity(0.7);
         let dragged = DraggedTab {
             id,
+            index,
             name: name.clone(),
         };
+        // At the side where the tab will be, which takes no room from the name.
         let line = skin.accent;
+        let mark = move |style: StyleRefinement, dragged: &DraggedTab| match dragged.index < index {
+            true => style.border_r_2().pr(px(12.0)).border_color(line),
+            false => style.border_l_2().pl(px(12.0)).border_color(line),
+        };
         // The dot for unsaved changes gives way to the button under the mouse.
         let end = div()
             .relative()
@@ -664,12 +688,14 @@ impl Workspace {
                 }),
             )
             .on_press(cx.listener(move |this, _, window, cx| this.activate(id, window, cx)))
+            .on_scroll(cx.listener(Self::scroll_tabs))
             .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
-            .drag_over::<DraggedTab>(move |style, _, _, _| style.border_l_2().border_color(line))
+            .drag_over::<DraggedTab>(move |style, dragged, _, _| match dragged.index == index {
+                true => style,
+                false => mark(style, dragged),
+            })
             .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
-                if dragged.id != id {
-                    this.move_tab(dragged.id, Some(id), cx);
-                }
+                this.drop_tab(dragged.id, id, cx);
             }))
     }
 

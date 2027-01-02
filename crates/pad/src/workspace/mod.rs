@@ -14,6 +14,7 @@ mod tests;
 mod tree;
 
 use std::{
+    cmp::Ordering,
     hash::{Hash, Hasher},
     ops::Range,
     path::PathBuf,
@@ -804,6 +805,21 @@ impl Workspace {
         self.tabs.insert(to, tab);
         schedule_session_save(cx);
         cx.notify();
+    }
+
+    /// Gives a tab the place of another one, which moves over to where the first
+    /// one was. So two neighbours can change places in both directions.
+    fn drop_tab(&mut self, id: usize, on: usize, cx: &mut Context<Self>) {
+        let place = |id| self.tabs.iter().position(|tab| tab.id == id);
+        let (Some(from), Some(to)) = (place(id), place(on)) else {
+            return;
+        };
+        let before = match from.cmp(&to) {
+            Ordering::Less => self.tabs.get(to + 1).map(|tab| tab.id),
+            Ordering::Equal => return,
+            Ordering::Greater => Some(on),
+        };
+        self.move_tab(id, before, cx);
     }
 
     fn step_tab(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
